@@ -1,0 +1,50 @@
+# `.team/` — Autonomous Engineering Team
+
+The contract for the 24/7 autonomous engineering team. This is the **guardrail system**: with
+full auto-merge enabled, the machine of gates + worktree isolation + {{AUTOTEAM_HUMAN_LABEL}} carve-outs +
+the health sentinel is what protects `main` — not manual PR review.
+
+## Members
+| Member | Role |
+|---|---|
+| **orchestrator** (driven by a `/schedule` or `cron` loop over `.team/run_orchestrator.sh`) | Pull backlog → worktree → dispatch → gate → merge/escalate → record |
+| doers: `{{AUTOTEAM_DOERS}}` | One per repo domain; implement an issue in an isolated worktree, push, open a PR |
+| `health-sentinel` | 24/7 monitor + kill-switch + revert |
+| **external validator** (read-only) | Independent critic — critiques, never writes. `.team/codex_review.sh` (Codex default; pluggable via `AUTOTEAM_VALIDATOR_CMD`) |
+| reused advisory agents | code-reviewer · silent-failure-hunter · pr-test-analyzer · triage-agent (+ any domain verifier present) |
+
+## The merge gate (ALL must pass, sequential)
+1. `{{AUTOTEAM_VALIDATE_CMD}}` — the repo's composite validate command (lint + typecheck + tests + build)
+2. `code-reviewer` — 0 high-confidence (≥80) bugs
+3. `silent-failure-hunter` — 0 swallowed errors / inappropriate fallbacks introduced
+4. domain verifier (if one is present in `.claude/agents/`) — green when the diff touches its domain
+5. `pr-test-analyzer` — behavioral coverage of changed logic above threshold
+6. **external validator review** — `.team/codex_review.sh`; findings → doer fixes → re-gate → re-review (≤ 3 rounds)
+
+Auto-merge (squash, `gh`, `push --no-verify`) happens ONLY when every gate is green **and** the
+change is not in a {{AUTOTEAM_HUMAN_LABEL}} class.
+
+## Human-required classes (NEVER auto-merge, even if the gate is green)
+{{AUTOTEAM_HUMAN_REQUIRED_CLASSES}}. These get a PR labeled `{{AUTOTEAM_HUMAN_LABEL}}` and wait for a human merge.
+
+## Protected paths (doers must NEVER modify)
+{{AUTOTEAM_PROTECTED_PATHS}}.
+
+## Git discipline
+Worktree per task (never the shared checkout) · squash-merge · no force-push · no rebase of `main` ·
+`git push --no-verify` (repo policy) on the agent branch only · merge via `gh`. No `--reload`; one
+strategic service restart after merge if needed.
+
+## Kill-switch
+```bash
+touch .team/PAUSE     # halt all dispatch on the next orchestrator wake
+rm .team/PAUSE        # resume
+```
+The orchestrator checks for `.team/PAUSE` first thing every wake and dispatches nothing while it
+exists. `health-sentinel` trips it automatically on a detected post-merge regression (and opens a
+revert PR). Every pick / gate result / merge / escalation / revert is logged under
+`.team/journal/<YYYY-MM-DD>.md`.
+
+## Backlog source
+GitHub issues labeled `{{AUTOTEAM_BACKLOG_LABEL}}`, ordered by priority (`P0`→`P3`) and unblocked state. Issues
+labeled `{{AUTOTEAM_HUMAN_LABEL}}` or `{{AUTOTEAM_PAUSE_LABEL}}` are skipped by the orchestrator.

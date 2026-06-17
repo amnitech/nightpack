@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# autoteam.config.example.sh — TEMPLATE / EXAMPLE (values blanked).
+#
+# This is the SINGLE SOURCE OF TRUTH a deployed repo fills in. Phase 4 (DERIVE+SCAFFOLD) generates
+# the real `.team/autoteam.config.sh` from `.team/.bootstrap/findings.json` and drops it next to the
+# core scripts. The core runner/sentinel/render.sh carry NO repo values — everything repo-specific
+# lives HERE. This example documents every key with neutral placeholders; do NOT ship it filled with
+# one repo's values (that's how the kit leaks).
+#
+# Sourced by run_orchestrator.sh + run_sentinel.sh; the scalar keys are rendered into the *.tmpl
+# files by render.sh. The override functions (autoteam_probe/autoteam_deploy) are sourced at runtime,
+# never rendered.
+
+# ── Identity & runtime ──
+AUTOTEAM_REPO="/abs/path/to/repo"                 # findings.repo.root
+AUTOTEAM_PATH_PREPEND="$HOME/.local/bin"          # findings.path_prepend — dir of local tools (codex) for cron PATH; "" if none
+AUTOTEAM_MODEL="opus"                             # findings.model
+AUTOTEAM_MAX_TURNS="400"                          # findings.max_turns
+AUTOTEAM_COOLDOWN_SECONDS="18000"                 # findings.cooldown_seconds — back-off after a genuine usage-limit BLOCK
+
+# ── Backlog / labels / batch ──
+AUTOTEAM_BACKLOG_LABEL="team-auto"                # findings.labels.backlog  (namespaced if labels.collision)
+AUTOTEAM_HUMAN_LABEL="human-required"             # findings.labels.human
+AUTOTEAM_PAUSE_LABEL="paused"                     # findings.labels.pause
+AUTOTEAM_K="3"                                    # findings.k — max non-conflicting items per iteration
+AUTOTEAM_WORKTREE_PREFIX="<repo>-team"            # findings.worktree_prefix — ../<prefix>-<n>-<slug>
+
+# ── Doers (playbook dispatch; names must match .claude/agents/<name>.md) ──
+# Generated per-repo in Phase 4, one per findings.domains entry (archetype + stack facts).
+AUTOTEAM_DOERS="<backend-doer> <frontend-doer> <infra-doer>"
+
+# ── Gate ──
+AUTOTEAM_VALIDATE_CMD="<validate cmd>"            # findings.validate_cmd — composite gate (e.g. /validate, or a && chain)
+AUTOTEAM_VALIDATOR_CMD=""                         # findings.inventory.validator.resolved_cmd — external read-only
+                                                  # validator; empty = core default `codex exec -s read-only` (codex_review.sh)
+
+# ── Deploy hint (human-readable string rendered into the playbook; real deploy = autoteam_deploy) ──
+AUTOTEAM_DEPLOY_HINT="<deploy cmd>"               # findings.deploy.cmd  (empty/none if a merge is live with no restart)
+
+# ── Rendered into playbook/contract (human-readable lists, ' · '-joined) ──
+AUTOTEAM_PROTECTED_PATHS='.env* · <agent-instructions-file> · <secrets/credentials> · <vendored/reference dirs> · system crontab'
+AUTOTEAM_HUMAN_REQUIRED_CLASSES='auth · money/payments · destructive SQL (DROP/ALTER/rename) · secrets / .env · upstream API contract · file deletions · diff > ~400 lines'
+
+# ── Health probe (sentinel). Echo a failure reason; empty string = healthy. ──
+# Generated from findings.health. Examples by kind:
+#   http:    curl + grep healthy_patterns   |   systemd: systemctl is-active --quiet <unit>
+#   docker:  docker inspect health          |   ci: gh run list green   |   none: echo "" (always healthy)
+autoteam_probe() {
+	local f=""
+	# <PHASE 4 fills this from findings.health — http/systemd/docker/ci/none>
+	# Example (http): if ! curl -fsS --max-time 8 "<probe_hint>" | grep -q '<healthy_pattern>'; then f="health check failed"; fi
+	echo "$f"
+}
+
+# ── Deploy (post-merge; nonzero = failed). Generated from findings.deploy. "none" => `return 0`. ──
+autoteam_deploy() {
+	# <PHASE 4 fills this from findings.deploy.cmd>
+	# Example (systemd): sudo -n systemctl restart <unit>
+	return 0
+}

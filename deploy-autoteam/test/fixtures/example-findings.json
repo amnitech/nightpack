@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-01-01T00:00:00Z",
+  "stage_completed": "inventory",
+  "repo": {
+    "root": "/path/to/example-service",
+    "name": "acme/example-service",
+    "default_branch": "main",
+    "git_host": "github",
+    "gh_auth": true
+  },
+  "stacks": [
+    {
+      "lang": "python",
+      "root": "api",
+      "manifest": "pyproject.toml",
+      "test": "python -m pytest tests/ -q",
+      "lint": "ruff check .",
+      "typecheck": null,
+      "build": null,
+      "sources": { "test": "ci:.github/workflows/ci.yml", "lint": "pyproject.toml" }
+    },
+    {
+      "lang": "typescript",
+      "root": "web",
+      "manifest": "package.json",
+      "test": "npx vitest run",
+      "lint": "npm run lint",
+      "typecheck": "npx tsc --noEmit",
+      "build": "npm run build",
+      "sources": { "test": "package.json", "typecheck": "package.json" }
+    }
+  ],
+  "validate_cmd": "make ci",
+  "validate_cmd_source": "composite",
+  "health": {
+    "kind": "http",
+    "probe_hint": "http://localhost:8080/healthz",
+    "healthy_patterns": ["\"status\":\"ok\"", "\"db\":true"]
+  },
+  "deploy": {
+    "kind": "systemd",
+    "cmd": "sudo systemctl restart example-service"
+  },
+  "protected_paths": [
+    ".env*",
+    "AGENTS.md",
+    "reference/ (read-only)",
+    "system crontab",
+    "credential files"
+  ],
+  "worktree_prefix": "example-service-team",
+  "model": "opus",
+  "max_turns": 400,
+  "cooldown_seconds": 18000,
+  "path_prepend": "/home/you/.local/bin",
+  "k": 3,
+  "labels": {
+    "collision": false,
+    "existing": ["bug", "enhancement"],
+    "namespace": null,
+    "backlog": "team-auto",
+    "human": "human-required",
+    "pause": "paused"
+  },
+  "domains": ["backend", "frontend", "infra"],
+  "inventory": {
+    "agents_present": [
+      "code-reviewer",
+      "silent-failure-hunter",
+      "pr-test-analyzer",
+      "triage-agent",
+      "codebase-explorer",
+      "codebase-analyst",
+      "health-sentinel"
+    ],
+    "agents_missing": [],
+    "verifiers_present": [],
+    "validator": {
+      "binary": "codex",
+      "available": true,
+      "resolved_cmd": "codex exec -s read-only"
+    },
+    "reusable_skills": []
+  },
+  "human_required_classes": "auth / login · payments / money / billing · destructive SQL (DROP/ALTER/rename columns) · secrets / .env · public API contract changes · file deletions · diff > ~400 lines",
+  "notes": []
+}

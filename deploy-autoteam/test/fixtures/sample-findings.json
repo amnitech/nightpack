@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-06-07T00:00:00Z",
+  "stage_completed": "inventory",
+  "repo": {
+    "root": "/home/example/acme-app",
+    "name": "acme/acme-app",
+    "default_branch": "main",
+    "git_host": "github",
+    "gh_auth": true
+  },
+  "stacks": [
+    {
+      "lang": "python",
+      "root": "api",
+      "manifest": "pyproject.toml",
+      "test": "python -m pytest -q",
+      "lint": "ruff check .",
+      "typecheck": "mypy .",
+      "build": null,
+      "sources": { "test": "ci:.github/workflows/ci.yml:31", "lint": "pyproject.toml:44" }
+    },
+    {
+      "lang": "node",
+      "root": "web",
+      "manifest": "package.json",
+      "test": "npm run test:unit",
+      "lint": "npm run lint",
+      "typecheck": "tsc --noEmit",
+      "build": "npm run build",
+      "sources": { "test": "package.json:18", "build": "package.json:15" }
+    }
+  ],
+  "validate_cmd": "cd api && ruff check . && mypy . && python -m pytest -q && cd ../web && npm run lint && tsc --noEmit && npm run test:unit && npm run build",
+  "validate_cmd_source": "chain",
+  "health": {
+    "kind": "http",
+    "probe_hint": "http://localhost:8000/health",
+    "healthy_patterns": ["\"status\":\"ok\""]
+  },
+  "deploy": {
+    "kind": "compose",
+    "cmd": "docker compose up -d --build"
+  },
+  "protected_paths": [".env", ".env.*", "secrets/", "vendor/", "CLAUDE.md"],
+  "worktree_prefix": "acme-app-team",
+  "model": "opus",
+  "max_turns": 400,
+  "cooldown_seconds": 18000,
+  "path_prepend": "~/.local/bin",
+  "k": 3,
+  "labels": {
+    "collision": false,
+    "existing": [],
+    "namespace": null,
+    "backlog": "team-auto",
+    "human": "human-required",
+    "pause": "paused"
+  },
+  "domains": ["backend", "frontend"],
+  "inventory": {
+    "agents_present": [],
+    "agents_missing": ["code-reviewer", "silent-failure-hunter", "pr-test-analyzer"],
+    "verifiers_present": [],
+    "validator": {
+      "binary": "codex",
+      "available": true,
+      "resolved_cmd": "codex exec -s read-only"
+    },
+    "reusable_skills": []
+  },
+  "human_required_classes": "auth · money · destructive-SQL · secrets · upstream-contract · deletions · >400 lines",
+  "notes": []
+}

@@ -1,0 +1,9 @@
+# The bootstrap working dir the skill writes INSIDE a target repo — never part of the kit itself.
+.team/.bootstrap/
+
+# OS / editor cruft
+.DS_Store
+*.swp
+
+# harness artifact (not part of the kit)
+.gastown-ignore

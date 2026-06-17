@@ -1,0 +1,96 @@
+# Orchestrator Playbook — Autoteam Loop
+
+This is the runnable spec the scheduled session (`/schedule` or `cron`) executes on every wake to
+emulate the continuous 24/7 loop. One wake = process the top backlog item(s) to a terminal state
+(merged, escalated to `{{AUTOTEAM_HUMAN_LABEL}}`, or {{AUTOTEAM_PAUSE_LABEL}}). Keep it tight; do not free-wheel.
+
+Contract, gate, classes, and protected paths: `.team/README.md`. Fix upstream, not downstream.
+
+## Each wake
+
+### 0. GUARD
+```bash
+cd {{AUTOTEAM_REPO}}
+if [ -e .team/PAUSE ]; then echo "PAUSED: $(cat .team/PAUSE)"; exit 0; fi
+# Single-flight is enforced by the runner's flock — you won't be re-entered mid-batch.
+# Ignore unrelated prior-session worktrees in `git worktree list`; only the doers YOU
+# spawn this run count toward the K={{AUTOTEAM_K}} limit.
+```
+Append a wake line to `.team/journal/$(date +%F).md`.
+
+### 1. PICK — up to K={{AUTOTEAM_K}} non-conflicting items (parallel fan-out)
+```bash
+gh issue list --label {{AUTOTEAM_BACKLOG_LABEL}} --state open \
+  --json number,title,labels --jq 'sort_by(.labels[].name)'
+```
+Select the top **K={{AUTOTEAM_K}}** highest-priority (`P0`→`P3`) **unblocked** issues NOT labeled
+`{{AUTOTEAM_HUMAN_LABEL}}`/`{{AUTOTEAM_PAUSE_LABEL}}`. **Conflict-aware**: before adding an issue to the batch, infer the
+files it will touch (from the issue body / your knowledge of the code) and DROP any issue whose
+file set overlaps another already in the batch — two parallel doers must never edit the same
+file (merge-conflict + clobber risk). If fewer than K are non-conflicting, take fewer. If none →
+log "backlog empty" and stop. Record the chosen `#<n>` set in the journal.
+
+### 2. DISPATCH — K doers concurrently, each in its own worktree
+Dispatch all picked items **in parallel** via the Agent tool with `isolation: worktree`. The doer
+agents (`{{AUTOTEAM_DOERS}}`) are defined in `.claude/agents/` — match each issue to the doer whose
+domain (backend / frontend / infra / docs / data) fits. Each doer: verify worktree →
+`git fetch origin && git rebase origin/main` → implement upstream + tests → self-validate → push →
+open a PR (do NOT merge). Then steps 3–6 run **per item, independently** — a fast item merges while
+a slower one is still in its fix loop. Do not block the batch on the slowest item.
+
+### 3. GATE — external validator sign-off (the piece a plain plan-to-pr lacks)
+From inside the worktree, after the internal lanes are green:
+```bash
+.team/codex_review.sh --base origin/main
+```
+Read the saved review. If the VERDICT is `CHANGES_REQUIRED` or any blocking/major finding
+stands: hand the findings back to the doer (re-dispatch with the findings as the spec), re-run
+the internal validate, then re-run the validator. **Bounded to 3 rounds.** No convergence after 3 →
+`gh pr edit <pr> --add-label {{AUTOTEAM_HUMAN_LABEL}}`, comment the unresolved findings, stop.
+
+### 4. MERGE DECISION
+Merge ONLY when: `{{AUTOTEAM_VALIDATE_CMD}}` green · code-reviewer/silent-failure-hunter/pr-test-analyzer clean ·
+any domain verifier green (if its domain was touched) · **external validator VERDICT: PASS**.
+
+Then check the **{{AUTOTEAM_HUMAN_LABEL}} classes** (see `.team/README.md`:
+{{AUTOTEAM_HUMAN_REQUIRED_CLASSES}}). If the diff touches any → do NOT merge;
+`gh pr edit <pr> --add-label {{AUTOTEAM_HUMAN_LABEL}}` + comment why, stop.
+
+Otherwise auto-merge:
+```bash
+gh pr ready <pr>
+gh pr merge <pr> --squash --delete-branch   # repo policy allows direct main; CI hook bypassed by design
+```
+
+### 5. RECORD + CLEANUP
+```bash
+git worktree remove ../{{AUTOTEAM_WORKTREE_PREFIX}}-<n>-<slug> --force 2>/dev/null || true
+gh issue close <n> --comment "Shipped via autoteam loop: <PR link>"   # if fully resolved
+```
+Append the decision (pick → gate rounds → merge/escalate) to `.team/journal/$(date +%F).md`.
+
+### 6. DEPLOY (make the merge live)
+A merge to `origin/main` is inert until the running service's checkout is synced. The service runs
+from the shared main checkout `{{AUTOTEAM_REPO}}`. After a service-affecting merge, deploy with a
+**fast-forward only** sync that preserves local working-tree edits and untracked files:
+```bash
+cd {{AUTOTEAM_REPO}}
+git fetch origin
+git merge-base --is-ancestor main origin/main || { echo "main not ff-able — STOP, escalate"; exit 1; }
+git merge --ff-only origin/main          # ff won't touch files unchanged upstream; dirty edits survive
+{{AUTOTEAM_DEPLOY_HINT}}     # NO --reload; one strategic restart per deploy
+```
+If the ff is not clean (local main diverged, or an upstream change collides with a dirty file),
+do NOT force it — log it, leave a `.team/PAUSE`-style note, and surface for a human.
+
+### 7. POST-MERGE WATCH
+After deploy, the next `health-sentinel` run verifies the health signal (`autoteam_probe`). On a
+regression it opens a revert PR and trips `.team/PAUSE`. Worktree gate tests are static and need no
+running service; the restart above is the deploy, not a validation step.
+
+## Hard rules
+- Never edit the shared checkout — worktree per task.
+- Never force-push, never rebase `main`, never `git add -A` near `.env*`.
+- Never modify protected paths. Never auto-merge a {{AUTOTEAM_HUMAN_LABEL}} class.
+- Up to K={{AUTOTEAM_K}} non-conflicting items per wake, dispatched in parallel; each reaches its own terminal
+  state (merged / {{AUTOTEAM_HUMAN_LABEL}} / no-converge). The cron re-wakes for the next batch.
