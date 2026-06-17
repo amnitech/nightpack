@@ -138,3 +138,11 @@ install.sh                # symlink the skill into a target repo
 ## License
 
 TBD.
+
+## Contributing
+
+Issues and PRs welcome — if this is useful to you, improvements are a gift to the next engineer who deploys it.
+
+---
+
+<p align="center"><em>Made with ❤️ for all AI engineers.</em></p>
