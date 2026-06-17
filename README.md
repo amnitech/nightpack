@@ -137,7 +137,7 @@ install.sh                # symlink the skill into a target repo
 
 ## License
 
-TBD.
+[MIT](LICENSE) — use it, fork it, ship it.
 
 ## Contributing
 
