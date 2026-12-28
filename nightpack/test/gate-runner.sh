@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # gate-runner.sh — does a pull request get the verdict it deserves, and only that one?
 # Hermetic: a scratch repo, a fake `gh` with real state, stub reviewer and stub fixer. Needs jq.
-# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config]   (default: all, in parallel)
+# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet]   (default: all, in parallel)
 set -uo pipefail
-GROUPS_="verdicts limits waits config"
+GROUPS_="verdicts limits waits config packet"
 if [ $# = 0 ]; then
 	out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT; rc=0
 	for g in $GROUPS_; do bash "$0" "$g" > "$out/$g" 2>&1 & eval "pid_$g=$!"; done
@@ -22,7 +22,7 @@ ok() { if [ "$2" = "$3" ]; then printf 'ok    %s\n' "$1"; else printf 'FAIL  %s\
 # ── The repo: `make`-less on purpose. "The tests pass" means app.txt does not contain BUG.
 git init -q --bare "$ORIGIN" 2>/dev/null; git init -q "$tmp/repo" 2>/dev/null; cd "$tmp/repo" || exit 1
 git checkout -q -b trunk; git remote add origin "$ORIGIN"
-mkdir -p .team bin src docs scripts; cp "$KIT"/core/team/*.sh "$KIT/core/team/fix_prompt.md" .team/
+mkdir -p .team bin src docs scripts; cp "$KIT"/core/team/*.sh "$KIT"/core/team/*_prompt.md .team/
 printf 'one\ntwo\nthree\n' > app.txt; echo doc > docs/a.md
 echo '! grep -rq BUG app.txt src 2>/dev/null' > scripts/check.sh
 mkdir "$tmp/bin"; cp "$KIT/test/lib/fake_gh.py" "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
@@ -33,6 +33,7 @@ if grep -q '^+.*SMELL'; then echo "hello @somebody"; echo "VERDICT: CHANGES_REQU
 S
 cat > "$tmp/bin/claude" <<'S'
 #!/usr/bin/env bash
+case "$*" in *--restricted*) printf '%s\n' "$*" > "$T/asked"; echo x >> "$T/pages"; cat "$T/page"; exit 0 ;; esac
 echo x >> "$T/fixes"; cat "$T/fixer" > "$T/fixer.run"; bash "$T/fixer.run"
 S
 chmod +x "$tmp/bin/"*
@@ -61,7 +62,7 @@ pr() {
 	[ -z "${4:-}" ] || edit "$1" "$4"
 }
 edit() { jq --arg n "$1" ".prs[\$n] |= ($2)" "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; }
-run() { rm -f "$tmp/reviews" "$tmp/fixes"; bash .team/gate_runner.sh "$@" > "$tmp/out" 2>&1; }
+run() { rm -f "$tmp/reviews" "$tmp/fixes" "$tmp/pages"; bash .team/gate_runner.sh "$@" > "$tmp/out" 2>&1; }
 got() { jq -r --arg n "$1" '.prs[$n] | .state + " " + (.labels | sort | join(","))' "$GH_STATE"; }
 said() { jq -r --arg n "$1" '.prs[$n].comments[]?' "$GH_STATE" | grep -c -- "$2"; }
 lines() { [ -e "$1" ] && wc -l < "$1" | tr -d ' ' || echo 0; }
@@ -139,6 +140,45 @@ ok "a conflict is named"                              "$(got 16) $(said 16 'conf
 close 16
 
 }
+packet() {
+cat > "$tmp/page" <<'P'
+Here is the page.
+### A decision is needed: logins
+**The question.** Merge? cc @someone
+**What is wrong today.** x
+**If you merge.** x
+**If you do not.** x
+**What was checked.** x
+**What could still go wrong.** x
+P
+pr 30 src/auth/a.txt x '.title = "Login change"'; run
+ok "a risky change gets a page for the person"        "$(got 30) $(said 30 'A decision is needed') $(said 30 'Here is the page')" "OPEN gate:green,human-required 1 0"
+ok "written from the facts"                           "$(grep -c -e '^Login change' -e 'sensitive path: src/auth/a.txt' -e 'bash scripts/check.sh — passed' "$tmp/asked")" 3
+ok "which names nobody"                               "$(jq -r '.prs["30"].comments[]' "$GH_STATE" | grep -c '@someone')" 0
+run; ok "once per commit"                             "$(lines "$tmp/pages")" 0
+sed -i '/If you do not/d' "$tmp/page"; pr 31 src/auth/b.txt x; run
+ok "an incomplete page is not posted, nor retried"    "$(said 31 'A decision is needed') $(run; lines "$tmp/pages")" "0 0"
+pr 32 scripts/check.sh true; run
+ok "a change to the gate gets one too"                "$(got 32) $(lines "$tmp/pages")" "OPEN human-required 1"
+for n in 30 31 32; do close $n; done
+config 'AUTOTEAM_AUTOMERGE=0'; pr 33 src/u.txt x; run
+ok "merging off, ordinary change: no page"            "$(got 33) $(lines "$tmp/pages")" "OPEN gate:green,human-required 0"
+config 'AUTOTEAM_PACKET=0'; pr 34 src/auth/c.txt x; run
+ok "the page can be turned off"                       "$(got 34) $(lines "$tmp/pages")" "OPEN gate:green,human-required 0"
+
+over() { .team/pr_overlap.sh "$@" > "$tmp/out" 2>&1; echo $?; }
+ok "overlap: a file someone is changing"              "$(over src/u.txt) $(grep -c '^#33' "$tmp/out")" "1 1"
+ok "overlap: a folder"                                "$(over src/auth/) $(grep -c '^#34' "$tmp/out")" "1 1"
+ok "overlap: files nobody is on"                      "$(over src/zzz.txt src/au)" 0
+ok "overlap: a branch is not its own overlap"         "$(over --head b33)" 0
+ok "overlap: an unknown branch is not a yes"          "$(over --head nope)" 2
+ok "overlap: GitHub down is not a yes"                "$(GH_DOWN=1 over src/u.txt)" 2
+git fetch -q; git checkout -q -B b35 origin/trunk; mkdir -p many; for i in $(seq 120); do echo > "many/$(printf %03d "$i")"; done
+git add -f many; git commit -qm many; git push -q origin b35; git checkout -q trunk
+git -C "$ORIGIN" symbolic-ref refs/pull/35/head refs/heads/b35
+jq '.prs["35"] = (.prs["34"] | .headRefName = "b35")' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"
+ok "overlap: seen beyond GitHub's first 100 files"    "$(over many/118)" 1
+}
 configs() {
 git fetch -q; git merge -q --ff-only origin/trunk; mkdir -p src; echo BUG > src/base.txt; git add -f src; git commit -qm "break trunk"; git push -q origin trunk
 pr 17 src/m.txt x; run
@@ -171,5 +211,5 @@ ok "checks that never end: unavailable"               "$(got 23)" "OPEN gate:una
 config 'AUTOTEAM_PREPARE_CMD="echo ready > prepared"' 'AUTOTEAM_VALIDATE_CMD="test -f prepared"' 'AUTOTEAM_VALIDATE_FULL_CMD="false"'; pr 24 src/t.txt x; run
 ok "the setup command runs before the checks"         "$(got 24)" "MERGED gate:green"
 }
-case "$1" in verdicts|limits|waits) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
+case "$1" in verdicts|limits|waits|packet) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
 exit "$failed"

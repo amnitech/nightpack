@@ -95,6 +95,7 @@ scalars = [
     ("AUTOTEAM_VALIDATE_FULL_CMD", f.get("validate_full_cmd", "")),
     ("AUTOTEAM_GATE_TIMEOUT", str(f.get("gate_timeout_seconds", 3600))),
     ("AUTOTEAM_FIX_ROUNDS", str(f.get("fix_rounds", 3))),
+    ("AUTOTEAM_PACKET", "0" if f.get("review_packet") is False else "1"),
     ("AUTOTEAM_LIGHT_PATHS", " ".join(f.get("light_paths", []))),
     ("AUTOTEAM_LIGHT_MAX_LINES", str(f.get("light_max_lines", 150))),
     ("AUTOTEAM_MAX_DIFF_LINES", str(f.get("max_diff_lines", 400))),

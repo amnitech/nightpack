@@ -52,7 +52,12 @@ PR already exists for this branch: {url}
 Use `gh pr view` to see details or `gh pr edit` to modify.
 ```
 
-**CHECKPOINT**: Not on base branch. Working directory is clean. Has commits. No existing PR.
+### 1.3 Is someone else on the same files?
+
+If `.team/pr_overlap.sh` exists, run it. Exit 1 → show the overlap and ask: wait, build on that branch, or
+say in the body that this one replaces it. Exit 2 → it could not check; say so.
+
+**CHECKPOINT**: Not on base branch. Working directory is clean. Has commits. No existing PR. No unannounced overlap.
 
 ---
 
@@ -230,6 +235,7 @@ gh pr checks 2>/dev/null
 ### Next Steps
 
 - Wait for CI checks to pass
+- If the repo has `.team/gate_runner.sh`, offer the same gate as the night loop: `gh pr edit {number} --add-label gate:requested`
 - Request review: `gh pr edit --add-reviewer @username`
 - Self-review first: `/dev-workflow review {pr-number}`
 ```

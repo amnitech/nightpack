@@ -29,7 +29,8 @@ Select the top **K={{AUTOTEAM_K}}** highest-priority (`P0`→`P3`) **unblocked**
 `{{AUTOTEAM_HUMAN_LABEL}}`/`{{AUTOTEAM_PAUSE_LABEL}}`, and with no open pull request that closes them already
 (`gh pr list --state open --search "<n> in:body"`). **Conflict-aware**: before adding an issue to the batch, infer the
 files it will touch (from the issue body / your knowledge of the code) and DROP any issue whose
-file set overlaps another already in the batch or an open pull request — two parallel doers must never edit the same
+file set overlaps another already in the batch, or an open pull request (`.team/pr_overlap.sh <files>`
+exits 0 when nobody is on them) — two parallel doers must never edit the same
 file (merge-conflict + clobber risk). If fewer than K are non-conflicting, take fewer. If none →
 log "backlog empty" and stop. Record the chosen `#<n>` set in the journal.
 

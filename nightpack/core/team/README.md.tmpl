@@ -41,6 +41,13 @@ The script merges only when `AUTOTEAM_AUTOMERGE=1`; until then every lane waits 
 | `gate:fixing` | that agent is at work | back to `gate:requested` |
 | `gate:unavailable` | the gate could not run | asked again on its own; it says nothing about the change |
 
+When the change itself is why a person must decide, an agent that can only read writes a one-screen page
+on the pull request: the question, what changes if you merge, what was checked and by whom, what could
+still go wrong. `AUTOTEAM_PACKET=0` turns it off.
+
+Before starting on something, `.team/pr_overlap.sh <files>` tells whether an open pull request is
+already changing the same files.
+
 Any pull request can use the gate, not only the loop's: add `gate:requested`. A new push after a verdict
 sends it back to the queue. `.team/gate_runner.sh --status` shows where everything stands, and
 `--once <pr>` judges one now. Every script runs from the copy on `{{AUTOTEAM_BASE_BRANCH}}`, so a branch cannot

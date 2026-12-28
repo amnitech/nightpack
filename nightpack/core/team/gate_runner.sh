@@ -50,7 +50,7 @@ fi
 unset GATE_FROM_BASE
 
 case "${1:-}" in
-	"")     ensure_labels; ( gate_pass ); ( fix_pass ) ;;   # subshells: leaving one always frees its lock
+	"")     ensure_labels; ( gate_pass ); ( fix_pass; packet_pass ) ;;   # subshells: leaving one always frees its lock
 	--once) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "usage: gate_runner.sh --once <pr>" >&2; exit 2; }
 	        ensure_labels
 	        exec 8>"$TEAM/.gate.lock"; flock -n 8 || { say "a gate is already running, try again later"; exit 1; }
@@ -209,7 +209,7 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 		case "$rc" in
 			0) ;;
 			1) result=red note="the external reviewer asks for changes"; return ;;
-			5) result=human note="its checks pass, but it changes the gate itself, and a gate cannot clear its own changes"; return ;;
+			5) result=gate-edit note="its checks pass, but it changes the gate itself, and a gate cannot clear its own changes"; return ;;
 			124|137) note="the external reviewer did not answer in time"; return ;;
 			127) note="no external reviewer is installed"; return ;;
 			*) note="the external reviewer gave no verdict (exit $rc)"; return ;;
@@ -242,7 +242,7 @@ Lane $LANE: $LANE_WHY."
 			set_state "$pr" gate:changes-required
 			if [ "$n" -gt "$FIX_ROUNDS" ]; then to_person "$pr"; next="Next: a person. $FIX_ROUNDS automatic fix(es) allowed, none left."
 			else next="Next: a fresh agent fixes it (attempt $n of $FIX_ROUNDS)."; fi ;;
-		human)
+		human|gate-edit)
 			head="Gate: a person must take this"; next="Next: a person reviews and merges it."
 			set_state "$pr" ""; to_person "$pr" ;;
 		base-red)
@@ -345,6 +345,66 @@ $1"; }
 	git fetch -q origin "$branch" && git merge-base --is-ancestor "$sha" "$new" || { give_up "The fixer rewrote the history of \`$branch\`, which it must never do."; return; }
 	drop_tree "$tree"; record "$pr" "$new" fixed "$note"; say "#$pr fixed at ${new:0:12}, back to the gate"
 	set_state "$pr" gate:requested
+}
+
+# ── The page a person reads before deciding on a risky change ───────────────────────────────────
+packet_pass() {   # runs under the fix lock: one agent at a time
+	[ "${AUTOTEAM_PACKET:-1}" = 1 ] && [ ! -e "$TEAM/PAUSE" ] || return 0
+	[ "$(cat "$TEAM/.cooldown" 2>/dev/null || echo 0)" -le "$(date +%s)" ] 2>/dev/null || return 0
+	local n labels head list
+	list="$(prs "$HUMAN")" || return 1
+	while IFS=$'\t' read -r n labels head; do
+		[ -n "$n" ] && ! has "$labels" "$HOLD" || continue
+		[ "$(count "$n" "$head" packet)$(count "$n" "$head" packet-failed)" = 00 ] || continue
+		# Only what the gate cleared, and only if the change itself is why a person is asked. With
+		# merging turned off every pull request waits for a person, and most need no page.
+		[ "$(count "$n" "$head" green)$(count "$n" "$head" gate-edit)" != 00 ] || continue
+		git fetch -q origin "$B" "pull/$n/head" || continue
+		[ "$("$HERE/lane.sh" "origin/$B" "$head" 2>/dev/null | sed -n 's/^LANE=//p')" = 2 ] || [ "${AUTOTEAM_AUTOMERGE:-0}" = 1 ] || continue
+		packet_one "$n" "$head"; break
+	done <<< "$list"
+}
+
+ask() {  # directory, prompt, output file: an agent that can read that directory and do nothing else
+	( cd "$1" && timeout -k 60 900 env -u CLAUDECODE claude -p "$2" --restricted --strict-mcp-config --tools "Read,Grep,Glob" \
+		--model "$AUTOTEAM_MODEL" --max-turns 40 --output-format text ) > "$3" 2>"$3.log" </dev/null 7>&- 8>&-
+}
+
+packet_one() {  # pr sha
+	local pr="$1" sha="$2" tree="$TREES-packet-$1" out issue review page h
+	out="$J/gates/$pr-$(round_of "$pr").packet.md"; review="$J/gates/$pr-$(round_of "$pr").review.md"
+	say "#$pr writing the page for the person who decides"
+	new_tree "$tree" "$sha" >/dev/null || { say "#$pr no worktree for the page"; return; }
+	issue="$(gh pr view "$pr" --json closingIssuesReferences --jq '.closingIssuesReferences[0].number // empty')"
+	ask "$tree" "$(cat "$HERE/packet_prompt.md")
+
+## Why a person is asked
+$("$HERE/lane.sh" "origin/$B" "$sha" 2>/dev/null | sed -n 's/^WHY=/- /p')
+
+## What the script ran
+$(sed -n 's/^=== [^:]*: /- /p' "$J/gates/$pr-$(round_of "$pr").log") — passed, on the result of the merge
+
+## What the external reviewer wrote
+$([ -s "$review" ] && head -c 20000 "$review" || echo "No machine review: this change was not shown to it, or it had approved this commit before.")
+
+## The pull request
+$(gh pr view "$pr" --json title,body --jq '.title + "\n\n" + .body' | head -c 8000)
+
+## The issue
+$([ -n "$issue" ] && gh issue view "$issue" --json title,body --jq '.title + "\n\n" + .body' | head -c 8000 || echo "none linked")
+
+## The diff
+$(git diff "origin/$B...$sha" | head -c 60000)" "$out"
+	drop_tree "$tree"
+	page="$(sed -n '/^### A decision is needed/,$p' "$out")"
+	for h in "The question." "What is wrong today." "If you merge." "If you do not." "What was checked." "What could still go wrong."; do
+		grep -qF "**$h**" <<< "$page" || { record "$pr" "$sha" packet-failed "no \"$h\""; say "#$pr the page is incomplete, not posted (see $out and $out.log)"; return; }
+	done
+	[ "${#page}" -le 8000 ] || { record "$pr" "$sha" packet-failed "too long"; say "#$pr the page is too long, not posted"; return; }
+	comment "$pr" "$page
+
+<sub>Written by an agent from commit \`${sha:0:12}\`. It read the change, it did not run it.</sub>"
+	record "$pr" "$sha" packet ""; say "#$pr page posted"
 }
 
 main "$@"; exit $?

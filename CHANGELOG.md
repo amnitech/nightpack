@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Deciding, and not colliding
+
+- When a risky change needs a person, an agent that can only read writes a one-screen page on the pull request: the question, what changes if you merge, what was checked and by whom, what could still go wrong. `AUTOTEAM_PACKET=0` turns it off.
+- New `.team/pr_overlap.sh`: is an open pull request already changing these files? The loop asks before it starts, and `/dev-workflow pr` before it opens one.
+
 ### The gate is a script, and it no longer runs inside an agent's turn
 
 - New `.team/gate_runner.sh`, on cron every five minutes. Agents stop at the pull request and label it `gate:requested`; the script tests it on top of the current base, asks the reviewer, and merges or escalates. Before, the orchestrating agent ran the gate itself: it paid for the wait, and a cut-off left pull requests without a verdict.
