@@ -43,9 +43,13 @@ source "$TEAM/autoteam.config.sh" || { block "$TEAM/autoteam.config.sh does not 
 export PATH="${AUTOTEAM_PATH_PREPEND:+$AUTOTEAM_PATH_PREPEND:}$PATH"
 B="${AUTOTEAM_BASE_BRANCH:-main}"; V="${AUTOTEAM_VALIDATOR_CMD:-codex exec -s read-only}"
 case "${AUTOTEAM_VALIDATE_CMD:-}" in ""|true|:|*"<"*">"*|"echo "*) block "AUTOTEAM_VALIDATE_CMD checks nothing: '${AUTOTEAM_VALIDATE_CMD:-}'" ;; esac
-for c in git gh claude flock timeout python3 "${V%% *}"; do command -v "$c" >/dev/null || block "'$c' is not installed, or not on the PATH cron will have"; done
-gh auth status >/dev/null 2>&1 || block "gh is not signed in: run 'gh auth login'"
-git -C "$REPO" fetch -q origin "$B" || block "cannot fetch $B"
+# Asked as cron will ask: your terminal has a longer PATH, an ssh agent, tokens, an unlocked keyring.
+as_cron() { env -i HOME="$HOME" LOGNAME="${LOGNAME:-$(id -un)}" SHELL=/bin/sh PATH="${AUTOTEAM_PATH_PREPEND:+$AUTOTEAM_PATH_PREPEND:}/usr/bin:/bin" "$@" </dev/null; }
+for c in git gh claude flock timeout python3 "${V%% *}"; do
+	as_cron sh -c 'command -v "$1"' _ "$c" >/dev/null || block "cron will not find '$c': install it, or add its folder to AUTOTEAM_PATH_PREPEND$(p="$(command -v "$c")" && echo " (here it is in $(dirname "$p"))")"
+done
+as_cron gh auth status >/dev/null 2>&1 || block "gh is not signed in from cron: run 'gh auth login' (with --insecure-storage if your keyring is locked when you are away)"
+as_cron env GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes" git -C "$REPO" fetch -q origin "$B" || block "cannot fetch $B from cron: use an https remote with 'gh auth setup-git', or an ssh key that needs no agent"
 for f in autoteam.config.sh gate_runner.sh lane.sh codex_review.sh merge_pr.sh deploy.sh holdout.sh fix_prompt.md packet_prompt.md; do
 	git -C "$REPO" cat-file -e "origin/$B:.team/$f" 2>/dev/null || block ".team/$f is not on $B: the gate runs from there, commit and push it first"
 done
