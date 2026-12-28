@@ -71,6 +71,17 @@ So that {benefit/value}
 
 ## Phase 2: EXPLORE — Deep Codebase Intelligence
 
+If the repo has a knowledge bundle, read what is written about the files you expect to change **before**
+designing:
+
+```bash
+python3 scripts/knowledge/kb.py route {files}
+python3 scripts/knowledge/kb.py search {feature keywords}
+```
+
+A design that breaks a documented invariant usually replays a recorded incident. List the concepts the
+plan touches; if one no longer matches the source, the source wins and the plan includes fixing it.
+
 Launch 2-3 agents in parallel using the Agent tool:
 
 ### Agent 1: Codebase Explorer (`codebase-explorer`)

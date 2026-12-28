@@ -72,7 +72,13 @@ ls .dev-workflow/reviews/ 2>/dev/null
 
 **If no implementation report**: Note in review that no report was found.
 
-### 2.3 Read Affected Files
+### 2.3 Check the Documented Invariants
+
+If the repo has a knowledge bundle, run `python3 scripts/knowledge/kb.py route {changed files}` and read the matches.
+A diff can be correct, tested, and still undo a rule that cost an incident. Contradicted by accident:
+**High**, or **Critical** on money, auth or data. Changed on purpose: the PR must update the concept.
+
+### 2.4 Read Affected Files
 
 Read the full files being changed (not just the diff) — context matters. Check for related test files.
 

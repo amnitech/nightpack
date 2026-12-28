@@ -37,6 +37,22 @@ Document:
 
 ---
 
+## Phase 1b: RECOGNISE — Has This Happened Before?
+
+If the repo has a knowledge bundle, look before forming a hypothesis:
+
+```bash
+python3 scripts/knowledge/kb.py search {symptom keywords}
+python3 scripts/knowledge/kb.py route {files in the stack trace}
+```
+
+Beware the failure that looks like a success: valid output that is not what was asked, and no error. "No
+stack trace" does not mean nothing failed. Ask what was produced, and what was asked for.
+
+Once the root cause is confirmed, record it with `/knowledge-capture` if it left a rule.
+
+---
+
 ## Phase 2: HYPOTHESIZE — Form Theories
 
 ### 2.1 Generate Hypotheses

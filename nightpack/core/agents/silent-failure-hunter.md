@@ -34,6 +34,15 @@ Silent failures are critical defects. Period.
 
 ## Hunting Process
 
+### Step 0: How this repo has failed before
+
+```bash
+[ -f scripts/knowledge/kb.py ] && python3 scripts/knowledge/kb.py route <changed files>
+```
+
+If the repo has a `knowledge/incidents/`, read its index: failures that looked like successes come back
+in the same shape. A change that contradicts a documented invariant is a high-confidence finding.
+
 ### Step 1: Locate All Error Handling
 
 Find every error handling location in scope.

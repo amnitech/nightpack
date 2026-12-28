@@ -38,6 +38,17 @@ Always clarify what you're reviewing at the start.
 2. Get the diff or files to review
 3. Identify the languages and frameworks involved
 
+### Step 1b: What is already written about these files
+
+If the repo has a knowledge bundle, read the concepts that claim the changed files:
+
+```bash
+[ -f scripts/knowledge/kb.py ] && python3 scripts/knowledge/kb.py route <changed files>
+```
+
+A change that contradicts a documented invariant is a finding (confidence 90+): quote the invariant and
+name the concept. If the change makes a concept false on purpose, updating it belongs in the same PR.
+
 ### Step 2: Review Against Guidelines
 
 Check for explicit violations of project rules:

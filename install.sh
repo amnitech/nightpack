@@ -5,11 +5,16 @@
 # Usage:
 #   ./install.sh                 # global: ~/.claude/skills/nightpack
 #   ./install.sh <target-repo>   # project: <target-repo>/.claude/skills/nightpack
+#   ./install.sh --tools <repo>  # no loop: copies the skills, the agents and the knowledge bundle
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="$HERE/nightpack"
 [ -d "$SRC" ] || { echo "ERROR: $SRC not found — run from the nightpack repo root." >&2; exit 1; }
+
+if [ "${1:-}" = --tools ]; then
+	shift; exec "$SRC/core/install_core.sh" "$@"
+fi
 
 if [ $# -ge 1 ]; then
 	DEST_DIR="$1/.claude/skills"

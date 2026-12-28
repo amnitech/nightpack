@@ -23,7 +23,7 @@ operator INVENTORY needs PROBE first and run `stages/probe.md` (Step 1–9) befo
 
 Read `core/MANIFEST.md` for the **generic agent set** (always-install): `code-reviewer`,
 `silent-failure-hunter`, `pr-test-analyzer`, `triage-agent`, `codebase-explorer`,
-`codebase-analyst`, plus `health-sentinel`. List the target's agents:
+`codebase-analyst`, `knowledge-curator`, plus `health-sentinel`. List the target's agents:
 
 ```bash
 ls .claude/agents/*.md 2>/dev/null | xargs -n1 basename 2>/dev/null | sed 's/\.md$//'

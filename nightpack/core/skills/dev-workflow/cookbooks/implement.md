@@ -143,6 +143,19 @@ After ALL tasks are complete, run the full validation suite from the plan. Run o
 
 ---
 
+### Does this change make a concept false?
+
+If the repo has a knowledge bundle:
+
+```bash
+python3 scripts/knowledge/kb.py route $(git diff --name-only {base-branch}...HEAD)
+```
+
+A concept that is still true needs nothing. One that is now false is corrected in this same change. If
+the work taught something durable (a root cause, a binding decision, a trap), use `/knowledge-capture`.
+
+---
+
 ## Phase 5: REPORT — Write Implementation Report
 
 Save to `.dev-workflow/reports/{slug}-report.md` using the plan's slug.

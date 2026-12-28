@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        script: [verdict-gate, merge-gate, arm-killswitch, dogfood-scaffold]
+        script: [verdict-gate, merge-gate, knowledge, arm-killswitch, dogfood-scaffold]
     steps:
       - uses: actions/checkout@v4
       - run: bash nightpack/test/${{ matrix.script }}.sh

@@ -44,6 +44,15 @@ Wrong docs are worse than missing docs. Bloated docs are worse than concise docs
 | **Config change** | Update env vars, settings sections |
 | **API change** | Update usage examples |
 
+### Step 1b: The knowledge bundle is documentation too
+
+```bash
+[ -f scripts/knowledge/kb.py ] && python3 scripts/knowledge/kb.py route <changed files>
+```
+
+If the change makes one of these concepts false, report it with the corrected wording. Indexes and
+`ROUTING.md` under `knowledge/` are generated: never suggest editing them by hand.
+
 ### Step 2: Search for Stale Content
 
 | Find | Action |

@@ -19,7 +19,8 @@ the health sentinel is what protects `{{AUTOTEAM_BASE_BRANCH}}` — not manual P
 3. `silent-failure-hunter` — 0 swallowed errors / inappropriate fallbacks introduced
 4. domain verifier (if one is present in `.claude/agents/`) — green when the diff touches its domain
 5. `pr-test-analyzer` — behavioral coverage of changed logic above threshold
-6. **external validator review** — `.team/codex_review.sh`, run from the base branch, exit 0 is the only pass; findings → doer fixes → re-gate → re-review (≤ 3 rounds)
+6. knowledge bundle, if the repo has one: `scripts/knowledge/kb_gate.sh` exits 0
+7. **external validator review** — `.team/codex_review.sh`, run from the base branch, exit 0 is the only pass; findings → doer fixes → re-gate → re-review (≤ 3 rounds)
 
 The merge itself goes through `.team/merge_pr.sh`, also run from the base branch. It trusts nobody: it
 merges only the exact commit the validator approved, with green CI, no sensitive path, no deletion, a

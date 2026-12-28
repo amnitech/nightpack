@@ -58,11 +58,32 @@ self-contained and so INVENTORY has a fixed baseline to compare a target repo ag
 | `docs-impact.md` | Advisory: stale/missing docs after a change (README, docs/, CONTRIBUTING, .env.example). | generic — always install |
 | `type-design-analyzer.md` | Advisory: type design / invariant quality. | generic — always install |
 | `web-researcher.md` | External docs/API research with citations (used by PRD/research workflows). | generic — always install |
+| `knowledge-curator.md` | Corrects concepts that became false, from the commits. Writes only under `knowledge/`. | generic — always install |
 | `health-sentinel.md` | The richer LLM watch (issues + revert PR + kill-switch) complementing `run_sentinel.sh`. Service/port/log/deploy specifics are config-driven `{{PLACEHOLDER}}`s. | template — adapt per repo |
 
-> The 11 generic advisory agents are functionally repo-agnostic; their prose carries a few
+> The 12 generic advisory agents are functionally repo-agnostic; their prose carries a few
 > *illustrative* `src/backend/...`-style example paths from the origin repo (output-format examples,
 > not coupling). They are vendored verbatim so a target's already-present copy can be diffed/reused.
+
+### `knowledge/` — the knowledge bundle (→ target `knowledge/` + `scripts/knowledge/`)
+
+| File | Role | Class |
+|------|------|-------|
+| `scripts/kb.py` | The CLI: which concepts document a file, search, show, what is older than its code, checks. Standard library only. | generic — always install |
+| `scripts/hook_post_edit.sh` | Claude Code hook: after an edit, shows the agent the concepts that claim the file. Always exits 0. | generic — always install |
+| `scripts/kb_gate.sh` | Merge check: the bundle is well-formed and its indexes are current. | generic — always install |
+| `bundle/` | An empty bundle: areas, log entries, and the page that explains the loop. Installed only where there is no `knowledge/` yet. | generic — if absent |
+
+`install_core.sh` installs this, the skills and the agents. SCAFFOLD calls it, and it works without the loop.
+
+### `skills/` other than dev-workflow
+
+| Skill | Role | Class |
+|-------|------|-------|
+| `knowledge` | Read the bundle before researching, deciding or changing. | generic — if absent |
+| `knowledge-capture` | Write a root cause, a decision or a repeated trap into it. | generic — if absent |
+| `issue-grooming` | Turn a raw issue into a checked spec with acceptance criteria. | generic — if absent |
+| `source-discipline` | Establish a fact before building on it. | generic — if absent |
 
 ### `doer-archetypes/` — per-domain doer templates (→ filled into target `.claude/agents/`)
 
@@ -92,7 +113,7 @@ from that domain's `stacks[]` facts + `validate_cmd`/`protected_paths`/`human_re
 A **generalized, de-product-ified dev-workflow skill**: a router (`SKILL.md`) over generalized
 cookbooks, modelled on the origin repo's `dev-workflow` but stripped of all product specifics and
 parameterized per repo. Installed alongside the loop so a deployed repo gets **both** the autonomous
-loop *and* a structured human/Claude dev workflow on its own stack. The 11 generic advisory agents
+loop *and* a structured human/Claude dev workflow on its own stack. The 12 generic advisory agents
 above are its shared substrate (research/plan/review lean on them). The generalization ruleset +
 per-cookbook audit trail lives in `reference/dev-workflow-generalization.md`.
 
