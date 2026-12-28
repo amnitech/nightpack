@@ -77,7 +77,7 @@ synthetic one) and run **one** full doer iteration, ending in the gate — **nev
 1. Create a throwaway worktree (`../$AUTOTEAM_WORKTREE_PREFIX-dryrun-<slug>`), dispatch the matching
    doer (`AUTOTEAM_DOERS`) to implement upstream + tests there.
 2. Run the **full gate** in the worktree: `$AUTOTEAM_VALIDATE_CMD`, the advisory reviewers, then
-   `.team/codex_review.sh --base origin/main` (read the VERDICT).
+   `.team/codex_review.sh --base origin/main` (exit 0 is the only pass).
 3. **STOP — do not merge, do not `gh pr ready`/`gh pr merge`.** Capture the would-be PR (the diff
    summary + the validator VERDICT) for the report.
 4. Remove the worktree:
@@ -85,7 +85,7 @@ synthetic one) and run **one** full doer iteration, ending in the gate — **nev
    git worktree remove "../$AUTOTEAM_WORKTREE_PREFIX-dryrun-<slug>" --force 2>/dev/null || true
    ```
 
-If `codex_review.sh` exits 127 (no validator) here, that is the same required-lane block as Step 1 —
+If `codex_review.sh` exits 127 (no validator) or 4 (no valid verdict) here, that is the same required-lane block as Step 1 —
 surface it, do not treat an un-runnable validator as a pass.
 
 ## Step 4 — Write the report + GATE before ARM

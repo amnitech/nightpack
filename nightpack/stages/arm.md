@@ -37,6 +37,9 @@ Apply `reference/arm-recipe.md` §(c) blocks:
    required-lane rule; `codex_review.sh` fails closed at 127).
 3. **Hollow `validate_cmd`** (PROBE placeholder / `notes[]` warning) → **BLOCK** (no auto-merge on a
    no-op gate).
+   **The gate is on `origin/main`**: the playbook runs the reviewer from there, never from the branch
+   under review. `git fetch -q origin main && git cat-file -e origin/main:.team/codex_review.sh` fails
+   → **BLOCK**: commit `.team/` to `main` first.
 4. **`gh auth status`** OK → else **BLOCK** (`gh auth login`; labels + PRs go through `gh`).
 5. **LLM key in the cron environment** — **detect + instruct, never write.** The headless `claude -p`
    the orchestrator runs needs its key present where cron executes. Detect whether it is exported; if

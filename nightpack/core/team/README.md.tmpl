@@ -19,7 +19,7 @@ the health sentinel is what protects `main` — not manual PR review.
 3. `silent-failure-hunter` — 0 swallowed errors / inappropriate fallbacks introduced
 4. domain verifier (if one is present in `.claude/agents/`) — green when the diff touches its domain
 5. `pr-test-analyzer` — behavioral coverage of changed logic above threshold
-6. **external validator review** — `.team/codex_review.sh`; findings → doer fixes → re-gate → re-review (≤ 3 rounds)
+6. **external validator review** — `.team/codex_review.sh`, run from the base branch, exit 0 is the only pass; findings → doer fixes → re-gate → re-review (≤ 3 rounds)
 
 Auto-merge (squash, `gh`, `push --no-verify`) happens ONLY when every gate is green **and** the
 change is not in a {{AUTOTEAM_HUMAN_LABEL}} class.

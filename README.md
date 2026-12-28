@@ -1,148 +1,101 @@
-# autoteam-kit
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
+  <img alt="A pack of wolves drawn with a single line, which ends at a gate where a person decides" src=".github/assets/banner-light.svg">
+</picture>
 
-**Drop a 24/7 autonomous engineering team into any brownfield GitHub repo — behind a merge gate strong enough to trust on `main` unattended.**
+# nightpack
 
-`autoteam-kit` is a self-deploying meta-skill for [Claude Code](https://claude.com/claude-code). Run it inside a repo and it probes the codebase, adapts itself to your stack, dry-runs the gate, and arms a cron loop that turns labelled issues into reviewed, gated, auto-merged pull requests — while you sleep.
+**A pack of coding agents that works through your GitHub issues at night, behind a merge gate that knows how to say no.**
 
-The hard part of autonomous engineering isn't generating code. It's the **guardrail system that makes unattended auto-merge safe**. That's what this kit packages.
+[![self-tests](https://github.com/amnitech/nightpack/actions/workflows/self-tests.yml/badge.svg)](https://github.com/amnitech/nightpack/actions/workflows/self-tests.yml)
+[![MIT](https://img.shields.io/badge/license-MIT-141414)](LICENSE)
 
----
+nightpack is a skill for [Claude Code](https://claude.com/claude-code). Run it inside a repo: it reads the codebase, writes its own configuration, rehearses once without merging, then installs a scheduled loop that turns labelled issues into reviewed pull requests.
 
-## Why not just spawn a few agents?
+Getting agents to write code is the easy part. The work here went into deciding what they may merge without you.
 
-You can already point Claude Code at a backlog and let subagents open PRs. That gets you code. It doesn't get you something you can *leave running* over your main branch. Here's the difference:
+## Quick start
 
-| | A hand-wired agent team | **autoteam-kit** |
-|---|---|---|
-| **Setup per repo** | Write the agent definitions, the validate command, and the health check yourself, by reading the codebase | A 6-stage bootstrap **probes** the repo and **derives** the adapters — typically minutes, with **zero edits to the core** (everything repo-specific lives in one generated config) |
-| **Run model** | Interactive, session-bound — you drive it | `cron → headless claude -p` playbook; **24/7 unattended**; single-flight lock; automatic back-off on usage limits |
-| **Merge safety** | Opens PRs → stops at CI, or auto-merges naively | A multi-lane review gate **plus an independent external validator** + a bounded fix→re-gate loop |
-| **Trust model** | The same model that wrote the code grades it | A **different, read-only validator** (Codex by default) reviews the diff, refute-by-default; non-convergence **escalates** instead of forcing a merge |
-| **Dangerous changes** | No carve-out — can merge auth / payments / migrations | **human-required classes** (auth, money, destructive SQL, secrets, deletions, large diffs…) are **never auto-merged** — they're opened as a PR for a human |
-| **Failure handling** | Keeps going on a bad deploy | A deterministic **health sentinel** trips a kill-switch (`.team/PAUSE`) the moment health regresses |
-| **Portability** | Bespoke, per repo | One reproducible kit for any brownfield GitHub repo — plus a generic `/dev-workflow` skill for day-to-day human+AI work |
-
-The moat is the gate, not the code-gen. Most "AI fixes your issues" tools stop at "it opened a PR." This kit's value is everything that lets you walk away from it.
-
----
-
-## How it works
-
-`/deploy-autoteam` runs a six-stage bootstrap inside the target repo:
-
-```
-PROBE ──► INVENTORY ──► DERIVE ──► SCAFFOLD ──► DRY-RUN ──► ARM
-  │           │           │           │            │          │
- detect     reuse vs    generate    write the    one shadow  seed labels +
- stacks,    generate    the config  .team/ from  iteration:  install cron +
- test/lint, (agents,    + per-repo  the core     full gate,  verify the
- health,    validator,  doer        templates    NO merge    kill-switch
- deploy     labels)     adapters
-```
-
-Once armed, the loop runs on a schedule:
-
-```
-GUARD (kill-switch?) ──► PICK (≤K non-conflicting labelled issues)
-   ──► DISPATCH (parallel doers, each in its own git worktree)
-   ──► GATE (lint/typecheck/test  +  reviewer agents  +  external validator)
-        └─► fix → re-gate (bounded rounds) ─┐
-   ──► MERGE (only on green gate + validator PASS + no human-required class)
-        └─► else: open a human-required PR
-   ──► RECORD (journal) ──► DEPLOY (best-effort) ──► WATCH (health sentinel)
-```
-
-The engine is the `claude -p` playbook (not an acyclic DAG) precisely because the gate→fix→re-gate loop is cyclic.
-
----
-
-## What you get in a deployed repo
-
-- **The autonomous loop** — `.team/` (orchestrator playbook, runner, health sentinel, external-validator lane) driven by one generated `autoteam.config.sh`.
-- **11 generic advisory agents** — `code-reviewer`, `silent-failure-hunter`, `pr-test-analyzer`, `triage-agent`, `codebase-explorer`, `codebase-analyst`, `code-simplifier`, `comment-analyzer`, `docs-impact`, `type-design-analyzer`, `web-researcher` (installed only if missing — never clobbered).
-- **A `/dev-workflow` skill** — the same disciplined loop for *human* + Claude work: 10 cookbooks (`research`, `investigate`, `prd`, `plan`, `implement`, `review`, `debug`, `commit`, `pr`, `issue`), adapted to your stack from the probe.
-
-Everything repo-specific is confined to the generated `autoteam.config.sh` + the per-repo doer adapters. The portable core ships byte-identical to every deployment — which is how the "0 core edits" guarantee is enforced.
-
----
-
-## Validation
-
-This kit was validated end-to-end against a **real, foreign brownfield Python repository** (outside its origin):
-
-- **Deployed in ~9 minutes**, PROBE → armed, with **0 edits to the core** (all deltas in the generated config + adapters).
-- Then ran **unattended**: it **autonomously merged** gate-passing PRs under a `lint + typecheck + ~99 unit tests + independent-validator` gate.
-- It **correctly escalated every human-required-class change** to a human PR — **0 false auto-merges**.
-- **0 false health-trips** from the sentinel.
-- A real defect found mid-validation (a multi-repo-host cron collision) was fixed **upstream in the kit** and re-gated — never patched in the target.
-
-The bootstrap was proven; so was the autonomy, under the full gate.
-
----
-
-## Quickstart
-
-**Prerequisites** (on the host where the loop will run):
-- [Claude Code](https://claude.com/claude-code) authenticated.
-- `gh` authenticated to the target repo.
-- An external read-only validator on `PATH` (the [Codex CLI](https://github.com/openai/codex) by default; any read-only reviewer behind `AUTOTEAM_VALIDATOR_CMD` works).
-- A backlog of a few small, well-scoped issues to label.
+You need Claude Code and `gh`, both signed in, a second model to act as reviewer ([Codex CLI](https://github.com/openai/codex) by default), and a few small, well-described issues.
 
 ```bash
-git clone https://github.com/<you>/autoteam-kit.git
-cd autoteam-kit
-./install.sh /abs/path/to/your-repo      # symlinks the skill into <repo>/.claude/skills/
+git clone https://github.com/amnitech/nightpack.git && cd nightpack
+./install.sh /path/to/your-repo
 
-# then, inside the target repo:
-cd /abs/path/to/your-repo
-claude
-> /deploy-autoteam        # runs PROBE → INVENTORY → DERIVE → SCAFFOLD → DRY-RUN → ARM
+cd /path/to/your-repo && claude
+> /nightpack
 ```
 
-Confirm at every gate. Watch the first day closely; loosen as confidence grows.
+It stops and asks before each stage. To halt the loop at any time:
 
 ```bash
-touch  <repo>/.team/PAUSE   # kill-switch — halts at the next wake, reversible
+touch .team/PAUSE
 ```
 
----
+## How a change reaches `main`
 
-## What this is *not*
-
-- **Not a forge abstraction.** GitHub + `gh` only (v1). The dependency is recorded so an abstraction stays additive.
-- **Not a hosted control plane.** Each repo gets its own self-contained `.team/` and its own cron. No dashboard, no fleet service.
-- **Not a CI system.** If your repo has CI, the kit reads its status; it does not scaffold pipelines.
-- **Not for greenfield/throwaway repos** with no backlog and no gate to protect.
-
----
-
-## Repository layout
-
-```
-deploy-autoteam/
-├── SKILL.md              # the /deploy-autoteam meta-skill
-├── stages/               # PROBE · INVENTORY · DERIVE · SCAFFOLD · DRY-RUN · ARM
-├── reference/            # probe heuristics, derive mapping, arm recipe
-├── schema/               # findings.schema.json (the bootstrap's data contract)
-├── core/                 # the portable, repo-agnostic payload:
-│   ├── team/             #   loop runner, sentinel, validator lane, playbook templates
-│   ├── agents/           #   the 11 generic advisory agents
-│   ├── doer-archetypes/  #   backend / frontend / infra / docs / data
-│   └── skills/dev-workflow/  # the generic /dev-workflow skill (10 cookbooks)
-└── test/                 # dogfood-scaffold + arm-killswitch self-tests (runnable)
-install.sh                # symlink the skill into a target repo
+```mermaid
+flowchart TD
+  I[Labelled issue] --> D[An agent works<br/>in its own worktree]
+  D --> T[Lint, types, tests]
+  T --> R[Reviewer agents]
+  R --> V{A different model<br/>reads the diff}
+  V -- refuses, 3 rounds max --> D
+  V -- approves --> S{Sensitive change?}
+  S -- no --> M[Merge]
+  S -- yes --> H[A person decides]
+  V -- no clear verdict --> H
+  style H fill:#b93a0a,stroke:#b93a0a,color:#fff
 ```
 
----
+- **The author never grades its own work.** The reviewer is another model, read-only, asked to refute the change.
+- **Some changes always go to a person**: auth, money, destructive SQL, secrets, deletions, large diffs. You choose the list.
+- **Only a real approval passes.** A crash, a quoted verdict or silence all count as no.
+- **A branch cannot touch its own judge.** The reviewer runs from `main`, and any change to the gate goes to a person.
+- **A health check pulls the brake.** If your service goes down after a deploy, the loop pauses itself.
+
+## Try to fool the gate
+
+The self-test needs no network and no model:
+
+```console
+$ bash nightpack/test/verdict-gate.sh
+ok    exit 0   a clean approval passes
+ok    exit 1   a refusal blocks
+ok    exit 1   a refusal that quotes an approval still blocks
+ok    exit 1   our prompt echoed on stderr is not a verdict
+ok    exit 4   our prompt echoed on stdout is not a verdict
+ok    exit 4   an approval followed by a doubt does not pass
+ok    exit 4   a validator that crashes does not pass
+ok    exit 4   a silent validator does not pass
+ok    exit 0   a .gitattributes cannot hide a change
+ok    exit 5   a branch that edits the gate goes to a human
+ok    exit 3   an empty diff is not an approval
+ok    exit 127 a missing validator blocks
+VERDICT-GATE PASS
+```
+
+It exists because the first version failed. That gate searched the whole transcript for `VERDICT: PASS`, and the transcript included our own question, which contains those words. A refusal could come back as an approval. **If you deployed this kit under its former name, `autoteam-kit`, read the [upgrade note](CHANGELOG.md).**
+
+If you find a thirteenth way through, please open an issue.
+
+## What it installs
+
+| Where | What |
+|---|---|
+| `.team/` | The loop: playbook, runner, reviewer, health check, and one generated config file |
+| `.claude/agents/` | Review and research agents, added only where you have none by that name |
+| `/dev-workflow` | The same discipline for the work you do by hand: plan, implement, review, debug, commit |
+
+Setup runs in six stages, each described in [`nightpack/stages`](nightpack/stages): probe, inventory, derive, scaffold, dry run, arm. Everything specific to your repo lives in the config and the agents it generates. The files and variables inside keep the `autoteam` prefix.
+
+## Limits
+
+- The orchestrator is a model following a playbook. The gate gives it a clear answer, but nothing in this kit physically stops an agent that holds your `gh` credentials from merging. Turn on GitHub branch protection as well.
+- The reviewer can read the repo, including text written by the branch under review. It is told to distrust it, which is not a guarantee.
+- A review is an opinion. Weak tests and vague issues still produce weak changes.
+- GitHub only. No dashboard. Not useful on a repo without tests.
 
 ## License
 
-[MIT](LICENSE) — use it, fork it, ship it.
-
-## Contributing
-
-Issues and PRs welcome — if this is useful to you, improvements are a gift to the next engineer who deploys it.
-
----
-
-<p align="center"><em>Made with ❤️ for all AI engineers.</em></p>
+[MIT](LICENSE). Built by [Pierre Lanoy](https://amnitech.xyz). See also [thumbproof](https://github.com/amnitech/thumbproof), which gives the gate eyes on mobile.

@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://example.com/autoteam/findings.schema.json",
-  "title": "deploy-autoteam bootstrap findings",
+  "title": "nightpack bootstrap findings",
   "description": "The Phase 3 -> Phase 4 contract. PROBE + INVENTORY write/extend a single .team/.bootstrap/findings.json in the target repo that conforms to this schema. Phase 4 (DERIVE+SCAFFOLD) reads it to generate autoteam.config.sh + doer adapters and to copy the portable core. Every field maps either to a render.sh config KEY or to an INVENTORY reuse decision. Stages MUST validate their output against this file (python3 -c json-load is the minimum; jsonschema if available).",
   "type": "object",
   "required": ["schema_version", "repo", "stacks", "validate_cmd", "health", "deploy", "protected_paths", "worktree_prefix", "inventory", "human_required_classes"],

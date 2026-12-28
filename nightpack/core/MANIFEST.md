@@ -97,7 +97,7 @@ per-cookbook audit trail lives in `reference/dev-workflow-generalization.md`. Ph
 
 | File | Role | Class |
 |------|------|-------|
-| `SKILL.md` | The router (frontmatter, routing table, workflow chain, artifact dir, principles). Carries the `{{PROJECT_MAP}}` block token + `{{VALIDATE_CMD}}` scalar. Model-invocable (NOT `disable-model-invocation`) — unlike `/deploy-autoteam`. | template — render per repo |
+| `SKILL.md` | The router (frontmatter, routing table, workflow chain, artifact dir, principles). Carries the `{{PROJECT_MAP}}` block token + `{{VALIDATE_CMD}}` scalar. Model-invocable (NOT `disable-model-invocation`) — unlike `/nightpack`. | template — render per repo |
 | `cookbooks/{plan,implement,review,research,commit,pr}.md` | The **6 core** v1 cookbooks (phases/gates/artifact templates kept; product nouns stripped; commands → tokens or "see the project map"). | template — render per repo |
 | `render-project-map.sh` | Block-insert renderer (python3 engine): fills `{{PROJECT_MAP}}` (multi-line stacks table) in `SKILL.md` + the `{{VALIDATE_CMD}}` scalar across `SKILL.md` + cookbooks, from `findings.json`. Dedicated because `.team/render.sh` is single-line/scalar only. | generic — always install |
 

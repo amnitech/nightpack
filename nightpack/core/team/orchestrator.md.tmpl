@@ -41,16 +41,20 @@ a slower one is still in its fix loop. Do not block the batch on the slowest ite
 ### 3. GATE — external validator sign-off (the piece a plain plan-to-pr lacks)
 From inside the worktree, after the internal lanes are green:
 ```bash
-.team/codex_review.sh --base origin/main
+# The judge comes from main, never from the branch it is judging.
+G=$(mktemp -d) && git fetch -q origin main && git archive origin/main .team | tar -x -C "$G" \
+  && "$G/.team/codex_review.sh" --base origin/main; echo "gate exit $?"; rm -rf "$G"
 ```
-Read the saved review. If the VERDICT is `CHANGES_REQUIRED` or any blocking/major finding
+**The exit code decides, not your reading of the text.** `0` is the only pass. `5` (the branch edits
+`.team/` or `.claude/`) → label {{AUTOTEAM_HUMAN_LABEL}} and stop. `3`, `4` or `127` → no review happened:
+retry once, then escalate; there are no findings to hand back. `1` → read the saved review. If the VERDICT is `CHANGES_REQUIRED` or any blocking/major finding
 stands: hand the findings back to the doer (re-dispatch with the findings as the spec), re-run
 the internal validate, then re-run the validator. **Bounded to 3 rounds.** No convergence after 3 →
 `gh pr edit <pr> --add-label {{AUTOTEAM_HUMAN_LABEL}}`, comment the unresolved findings, stop.
 
 ### 4. MERGE DECISION
 Merge ONLY when: `{{AUTOTEAM_VALIDATE_CMD}}` green · code-reviewer/silent-failure-hunter/pr-test-analyzer clean ·
-any domain verifier green (if its domain was touched) · **external validator VERDICT: PASS**.
+any domain verifier green (if its domain was touched) · **external validator exit code 0**.
 
 Then check the **{{AUTOTEAM_HUMAN_LABEL}} classes** (see `.team/README.md`:
 {{AUTOTEAM_HUMAN_REQUIRED_CLASSES}}). If the diff touches any → do NOT merge;

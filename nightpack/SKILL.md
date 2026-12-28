@@ -1,5 +1,5 @@
 ---
-name: deploy-autoteam
+name: nightpack
 description: |
   Deploy the 24/7 autonomous engineering team into the CURRENT GitHub repo — the same
   loop proven in production on a real brownfield repo (issue backlog → worktree → dispatch → gate + external validator →
@@ -17,7 +17,7 @@ disable-model-invocation: true   # heavyweight installer — operator-triggered 
 argument-hint: "[stage] — omit to run PROBE then INVENTORY"
 ---
 
-# deploy-autoteam
+# nightpack
 
 Bootstrap the portable autoteam kit into the repo you are standing in. This skill is the
 **installer** for the machinery documented in `core/MANIFEST.md`: a repo-agnostic core
@@ -44,7 +44,7 @@ git rev-parse --show-toplevel   # must succeed → you are inside a git repo
 gh auth status                  # must succeed → GitHub is reachable & authenticated
 ```
 
-- **Not a git repo** → "deploy-autoteam must be run from a git repository root. `cd` into the
+- **Not a git repo** → "nightpack must be run from a git repository root. `cd` into the
   target repo (the one with the issue backlog) and re-run."
 - **`gh auth status` fails** → "GitHub CLI is not authenticated. Run `gh auth login` (the loop
   drives issues + PRs through `gh`), then re-run." This is GitHub-only by design (v1 scope);
@@ -108,7 +108,7 @@ PROBE and INVENTORY write/extend a single findings file in the target repo:
    dispatch) — backing cron out and STOPping if it fails — then present the live summary + disarm. It
    consumes `findings.json` + `.team/autoteam.config.sh` verbatim (no re-derivation) and uses
    `reference/arm-recipe.md` for the label set + cron lines + recipes.
-8. If the user explicitly names a stage (`/deploy-autoteam probe|inventory|derive|scaffold|dry-run|arm`),
+8. If the user explicitly names a stage (`/nightpack probe|inventory|derive|scaffold|dry-run|arm`),
    run just that stage. Each assumes its predecessor's findings/staging/`.team/` exists; if missing, it
    says so and runs the predecessor first.
 
@@ -122,7 +122,7 @@ the kill-switch is proven.
 ## Where things live
 
 ```
-.claude/skills/deploy-autoteam/
+.claude/skills/nightpack/
 ├── SKILL.md                     # this file — guard, stage overview, routing
 ├── stages/
 │   ├── probe.md                 # Stage 1 — PROBE

@@ -116,7 +116,7 @@ means a merge is live with no restart (static site / library / CI-publish) — r
    ```bash
    python3 -c "import json; json.load(open('.team/.bootstrap/findings.json'))"   # well-formed
    # if jsonschema is available, also:
-   python3 -c "import json,jsonschema,sys; s=json.load(open('.claude/skills/deploy-autoteam/schema/findings.schema.json')); d=json.load(open('.team/.bootstrap/findings.json')); jsonschema.validate(d,s); print('schema OK')" 2>/dev/null || true
+   python3 -c "import json,jsonschema,sys; s=json.load(open('.claude/skills/nightpack/schema/findings.schema.json')); d=json.load(open('.team/.bootstrap/findings.json')); jsonschema.validate(d,s); print('schema OK')" 2>/dev/null || true
    ```
 3. Present a concise summary and the **GATE** — do NOT proceed to write any config (that's Phase 4):
 
