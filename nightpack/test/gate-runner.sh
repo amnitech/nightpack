@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # gate-runner.sh — does a pull request get the verdict it deserves, and only that one?
 # Hermetic: a scratch repo, a fake `gh` with real state, stub reviewer and stub fixer. Needs jq.
-# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet]   (default: all, in parallel)
+# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden]   (default: all, in parallel)
 set -uo pipefail
-GROUPS_="verdicts limits waits config packet"
+GROUPS_="verdicts limits waits config packet hidden"
 if [ $# = 0 ]; then
 	out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT; rc=0
 	for g in $GROUPS_; do bash "$0" "$g" > "$out/$g" 2>&1 & eval "pid_$g=$!"; done
@@ -33,7 +33,7 @@ if grep -q '^+.*SMELL'; then echo "hello @somebody"; echo "VERDICT: CHANGES_REQU
 S
 cat > "$tmp/bin/claude" <<'S'
 #!/usr/bin/env bash
-case "$*" in *--restricted*) printf '%s\n' "$*" > "$T/asked"; echo x >> "$T/pages"; cat "$T/page"; exit 0 ;; esac
+case "$*" in *"hidden acceptance scenarios"*) echo x >> "$T/writes"; cat "$T/scenarios"; exit 0 ;; *--restricted*) printf '%s\n' "$*" > "$T/asked"; echo x >> "$T/pages"; cat "$T/page"; exit 0 ;; esac
 echo x >> "$T/fixes"; cat "$T/fixer" > "$T/fixer.run"; bash "$T/fixer.run"
 S
 chmod +x "$tmp/bin/"*
@@ -179,6 +179,38 @@ git -C "$ORIGIN" symbolic-ref refs/pull/35/head refs/heads/b35
 jq '.prs["35"] = (.prs["34"] | .headRefName = "b35")' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"
 ok "overlap: seen beyond GitHub's first 100 files"    "$(over many/118)" 1
 }
+hidden() {
+printf '#!/usr/bin/env bash\ncat > "$T/judged"; ls -a > "$T/product"; cat "$T/verdict"\n' > "$tmp/bin/judge"; chmod +x "$tmp/bin/judge"
+config 'AUTOTEAM_HOLDOUT=1' "AUTOTEAM_HOLDOUT_CMD=$tmp/bin/judge" 'AUTOTEAM_FIX_ROUNDS=0'
+export AUTOTEAM_HOLDOUT_DIR="$tmp/secret"
+jq '.issues = {"100": {title: "Refund", body: "Refund twice must not pay twice"}, "101": {title: "Better", body: "Make it better"}}' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"
+hold() { .team/holdout.sh "$@" > "$tmp/out" 2>&1; echo $?; }
+printf 'Sure:\n## S1 — once\n- given: a paid order\n- when: refunded twice\n- then: paid back once\n- fails if: an error is shown but money moves\n## S2 — told\n- given: a\n- when: b\n- then: c\n- fails if:\n' > "$tmp/scenarios"
+ok "hidden: a half-written scenario is refused"       "$(hold write 100) $([ -e "$(.team/holdout.sh path 100)" ]; echo $?)" "2 1"
+sed -i 's/^- fails if:$/- fails if: d/' "$tmp/scenarios"
+ok "hidden: scenarios are written from the issue"     "$(hold write 100) $(grep -c '^## S' "$(.team/holdout.sh path 100)")" "0 2"
+ok "hidden: outside the repo, for you alone"          "$(git status --short | grep -c secret) $(stat -c %a "$(.team/holdout.sh path 100)")" "0 600"
+rm "$tmp/writes"; ok "hidden: written once"           "$(hold write 100) $(lines "$tmp/writes")" "0 0"
+echo 'NOT READY: better how?' > "$tmp/scenarios"
+ok "hidden: a vague issue is said to be vague"        "$(hold write 101) $(grep -c 'better how' "$tmp/out")" "4 1"
+L='.closingIssuesReferences = [{number: 100}]'
+printf 'SCENARIO S1: PASS - x\nSCENARIO S2: PASS - y\n' > "$tmp/verdict"; pr 40 src/v.txt x "$L"; run
+ok "hidden: every scenario holds, it merges"          "$(got 40) $(said 40 'does what #100 asks')" "MERGED gate:green 1"
+ok "hidden: the judge saw no history"                 "$(grep -c '^\.git$' "$tmp/product") $(grep -c '^## S' "$tmp/judged")" "0 2"
+printf 'SCENARIO S1: FAIL - pays twice\nSCENARIO S2: PASS - y\n' > "$tmp/verdict"; pr 41 src/w.txt x "$L"; run
+ok "hidden: the wrong answer, approved by everyone else" "$(got 41) $(said 41 'hidden scenario S1 of 2 fails')" "OPEN gate:changes-required,human-required 1"
+ok "hidden: the scenario itself is not given away"    "$(grep -rl 'pays twice' .team/journal | wc -l | tr -d ' ') $(said 41 'pays twice')" "0 0"
+printf 'SCENARIO S1: PASS - x\nSCENARIO S2: INCONCLUSIVE - y\n' > "$tmp/verdict"; pr 42 src/x2.txt x "$L"; run
+ok "hidden: the judge cannot tell: a person"          "$(got 42) $(said 42 'could not be settled')" "OPEN gate:green,human-required 1"
+printf 'SCENARIO S1: PASS - x\n' > "$tmp/verdict"; pr 43 src/y2.txt x "$L"; run
+ok "hidden: a missing answer is not a yes"            "$(got 43)" "OPEN gate:unavailable"
+printf 'SCENARIO S1: FAIL - x\nSCENARIO S1: PASS - x\nSCENARIO S2: PASS - x\n' > "$tmp/verdict"; pr 44 src/z2.txt x "$L"; run
+ok "hidden: nor are two contradictory ones"           "$(got 44)" "OPEN gate:unavailable"
+pr 45 src/a3.txt x "$L | .createdAt = \"2020-01-01T00:00:00Z\""; run
+ok "hidden: scenarios written after the work are ignored" "$(got 45)" "MERGED gate:green"
+rm "$(.team/holdout.sh path 100)"
+ok "hidden: and cannot be written once it started"    "$(hold write 100)" 3
+}
 configs() {
 git fetch -q; git merge -q --ff-only origin/trunk; mkdir -p src; echo BUG > src/base.txt; git add -f src; git commit -qm "break trunk"; git push -q origin trunk
 pr 17 src/m.txt x; run
@@ -211,5 +243,5 @@ ok "checks that never end: unavailable"               "$(got 23)" "OPEN gate:una
 config 'AUTOTEAM_PREPARE_CMD="echo ready > prepared"' 'AUTOTEAM_VALIDATE_CMD="test -f prepared"' 'AUTOTEAM_VALIDATE_FULL_CMD="false"'; pr 24 src/t.txt x; run
 ok "the setup command runs before the checks"         "$(got 24)" "MERGED gate:green"
 }
-case "$1" in verdicts|limits|waits|packet) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
+case "$1" in verdicts|limits|waits|packet|hidden) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
 exit "$failed"

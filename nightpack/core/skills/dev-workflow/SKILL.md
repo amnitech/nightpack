@@ -9,6 +9,7 @@ description: |
                 "trace the request flow", "find where Y is configured"
   INVESTIGATE — "X vs Y for our use case?", "best way to stream job progress?",
                 "can we drop the legacy client?", "how do others handle this?"
+  SPIKE       — "can this even work?", "prove it with a prototype", "spike the socket idea"
   PRD         — "write a PRD for the export feature", "spec the new onboarding flow"
   PLAN        — "plan the migration", "design the refund flow",
                 "create an implementation plan for #337"
@@ -51,6 +52,7 @@ Otherwise, match intent from keywords:
 |--------|----------|---------|
 | Codebase questions, document what exists | "research", "how does", "what is", "where is", "trace", "find" | [cookbooks/research.md](cookbooks/research.md) |
 | Evaluate options / feasibility / prior art | "investigate", "X vs Y", "best way to", "can we", "should we use" | [cookbooks/investigate.md](cookbooks/investigate.md) |
+| Settle a question by building a throwaway | "spike", "prototype", "prove", "can this even work" | [cookbooks/spike.md](cookbooks/spike.md) |
 | Write product requirements | "prd", "requirements", "spec", "product spec" | [cookbooks/prd.md](cookbooks/prd.md) |
 | Create implementation plan | "plan", "design", "architect", "write a plan" | [cookbooks/plan.md](cookbooks/plan.md) |
 | Execute an existing plan | "implement", "execute", "build", "code this", path to `.plan.md` | [cookbooks/implement.md](cookbooks/implement.md) |
@@ -73,8 +75,8 @@ Cookbooks feed into each other. After completing one, suggest the next:
 ```
 research ────┐
 investigate ─┼─► prd ──► plan ──► implement ──► commit ──► pr
-debug ───────┘                       │
-                            review ◄──┘
+debug ───────┤                       │
+spike ───────┘              review ◄──┘
 
 issue  ──► (file a bug/feature) ──► debug (bugs) / prd (features)
 ```
@@ -93,6 +95,7 @@ All artifacts go to `.dev-workflow/`. Create subdirectories as needed on first u
 ├── reports/           # Implementation reports
 ├── reviews/           # PR review reports
 ├── research/          # Research & investigation findings
+├── spikes/            # Questions settled by a throwaway build
 ├── debug/             # Root-cause analyses
 └── issues/            # Write-ups for issues filed / RCAs from gh issues
 ```

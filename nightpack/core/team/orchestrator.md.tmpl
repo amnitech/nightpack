@@ -34,6 +34,11 @@ exits 0 when nobody is on them) — two parallel doers must never edit the same
 file (merge-conflict + clobber risk). If fewer than K are non-conflicting, take fewer. If none →
 log "backlog empty" and stop. Record the chosen `#<n>` set in the journal.
 
+**Hidden scenarios** are {{AUTOTEAM_HOLDOUT}} (1 = on, 0 = skip this). When on, before dispatching each picked
+issue: `.team/holdout.sh write <n>`. Exit 0 → dispatch. `4` → the issue is too vague: comment on it with
+what is missing (the message says), label it {{AUTOTEAM_PAUSE_LABEL}}, drop it. `2` or `3` → dispatch anyway and note it in the
+journal. Never open the scenario file, and never tell a doer that it exists.
+
 ### 2. DISPATCH — K doers concurrently, each in its own worktree
 Dispatch all picked items **in parallel** via the Agent tool with `isolation: worktree`. The doer
 agents (`{{AUTOTEAM_DOERS}}`) are defined in `.claude/agents/` — match each issue to the doer whose

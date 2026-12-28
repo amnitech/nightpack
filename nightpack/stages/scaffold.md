@@ -38,7 +38,7 @@ untouched (or backed up to `<file>.bak` on operator request) and noted — never
 
 Copy these `core/team/` files into the target `.team/` (**preserve exec bits**):
 `run_orchestrator.sh`, `run_sentinel.sh`, `gate_runner.sh`, `lane.sh`, `codex_review.sh`, `merge_pr.sh`,
-`deploy.sh`, `pr_overlap.sh`, `render.sh`, `fix_prompt.md`, `packet_prompt.md`, `orchestrator.md.tmpl`, `README.md.tmpl`. Do NOT copy `autoteam.config.example.sh` (the example) into a live deploy.
+`deploy.sh`, `pr_overlap.sh`, `holdout.sh`, `render.sh`, `fix_prompt.md`, `packet_prompt.md`, `orchestrator.md.tmpl`, `README.md.tmpl`. Do NOT copy `autoteam.config.example.sh` (the example) into a live deploy.
 
 ## Step 3 — Place the generated config + doers
 
@@ -117,7 +117,7 @@ Show the written tree and a "what changed" summary, then **STOP**:
 ### SCAFFOLD acceptance (incl. the dogfood)
 
 - A fresh scaffold writes `.team/{run_orchestrator.sh,run_sentinel.sh,gate_runner.sh,lane.sh,codex_review.sh,
-  merge_pr.sh,deploy.sh,pr_overlap.sh,render.sh,fix_prompt.md,packet_prompt.md,autoteam.config.sh,orchestrator.md,README.md}` + `.team/journal/.gitkeep` + `.team/.gitignore`;
+  merge_pr.sh,deploy.sh,pr_overlap.sh,holdout.sh,render.sh,fix_prompt.md,packet_prompt.md,autoteam.config.sh,orchestrator.md,README.md}` + `.team/journal/.gitkeep` + `.team/.gitignore`;
   `orchestrator.md`/`README.md` have **0** unrendered `{{AUTOTEAM_*}}` tokens.
 - Only `inventory.agents_missing` are installed; `agents_present` are byte-untouched; generated doers
   land in `.claude/agents/`.

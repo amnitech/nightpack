@@ -58,6 +58,10 @@ AUTOTEAM_SENSITIVE_PATHS='(^|[/_.-])(auth|oauth|login|session|permission|payment
 AUTOTEAM_PACKET="1"                               # findings.review_packet — 1: an agent writes a one-screen page for the person who
                                                   # decides on a risky change; 0: they only get the reasons
 
+AUTOTEAM_HOLDOUT="0"                              # findings.holdout — 1: hidden scenarios are written from each issue before the
+                                                  # work, and judged afterwards without the diff (two more model calls per item)
+AUTOTEAM_HOLDOUT_CMD=""                           # findings.holdout_cmd — the judge; "" = the external reviewer's command
+
 # ── Deploy hint (human-readable string rendered into the playbook; real deploy = autoteam_deploy) ──
 AUTOTEAM_DEPLOY_HINT="<deploy cmd>"               # findings.deploy.cmd  (empty/none if a merge is live with no restart)
 

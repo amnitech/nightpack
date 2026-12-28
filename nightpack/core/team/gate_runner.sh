@@ -162,7 +162,7 @@ gate_one() {  # pr
 }
 
 judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
-	local pr="$1" sha="$2" review="$3" out rc tree="$TREES-gate-$1" base_sha cmd
+	local pr="$1" sha="$2" review="$3" out rc tree="$TREES-gate-$1" base_sha cmd HOLDOUT=""
 	result=unavailable note=""
 	git fetch -q origin "$B" "pull/$pr/head" || { note="git fetch failed"; return; }
 	base_sha="$(git rev-parse "origin/$B")"
@@ -215,8 +215,27 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 			*) note="the external reviewer gave no verdict (exit $rc)"; return ;;
 		esac
 	fi
+	if [ "${AUTOTEAM_HOLDOUT:-0}" = 1 ] && [ "$LANE" != 0 ]; then holdout "$pr" "$sha" || return; fi
 	echo "$base_sha" > "$J/tested/$sha" || { note="cannot write to $J"; return; }
-	result=green note="tested on top of \`$B\` at ${base_sha:0:12}"
+	result=green note="tested on top of \`$B\` at ${base_sha:0:12}$HOLDOUT"
+}
+
+holdout() {  # pr sha -> 0 to go on; else sets result and note. Its report never reaches the log a fixer reads.
+	local info issues i when out rc
+	[ ! -e "$J/tested/$2.holdout" ] || { HOLDOUT="$(cat "$J/tested/$2.holdout")"; return 0; }
+	info="$(gh pr view "$1" --json createdAt,closingIssuesReferences --jq '.createdAt + " " + ([.closingIssuesReferences[].number | tostring] | join(" "))')" || { note="cannot read the linked issues"; return 1; }
+	read -r when issues <<< "$info"
+	for i in $issues; do
+		out="$("$HERE/holdout.sh" judge "$i" "$2" "$when" 2>>"$LOG" 8>&-)"; rc=$?
+		case "$rc" in
+			0) HOLDOUT="$HOLDOUT, and it does what #$i asks ($out hidden scenarios hold)" ;;
+			1) result=red note="it does not do what #$i asks: hidden scenario $out fails. Read the issue again, not only the diff"; return 1 ;;
+			3) ;;   # none for this issue
+			4) HOLDOUT="$HOLDOUT, but the hidden scenario $out of #$i could not be settled, so a person decides"; to_person "$1" ;;
+			*) note="the hidden scenarios of #$i could not be judged"; return 1 ;;
+		esac
+	done
+	echo "$HOLDOUT" > "$J/tested/$2.holdout"
 }
 
 checks() {  # directory, command -> its exit code

@@ -29,6 +29,7 @@ def view(n):
         pr["files"] = [{"path": f} for f in changed[:100]]
         pr["changedFiles"] = len(changed)
     pr.setdefault("title", "change " + n); pr.setdefault("body", ""); pr.setdefault("closingIssuesReferences", [])
+    pr.setdefault("createdAt", "2099-01-01T00:00:00Z")
     pr["labels"] = [{"name": l} for l in pr["labels"]]
     return pr
 
@@ -70,7 +71,7 @@ elif cmd == ["pr", "merge"]:
     pr["headRefOid"] = git("rev-parse", head); git("update-ref", "-d", head)
     pr["state"] = "MERGED"; save()
 elif cmd == ["issue", "view"]:
-    answer(state["issues"][args[2]])
+    answer(dict({"comments": []}, **state["issues"][args[2]]))
 elif cmd == ["pr", "ready"] or cmd[0] == "label":
     pass
 else:

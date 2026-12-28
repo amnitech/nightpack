@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Did it do what was asked?
+
+- Optional hidden acceptance test (`AUTOTEAM_HOLDOUT=1`, `.team/holdout.sh`). Scenarios are written from the issue before the work and kept outside the repo. A model checks them on the product, without the diff. It catches a change that is correct, tested, approved, and not what was asked.
+- `/dev-workflow spike`: settle a question by building something you throw away. The conditions for "no" are written first.
+
 ### Deciding, and not colliding
 
 - When a risky change needs a person, an agent that can only read writes a one-screen page on the pull request: the question, what changes if you merge, what was checked and by whom, what could still go wrong. `AUTOTEAM_PACKET=0` turns it off.

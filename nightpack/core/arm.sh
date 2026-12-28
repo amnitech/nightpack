@@ -46,7 +46,7 @@ case "${AUTOTEAM_VALIDATE_CMD:-}" in ""|true|:|*"<"*">"*|"echo "*) block "AUTOTE
 for c in git gh claude flock timeout python3 "${V%% *}"; do command -v "$c" >/dev/null || block "'$c' is not installed, or not on the PATH cron will have"; done
 gh auth status >/dev/null 2>&1 || block "gh is not signed in: run 'gh auth login'"
 git -C "$REPO" fetch -q origin "$B" || block "cannot fetch $B"
-for f in autoteam.config.sh gate_runner.sh lane.sh codex_review.sh merge_pr.sh deploy.sh fix_prompt.md packet_prompt.md; do
+for f in autoteam.config.sh gate_runner.sh lane.sh codex_review.sh merge_pr.sh deploy.sh holdout.sh fix_prompt.md packet_prompt.md; do
 	git -C "$REPO" cat-file -e "origin/$B:.team/$f" 2>/dev/null || block ".team/$f is not on $B: the gate runs from there, commit and push it first"
 done
 [ "$blocked" = 0 ] || exit 1

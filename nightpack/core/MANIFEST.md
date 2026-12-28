@@ -32,6 +32,7 @@ self-contained and so INVENTORY has a fixed baseline to compare a target repo ag
 | `merge_pr.sh` | The only sanctioned merge: re-checks lane, approval, tests on the current base, CI, labels and pause, then merges that exact commit or hands the PR to a person. | generic — always install |
 | `deploy.sh` | Fast-forwards the main checkout and runs `autoteam_deploy`. | generic — always install |
 | `pr_overlap.sh` | Is an open pull request already changing these files? Asked before starting. | generic — always install |
+| `holdout.sh` | Optional hidden acceptance test: scenarios written from the issue before the work, kept outside the repo, judged on the product without the diff. | generic — always install |
 | `packet_prompt.md` | The fixed prompt of the agent that writes the one-screen page for the person deciding on a risky change. It can read, nothing else. | generic — always install |
 | `fix_prompt.md` | The fixed prompt of the agent sent to fix a red pull request. | generic — always install |
 | `render.sh` | Fills `{{AUTOTEAM_*}}` tokens in a `.tmpl` from `autoteam.config.sh`. The `KEYS` array is the exact scalar config contract PROBE/DERIVE must produce. | generic — always install |
@@ -121,7 +122,7 @@ per-cookbook audit trail lives in `reference/dev-workflow-generalization.md`.
 | File | Role | Class |
 |------|------|-------|
 | `SKILL.md` | The router (frontmatter, routing table, workflow chain, artifact dir, principles). Carries the `{{PROJECT_MAP}}` block token + `{{VALIDATE_CMD}}` scalar. Model-invocable (NOT `disable-model-invocation`) — unlike `/nightpack`. | template — render per repo |
-| `cookbooks/{plan,implement,review,research,commit,pr}.md` | The **6 core** v1 cookbooks (phases/gates/artifact templates kept; product nouns stripped; commands → tokens or "see the project map"). | template — render per repo |
+| `cookbooks/*.md` | The 11 cookbooks (phases/gates/artifact templates kept; product nouns stripped; commands → tokens or "see the project map"). | template — render per repo |
 | `render-project-map.sh` | Block-insert renderer (python3 engine): fills `{{PROJECT_MAP}}` (multi-line stacks table) in `SKILL.md` + the `{{VALIDATE_CMD}}` scalar across `SKILL.md` + cookbooks, from `findings.json`. Dedicated because `.team/render.sh` is single-line/scalar only. | generic — always install |
 
 > Long tail (`investigate`, `prd`, `debug`, `issue`) deferred to **Phase 7b** — identical mechanical
