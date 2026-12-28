@@ -72,6 +72,7 @@ verdicts() {
 pr 1 src/a.txt fine; run
 ok "a good change is tested, reviewed, merged"        "$(got 1) $(lines "$tmp/reviews")" "MERGED gate:green 1"
 ok "and deployed"                                     "$(lines "$tmp/deploys") $(git rev-parse HEAD)" "1 $(git -C "$ORIGIN" rev-parse trunk)"
+ok "its branch is gone from GitHub, yours is kept"    "$(git ls-remote origin b1 | wc -l | tr -d ' ') $(git branch --list b1 | wc -l | tr -d ' ')" "0 1"
 ok "and its worktree is gone"                         "$(git worktree list | wc -l | tr -d ' ')" 1
 
 pr 2 docs/b.md text; run
@@ -117,6 +118,13 @@ for _ in 1 2 3; do age 12 8000; run; done
 ok "three retries, then a person"                     "$(got 12) $(said 12 'could not run')" "OPEN gate:unavailable,human-required 2"
 rm "$tmp/reviewer-down"; close 12
 
+pr 25 docs/x.md x; git checkout -q b25; mkdir -p .github/workflows; echo x > '.github/workflows/a"b.yml'; git add -f .github; git commit -qm sneaky; git push -q origin b25; git checkout -q trunk; run
+ok "a file name git has to quote hides nothing"       "$(got 25)" "OPEN human-required"
+jq '.no_label = ["human-required"]' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"
+pr 26 src/auth/n.txt x; run; run
+ok "the human label was deleted: made again, said once" "$(got 26) $(said 26 'a person must merge this')" "OPEN gate:green,human-required 1"
+close 25; close 26
+
 }
 waits() {
 pr 13 src/j.txt x '.statusCheckRollup = [{name: "ci", status: "IN_PROGRESS", conclusion: ""}]'; run
@@ -153,6 +161,12 @@ pr 19 src/o.txt SMELL; echo 'echo "Claude usage limit reached"; exit 1' > "$tmp/
 ok "usage limit: the fix waits, nobody is blamed"     "$(got 19) $([ -s .team/.cooldown ]; echo $?)" "OPEN gate:changes-required 0"
 run; ok "until the limit resets"                      "$(lines "$tmp/fixes")" 0
 rm .team/.cooldown; close 19
+pr 27 src/o2.txt SMELL; echo 'echo "I looked at the quota exceeded path"' > "$tmp/fixer"; run
+ok "a fixer that only talks about quotas: a person"   "$(got 27) $([ -e .team/.cooldown ]; echo $?)" "OPEN gate:changes-required,human-required 1"
+close 27
+pr 28 src/o3.txt x '.labels = ["gate:changes-required","paused"] | .late = ["gate:running"]'; run
+ok "a late answer from GitHub interrupts nothing"     "$(got 28)" "OPEN gate:changes-required,paused"
+close 28
 
 pr 20 src/p.txt x; echo stop > .team/PAUSE; run
 ok "the kill-switch stops everything"                 "$(got 20)" "OPEN gate:requested"

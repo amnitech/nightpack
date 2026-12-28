@@ -45,12 +45,14 @@ if os.environ.get("GH_DOWN"):
     sys.exit(1)
 if cmd == ["pr", "list"]:
     label = opt("--label")
-    answer([view(n) for n, p in state["prs"].items() if p["state"] == "OPEN" and (label is None or label in p["labels"])])
+    # Like GitHub's index: "late" pull requests are still listed under a label they no longer have.
+    answer([view(n) for n, p in state["prs"].items() if p["state"] == "OPEN" and (label is None or label in p["labels"] or label in p.get("late", []))])
 elif cmd == ["pr", "view"]:
     answer(view(args[2]))
 elif cmd == ["pr", "edit"]:
     labels = state["prs"][args[2]]["labels"]
     add, rm = opt("--add-label"), opt("--remove-label")
+    if add in state.get("no_label", []): sys.exit("label not found")
     if add and add not in labels: labels.append(add)
     if rm: labels.remove(rm)
     save()
@@ -63,9 +65,11 @@ elif cmd == ["pr", "merge"]:
     base, head = "refs/heads/" + pr["baseRefName"], "refs/heads/" + pr["headRefName"]
     tree = git("merge-tree", "--write-tree", base, head).split("\n")[0]
     git("update-ref", base, git("-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", tree, "-p", base, "-m", "merge #" + args[2]))
-    pr["headRefOid"] = git("rev-parse", head); git("update-ref", "-d", head)
+    pr["headRefOid"] = git("rev-parse", head); "--delete-branch" in args and git("update-ref", "-d", head)
     pr["state"] = "MERGED"; save()
-elif cmd == ["pr", "ready"] or cmd[0] == "label":
+elif cmd == ["label", "create"]:
+    state["no_label"] = [l for l in state.get("no_label", []) if l != args[2]]; save()
+elif cmd == ["pr", "ready"]:
     pass
 else:
     sys.exit("fake gh: unknown call: " + " ".join(args))
