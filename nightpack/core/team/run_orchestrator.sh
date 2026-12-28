@@ -86,8 +86,8 @@ case "$rc" in 124|137) echo "$(ts) TIMEOUT: the run was stopped after ${RUN_TIME
 # NOTE: the benign rate-limit event carries "overageStatus":"rejected" /
 # "out_of_credits" even when "status":"allowed" (overage = paid spillover beyond
 # the plan, which is simply off) — those strings must NOT trip a cooldown. We key
-# strictly on real block signals.
-if grep -qiE 'usage limit reached|usage limit (hit|exceeded)|Claude usage limit|"status":[[:space:]]*"rejected"|rate.?limit.*(exceeded|reached)|quota exceeded' "$RUNOUT"; then
+# strictly on real block signals, and only when claude failed: a report may well talk about quotas.
+if [ "$rc" != 0 ] && grep -qiE 'usage limit reached|usage limit (hit|exceeded)|Claude usage limit|"status":[[:space:]]*"rejected"|rate.?limit.*(exceeded|reached)|quota exceeded' "$RUNOUT"; then
 	echo $(( $(date +%s) + AUTOTEAM_COOLDOWN_SECONDS )) > "$COOLDOWN"
 	echo "$(ts) COOLDOWN set (+5h): genuine usage-limit BLOCK detected in run output" >> "$LOG"
 fi

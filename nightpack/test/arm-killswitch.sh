@@ -23,6 +23,7 @@ if [ "$1" = -l ]; then
 	[ -e "$TEST_DIR/cron" ] && cat "$TEST_DIR/cron" || { echo "no crontab for you" >&2; exit 1; }
 else cat > "$TEST_DIR/cron"; fi
 S
+sed -i "s|\$TEST_DIR|$tmp|g" "$tmp/bin/"*   # cron hands down no variable, and neither does arm.sh
 chmod +x "$tmp/bin/"*; export PATH="$tmp/bin:$PATH"
 git init -q --bare "$tmp/o.git" 2>/dev/null; git init -q "$tmp/my repo" 2>/dev/null; cd "$tmp/my repo" || exit 1
 git checkout -q -b main; git remote add origin "$tmp/o.git"; git commit -q --allow-empty -m base; git push -q origin main
@@ -37,7 +38,7 @@ grep -q 'is not on main' "$tmp/out"; ok "and because the gate is not committed" 
 sed -i 's|^AUTOTEAM_VALIDATE_CMD=.*|AUTOTEAM_VALIDATE_CMD="make ci"|' .team/autoteam.config.sh
 git add .team; git commit -qm team; git push -q origin main
 touch "$tmp/signed-out"; arm; ok "signed out of GitHub: refused" "$?" 1; rm "$tmp/signed-out"
-sed -i 's|=reviewer|=missing-reviewer|' .team/autoteam.config.sh; arm; ok "no reviewer installed: refused" "$?" 1; git checkout -q .team
+sed -i 's|=reviewer|=missing-reviewer|' .team/autoteam.config.sh; arm; ok "no reviewer installed: refused" "$?" 1; grep -q "cron will not find" "$tmp/out"; ok "and it says where cron looks" "$?" 0; git checkout -q .team
 ok "nothing was touched by a refusal"                     "$(ls "$tmp/cron" "$tmp/labels" 2>/dev/null | wc -l | tr -d ' ')" 0
 
 arm --print; ok "--print passes"                          "$?" 0

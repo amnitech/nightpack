@@ -63,13 +63,17 @@ esac
 say() { echo "$(date -u +%FT%TZ) $*"; }
 prs() {  # label -> "number<TAB>,labels,<TAB>head" of its open pull requests, oldest first
 	gh pr list --state open --label "$1" --limit 100 --json number,isDraft,labels,headRefOid \
-		--jq 'sort_by(.number)[] | select(.isDraft | not) | [.number, "," + ([.labels[].name] | join(",")) + ",", .headRefOid] | @tsv'
+		--jq 'sort_by(.number)[] | select(.isDraft | not) | [.number, "," + ([.labels[].name] | join(",")) + ",", .headRefOid] | @tsv' \
+		| awk -F'\t' -v l=",$1," 'index($2, l)'   # GitHub finds them with an index that can be late; the labels it returns are not
 }
 has() { case "$1" in *",$2,"*) return 0 ;; *) return 1 ;; esac; }   # ,labels, label
 record() { printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$2" "$3" "$4" >> "$J/gates/$1.tsv"; }   # pr sha result note
 last() { tail -1 "$J/gates/$1.tsv" 2>/dev/null | cut -f"$2"; }     # pr, field: 1 time 2 sha 3 result 4 note
 count() { cat "$J/gates/$1.tsv" 2>/dev/null | awk -F'\t' -v s="$2" -v r="$3" '(s == "" || $2 == s) && $3 == r {n++} END {print n+0}'; }  # pr sha-or-"" result
-to_person() { gh pr edit "$1" --add-label "$HUMAN" >/dev/null || say "WARNING: could not label #$1 $HUMAN"; }
+to_person() {
+	gh pr edit "$1" --add-label "$HUMAN" >/dev/null || { gh label create "$HUMAN" >/dev/null; gh pr edit "$1" --add-label "$HUMAN" >/dev/null; } \
+		|| say "WARNING: could not label #$1 $HUMAN"
+}
 comment() {  # pr, text. A review may quote anything: no @ in it may notify anyone.
 	printf '%s\n' "$2" | sed "s/@/@$(printf '\342\200\213')/g" | gh pr comment "$1" --body-file - >/dev/null || say "WARNING: could not comment on #$1"
 }
@@ -172,7 +176,7 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 
 	# Test what the base branch would become, not the branch on its own.
 	out="$(new_tree "$tree" "$sha")" || { note="could not create a worktree: $(head -1 <<< "$out")"; return; }
-	if ! git -C "$tree" -c user.name=gate -c user.email=gate@localhost merge -q --no-edit "$base_sha" >>"$LOG" 2>&1; then
+	if ! git -C "$tree" -c user.name=gate -c user.email=gate@localhost -c merge.ff=true -c commit.gpgsign=false merge -q --no-edit "$base_sha" >>"$LOG" 2>&1; then
 		out="$(git -C "$tree" -c core.quotePath=false diff --name-only --diff-filter=U | paste -sd' ')"
 		[ -n "$out" ] || { note="git merge failed"; return; }
 		result=red note="it conflicts with \`$B\` in: $out"; return
@@ -195,13 +199,18 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 			else result=base-red note="\`$B\` itself fails the same checks, at $base_sha"; fi
 			return ;;
 	esac
-	if [ -f "$tree/scripts/knowledge/kb_gate.sh" ] && ! ( cd "$tree" && bash scripts/knowledge/kb_gate.sh "origin/$B" ) >>"$LOG" 2>&1; then
-		result=red note="the knowledge bundle does not validate: \`bash scripts/knowledge/kb_gate.sh origin/$B\`"; return
+	if [ -f "$tree/scripts/knowledge/kb_gate.sh" ]; then
+		( cd "$tree" && env -u GH_TOKEN -u GITHUB_TOKEN timeout -k 10 300 bash scripts/knowledge/kb_gate.sh "origin/$B" ) >>"$LOG" 2>&1 </dev/null 8>&-; rc=$?
+		case "$rc" in
+			0) ;;
+			124|137) note="the knowledge check did not finish"; return ;;
+			*) result=red note="the knowledge bundle does not validate: \`bash scripts/knowledge/kb_gate.sh origin/$B\`"; return ;;
+		esac
 	fi
 
 	if [ "$LANE" = 0 ]; then
 		echo "light lane" > "$J/approvals/$sha"
-	elif [ -e "$J/approvals/$sha" ] && ! grep -qx "light lane" "$J/approvals/$sha"; then
+	elif [ -e "$J/tested/$sha" ] && [ -e "$J/approvals/$sha" ] && ! grep -qx "light lane" "$J/approvals/$sha"; then
 		echo "=== already approved at this commit, only the base moved" >> "$LOG"
 	else
 		git -C "$tree" checkout -q -f --detach "$sha" >>"$LOG" 2>&1 || { note="git checkout failed"; return; }
@@ -278,7 +287,11 @@ merge_one() {  # pr sha
 	out="$("$HERE/merge_pr.sh" "$pr" 2>&1)"; rc=$?
 	say "#$pr merge_pr.sh ($rc): $(tail -1 <<< "$out")"
 	case "$rc" in
-		0) record "$pr" "$sha" merged ""; say "$("$HERE/deploy.sh" 2>&1 8>&- | tail -1)" ;;
+		0) record "$pr" "$sha" merged ""
+		   if out="$("$HERE/deploy.sh" 2>&1 8>&-)"; then say "$(tail -1 <<< "$out")"
+		   else say "$(tail -1 <<< "$out")"; comment "$pr" "### Merged, but not deployed
+
+$(tail -1 <<< "$out")"; fi ;;
 		4) conclude "$pr" "$sha" red "$(sed 's/^NOT MERGED: //' <<< "$out" | tail -1)" "" ;;
 		8) set_state "$pr" gate:requested ;;
 		3|7) [ $(( $(date +%s) - $(last "$pr" 1) )) -lt 86400 ] || conclude "$pr" "$sha" human "green for a day and still not mergeable: $(tail -1 <<< "$out")" "" ;;
@@ -300,13 +313,13 @@ fix_pass() {
 	[ "${until_:-0}" -le "$(date +%s)" ] 2>/dev/null || { say "no fix until the usage limit resets"; return 0; }
 	list="$(prs gate:changes-required)" || return 1
 	while IFS=$'\t' read -r n labels head; do
-		[ -n "$n" ] && ! has "$labels" "$HUMAN" && ! has "$labels" "$HOLD" && [ "$(last "$n" 2)" = "$head" ] && [ "$(count "$n" "" red)" -le "$FIX_ROUNDS" ] || continue
+		[ -n "$n" ] && ! has "$labels" "$HUMAN" && ! has "$labels" "$HOLD" && [ "$(last "$n" 2)" = "$head" ] && [ "$(last "$n" 3)" != fix-failed ] && [ "$(count "$n" "" red)" -le "$FIX_ROUNDS" ] || continue
 		fix_one "$n" "$head"; break
 	done <<< "$list"
 }
 
 fix_one() {  # pr sha
-	local pr="$1" sha="$2" branch tree="$TREES-fix-$1" note new out log review
+	local pr="$1" sha="$2" branch tree="$TREES-fix-$1" note new out log review rc
 	branch="$(gh pr view "$pr" --json headRefName --jq .headRefName)" || return 1
 	give_up() { drop_tree "$tree"; record "$pr" "$sha" fix-failed "$1"; say "#$pr fix failed: $1"; to_person "$pr"; set_state "$pr" gate:changes-required
 		comment "$pr" "### Fix: a person must take this
@@ -333,9 +346,10 @@ $1"; }
 - the external reviewer's report: $([ -s "$review" ] && echo "$review" || echo "none this round")
 - setup command: ${AUTOTEAM_PREPARE_CMD:-none}
 - validate command: $AUTOTEAM_VALIDATE_CMD" \
-		--permission-mode bypassPermissions --model "$AUTOTEAM_MODEL" --max-turns "$AUTOTEAM_MAX_TURNS" --output-format text ) > "$out" 2>&1 </dev/null 7>&-
+		--permission-mode bypassPermissions --model "$AUTOTEAM_MODEL" --max-turns "$AUTOTEAM_MAX_TURNS" --output-format text ) > "$out" 2>&1 </dev/null 7>&-; rc=$?
 	new="$(git ls-remote origin "refs/heads/$branch" | cut -f1)"
-	if [ "$new" = "$sha" ] && grep -qiE 'usage limit reached|usage limit (hit|exceeded)|Claude usage limit|"status":[[:space:]]*"rejected"|quota exceeded' "$out"; then
+	# Only if claude failed: a fixer may well write "quota exceeded" about the code it is fixing.
+	if [ "$rc" != 0 ] && [ "$new" = "$sha" ] && [ "$(count "$pr" "$sha" fix-quota)" -lt 8 ] && grep -qiE 'usage limit reached|usage limit (hit|exceeded)|Claude usage limit|"status":[[:space:]]*"rejected"|quota exceeded' "$out"; then
 		echo $(( $(date +%s) + ${AUTOTEAM_COOLDOWN_SECONDS:-18000} )) > "$TEAM/.cooldown"
 		record "$pr" "$sha" fix-quota ""; sed -i '/\tfix-start\t/d' "$J/gates/$pr.tsv"
 		say "#$pr usage limit reached, the fix waits"; drop_tree "$tree"; set_state "$pr" gate:changes-required; return

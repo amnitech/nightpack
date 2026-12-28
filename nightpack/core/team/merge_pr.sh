@@ -25,8 +25,8 @@ GITDIR="$(git rev-parse --path-format=absolute --git-common-dir)" || cannot "not
 TEAM="$(dirname "$GITDIR")/.team"
 [ -e "$TEAM/PAUSE" ] && stop 6 "paused ($(head -1 "$TEAM/PAUSE"))"
 
-INFO="$(gh pr view "$PR" --json headRefOid,baseRefName,state,labels --jq '[.headRefOid, .baseRefName, .state, "," + ([.labels[].name] | join(",")) + ","] | join(" ")')" || cannot "gh pr view failed"
-read -r SHA PR_BASE STATE LABELS <<< "$INFO"
+INFO="$(gh pr view "$PR" --json headRefOid,baseRefName,state,headRefName,labels --jq '[.headRefOid, .baseRefName, .state, .headRefName, "," + ([.labels[].name] | join(",")) + ","] | join(" ")')" || cannot "gh pr view failed"
+read -r SHA PR_BASE STATE HEAD_NAME LABELS <<< "$INFO"
 [ "$STATE" = OPEN ] || cannot "PR #$PR is ${STATE:-unknown}"
 [ "$PR_BASE" = "$BRANCH" ] || cannot "PR #$PR targets $PR_BASE, not $BRANCH"
 case "$LABELS" in *",${AUTOTEAM_PAUSE_LABEL:-paused},"*) stop 6 "PR #$PR carries the ${AUTOTEAM_PAUSE_LABEL:-paused} label" ;; esac
@@ -63,15 +63,18 @@ fi
 
 if [ "${#why[@]}" -gt 0 ]; then
 	printf 'A PERSON MUST MERGE PR #%s:\n' "$PR" >&2; printf '  - %s\n' "${why[@]}" >&2
-	gh pr edit "$PR" --add-label "$HUMAN" >/dev/null || echo "WARNING: could not label PR #$PR" >&2
+	# The label is what stops the next pass from asking again. Without it, no comment either.
+	gh pr edit "$PR" --add-label "$HUMAN" >/dev/null || { gh label create "$HUMAN" >/dev/null; gh pr edit "$PR" --add-label "$HUMAN" >/dev/null; } \
+		|| cannot "PR #$PR needs a person, and cannot be labelled $HUMAN"
 	gh pr comment "$PR" --body "The gate approved \`${SHA:0:12}\`, but a person must merge this:
 $(printf -- '- %s\n' "${why[@]}")" >/dev/null || echo "WARNING: could not comment on PR #$PR" >&2
 	exit 5
 fi
 
 gh pr ready "$PR" >/dev/null 2>&1 || true   # fails when it is not a draft
-gh pr merge "$PR" --squash --delete-branch --match-head-commit "$SHA" || {
-	# The merge can succeed and the local branch cleanup fail: ask GitHub, not the exit code.
-	[ "$(gh pr view "$PR" --json state --jq .state)" = MERGED ] || cannot "gh pr merge failed"
-}
+gh pr merge "$PR" --squash --match-head-commit "$SHA"; rc=$?
+# Ask GitHub, not the exit code: with a merge queue, gh succeeds and nothing is merged yet.
+[ "$(gh pr view "$PR" --json state --jq .state)" = MERGED ] || cannot "$([ "$rc" = 0 ] && echo "GitHub accepted the merge but has not done it (a merge queue?)" || echo "gh pr merge failed")"
+# Not gh's --delete-branch: it also deletes the branch, and moves the checkout, on this machine.
+git push -q --force-with-lease="refs/heads/$HEAD_NAME:$SHA" origin ":refs/heads/$HEAD_NAME" 2>/dev/null || true
 echo "MERGED PR #$PR at $SHA"
