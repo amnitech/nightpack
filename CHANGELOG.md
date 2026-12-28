@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### The gate is a script, and it no longer runs inside an agent's turn
+
+- New `.team/gate_runner.sh`, on cron every five minutes. Agents stop at the pull request and label it `gate:requested`; the script tests it on top of the current base, asks the reviewer, and merges or escalates. Before, the orchestrating agent ran the gate itself: it paid for the wait, and a cut-off left pull requests without a verdict.
+- A red pull request gets a fresh agent to fix it, three times at most (`AUTOTEAM_FIX_ROUNDS`), then a person. A fixer that rewrites history, or pushes nothing, goes to a person at once.
+- "The gate could not run" is its own answer. It is retried, and never blamed on the change. So is a base branch that was already broken.
+- Three lanes, decided from the diff (`.team/lane.sh`): light changes can skip the second model (off by default, `AUTOTEAM_LIGHT_PATHS`), risky ones can get heavier checks (`AUTOTEAM_VALIDATE_FULL_CMD`) and always end with a person.
+- The checks run in a fresh worktree; `AUTOTEAM_PREPARE_CMD` says what it needs first.
+- Your own pull requests can use the same gate: add the label.
+- `core/arm.sh` replaces a page of commands the installing agent had to type. It lists every reason to refuse, proves the kill-switch, and undoes itself with `--disarm`, without touching another repo's cron lines (the old instructions removed those too).
+
 ### A memory, and more skills
 
 - New `knowledge/` bundle with its tool (`kb.py`), a hook that shows agents what is written about the file they just edited, and a merge check.
@@ -19,7 +29,7 @@
 - A hung run is stopped after two hours. Before, it kept the lock and every later run skipped.
 - The base branch comes from the config (`AUTOTEAM_BASE_BRANCH`). Before, only `main` worked.
 
-**To upgrade a deployed repo:** pause it, copy `codex_review.sh`, `merge_pr.sh`, `run_orchestrator.sh`, `render.sh` and the two `.tmpl` files from `nightpack/core/team/` into `.team/`, add the new keys of `autoteam.config.example.sh` to your config, render the two templates again with `.team/render.sh`, commit to the base branch, unpause.
+**To upgrade a deployed repo:** pause it, copy everything in `nightpack/core/team/` except `autoteam.config.example.sh` into `.team/`, add the new keys of `autoteam.config.example.sh` to your config, render the two templates again with `.team/render.sh`, commit to the base branch, run `nightpack/core/arm.sh <repo>` to add the new cron line, unpause.
 
 ### Security: the reviewer's refusal could be read as an approval
 
@@ -41,10 +51,8 @@ What changed:
 **To upgrade a deployed repo:**
 
 1. `touch .team/PAUSE`
-2. Copy `nightpack/core/team/codex_review.sh` over `.team/codex_review.sh`.
-3. In `.team/orchestrator.md`, replace sections 3 and 4 with those of `nightpack/core/team/orchestrator.md.tmpl`, filling in your label and validate command.
-4. Commit both to `main`, then `rm .team/PAUSE`.
-5. Look again at the pull requests the loop merged on its own: compare each merge with its review in `.team/journal/`.
+2. Upgrade as described above.
+3. Look again at the pull requests the loop merged on its own: compare each merge with its review in `.team/journal/`.
 
 ### Renamed
 

@@ -57,7 +57,7 @@
     },
 
     "validate_cmd": {
-      "description": "The composite merge-gate command: ordered chain (lint -> typecheck -> test -> build) across all stacks joined with &&, OR a single repo composite (a Make target / script / repo slash-command). -> AUTOTEAM_VALIDATE_CMD. Empty string is INVALID; if no real command exists, record a placeholder AND a loud notes[] warning + a hollow_validate flag.",
+      "description": "The composite merge-gate command, runnable by bash in a fresh worktree: ordered chain (lint -> typecheck -> test -> build) across all stacks joined with &&, OR a single repo composite (a Make target / script; never a slash-command, no model runs the gate). -> AUTOTEAM_VALIDATE_CMD. Empty string is INVALID; if no real command exists, record a placeholder AND a loud notes[] warning + a hollow_validate flag.",
       "type": "string"
     },
     "validate_cmd_source": {
@@ -65,6 +65,14 @@
       "type": ["string", "null"],
       "enum": ["composite", "chain", "ci", null]
     },
+
+    "prepare_cmd": { "type": "string", "description": "What a fresh worktree needs before validate_cmd can run (npm ci, a venv, a copied test config). -> AUTOTEAM_PREPARE_CMD. Default '' (nothing)." },
+    "validate_light_cmd": { "type": "string", "description": "Quicker checks for lane 0. -> AUTOTEAM_VALIDATE_LIGHT_CMD. Default '' (same as validate_cmd)." },
+    "validate_full_cmd": { "type": "string", "description": "Heavier checks for lane 2, e.g. integration tests. -> AUTOTEAM_VALIDATE_FULL_CMD. Default '' (same as validate_cmd)." },
+    "gate_timeout_seconds": { "type": "integer", "description": "Checks slower than this are stopped: gate:unavailable, not a failure. -> AUTOTEAM_GATE_TIMEOUT. Default 3600; at least three times what validate_cmd takes." },
+    "fix_rounds": { "type": "integer", "description": "Automatic fixes of a red pull request before a person. -> AUTOTEAM_FIX_ROUNDS. Default 3, 0 = never." },
+    "light_paths": { "type": "array", "items": { "type": "string" }, "description": "Shell patterns (no spaces) of files so harmless that a small change to them needs no external reviewer, e.g. docs/*. Operator decision. -> AUTOTEAM_LIGHT_PATHS. Default empty." },
+    "light_max_lines": { "type": "integer", "description": "Above this, never lane 0. -> AUTOTEAM_LIGHT_MAX_LINES. Default 150." },
 
     "health": {
       "description": "Service health signal for the sentinel. PROBE step 5. kind:none is valid (recorded, not fabricated).",

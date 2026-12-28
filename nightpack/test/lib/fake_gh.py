@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""A `gh` that keeps its pull requests in a JSON file, for the self-tests. No network.
+
+It pipes answers through the real jq, so the --jq filters of the scripts are tested too.
+GH_STATE: the JSON file. GH_LOG: every call, one per line. ORIGIN: the bare repo behind it.
+"""
+import json, os, subprocess, sys
+
+STATE, LOG, ORIGIN = os.environ["GH_STATE"], os.environ["GH_LOG"], os.environ["ORIGIN"]
+args = sys.argv[1:]
+with open(LOG, "a") as fh:
+    fh.write(" ".join(args).replace("\n", " ") + "\n")
+state = json.load(open(STATE))
+
+
+def opt(name, default=None):
+    return args[args.index(name) + 1] if name in args else default
+
+
+def git(*a):
+    return subprocess.run(["git", "-C", ORIGIN, *a], capture_output=True, text=True).stdout.strip()
+
+
+def view(n):
+    pr = dict(state["prs"][n], number=int(n))
+    if pr["state"] == "OPEN":
+        pr["headRefOid"] = git("rev-parse", "refs/heads/" + pr["headRefName"])
+    pr["labels"] = [{"name": l} for l in pr["labels"]]
+    return pr
+
+
+def answer(value):
+    if opt("--jq") is None:
+        print(json.dumps(value)); return
+    r = subprocess.run(["jq", "-r", opt("--jq")], input=json.dumps(value), text=True, capture_output=True)
+    sys.stdout.write(r.stdout); sys.stderr.write(r.stderr); sys.exit(r.returncode)
+
+
+def save():
+    json.dump(state, open(STATE, "w"))
+
+
+cmd = args[:2]
+if os.environ.get("GH_DOWN"):
+    sys.exit(1)
+if cmd == ["pr", "list"]:
+    label = opt("--label")
+    # Like GitHub's index: "late" pull requests are still listed under a label they no longer have.
+    answer([view(n) for n, p in state["prs"].items() if p["state"] == "OPEN" and (label is None or label in p["labels"] or label in p.get("late", []))])
+elif cmd == ["pr", "view"]:
+    answer(view(args[2]))
+elif cmd == ["pr", "edit"]:
+    labels = state["prs"][args[2]]["labels"]
+    add, rm = opt("--add-label"), opt("--remove-label")
+    if add in state.get("no_label", []): sys.exit("label not found")
+    if add and add not in labels: labels.append(add)
+    if rm: labels.remove(rm)
+    save()
+elif cmd == ["pr", "comment"]:
+    body = sys.stdin.read() if opt("--body-file") == "-" else opt("--body")
+    state["prs"][args[2]].setdefault("comments", []).append(body); save()
+elif cmd == ["pr", "merge"]:
+    pr = state["prs"][args[2]]
+    if opt("--match-head-commit") != view(args[2])["headRefOid"]: sys.exit(1)
+    base, head = "refs/heads/" + pr["baseRefName"], "refs/heads/" + pr["headRefName"]
+    tree = git("merge-tree", "--write-tree", base, head).split("\n")[0]
+    git("update-ref", base, git("-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", tree, "-p", base, "-m", "merge #" + args[2]))
+    pr["headRefOid"] = git("rev-parse", head); "--delete-branch" in args and git("update-ref", "-d", head)
+    pr["state"] = "MERGED"; save()
+elif cmd == ["label", "create"]:
+    state["no_label"] = [l for l in state.get("no_label", []) if l != args[2]]; save()
+elif cmd == ["pr", "ready"]:
+    pass
+else:
+    sys.exit("fake gh: unknown call: " + " ".join(args))

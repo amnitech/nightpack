@@ -27,21 +27,20 @@ self-contained and so INVENTORY has a fixed baseline to compare a target repo ag
 | `run_orchestrator.sh` | One loop iteration: kill-switch check, single-flight flock, quota cooldown, headless `claude -p` over the playbook, best-effort ff-deploy. Repo-agnostic — sources `autoteam.config.sh`. | generic — always install |
 | `run_sentinel.sh` | Deterministic 24/7 health watchdog: retry-with-grace `autoteam_probe` → trip `.team/PAUSE` → open a P0 issue. Repo-agnostic — the probe is config-injected. | generic — always install |
 | `codex_review.sh` | External read-only validator lane (diff-in / `VERDICT:` -out, bounded rounds). Pluggable behind `AUTOTEAM_VALIDATOR_CMD`; Codex (`codex exec -s read-only`) is the built-in default; fails closed (exit 127) if no validator resolves. | generic — always install |
-| `merge_pr.sh` | The only sanctioned merge: re-checks approved commit, CI, sensitive paths, deletions, size and pause, then merges that exact commit or hands the PR to a person. | generic — always install |
+| `gate_runner.sh` | Plays the gate on every pull request labelled `gate:requested`, on cron, without a model: lane, checks on the merged result, external reviewer, then fix, merge or escalate. | generic — always install |
+| `lane.sh` | How much checking a diff deserves (0 light, 1 ordinary, 2 risk), and which files are the gate itself. The only place that defines either. | generic — always install |
+| `merge_pr.sh` | The only sanctioned merge: re-checks lane, approval, tests on the current base, CI, labels and pause, then merges that exact commit or hands the PR to a person. | generic — always install |
+| `deploy.sh` | Fast-forwards the main checkout and runs `autoteam_deploy`. | generic — always install |
+| `fix_prompt.md` | The fixed prompt of the agent sent to fix a red pull request. | generic — always install |
 | `render.sh` | Fills `{{AUTOTEAM_*}}` tokens in a `.tmpl` from `autoteam.config.sh`. The `KEYS` array is the exact scalar config contract PROBE/DERIVE must produce. | generic — always install |
-| `orchestrator.md.tmpl` | The playbook (GUARD→PICK→DISPATCH→GATE→MERGE→RECORD→DEPLOY→WATCH, K-conflict-aware, bounded fix loop). Tokens: `AUTOTEAM_REPO/HUMAN_LABEL/PAUSE_LABEL/K/BACKLOG_LABEL/VALIDATE_CMD/WORKTREE_PREFIX/DEPLOY_HINT`. | template — render per repo |
+| `orchestrator.md.tmpl` | The playbook (GUARD→PICK→DISPATCH→REVIEW→HAND OVER→RECORD, K-conflict-aware). Tokens: `AUTOTEAM_REPO/HUMAN_LABEL/PAUSE_LABEL/K/BACKLOG_LABEL/VALIDATE_CMD/WORKTREE_PREFIX/DEPLOY_HINT`. | template — render per repo |
 | `README.md.tmpl` | The contract (gate lanes, human-required classes, kill-switch, git discipline, journal). Tokens: `AUTOTEAM_HUMAN_LABEL/VALIDATE_CMD/BACKLOG_LABEL/PAUSE_LABEL`. | template — render per repo |
 | `autoteam.config.example.sh` | The single-source-of-truth config, **blanked + documented**. Phase 4 generates the real `autoteam.config.sh` from `findings.json`. | example — never shipped filled |
 
 > Not vendored: a filled `autoteam.config.sh` (carries repo paths/values — that's the per-deploy
 > adapter), `journal/` (per-repo runtime), `orchestrator.md` / `README.md` (the *rendered* outputs).
 
-> **Phase 5 (DRY-RUN + ARM) adds no new core runtime files.** ARM installs the *already-vendored*
-> `run_orchestrator.sh` (hourly) + `run_sentinel.sh` (/15m) on the operator's crontab and seeds the
-> labels — it invokes the proven runtime, it does not add to it. The going-live recipe (the label seed
-> set, the exact crontab lines, the append-if-absent install, and the kill-switch verify) lives in the
-> skill reference **`reference/arm-recipe.md`** (sibling to `probe-heuristics.md` / `derive-mapping.md`),
-> cited by `stages/dry-run.md` + `stages/arm.md` and exercised by `test/arm-killswitch.sh`.
+> `core/arm.sh` stays in the kit: it creates the labels, proves the kill-switch and installs the cron lines.
 
 ### `agents/` — advisory agents (→ target `.claude/agents/`)
 
