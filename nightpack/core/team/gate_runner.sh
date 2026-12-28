@@ -50,7 +50,7 @@ fi
 unset GATE_FROM_BASE
 
 case "${1:-}" in
-	"")     ensure_labels; ( gate_pass ); ( fix_pass ) ;;   # subshells: leaving one always frees its lock
+	"")     ensure_labels; ( gate_pass ); ( fix_pass ); ( packet_pass ) ;;   # subshells: leaving one always frees its lock
 	--once) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "usage: gate_runner.sh --once <pr>" >&2; exit 2; }
 	        ensure_labels
 	        exec 8>"$TEAM/.gate.lock"; flock -n 8 || { say "a gate is already running, try again later"; exit 1; }
@@ -60,6 +60,7 @@ esac
 }
 
 # ── Small tools ─────────────────────────────────────────────────────────────────────────────────
+LIMIT_RE='usage limit reached|usage limit (hit|exceeded)|Claude usage limit|"status":[[:space:]]*"rejected"|quota exceeded'
 say() { echo "$(date -u +%FT%TZ) $*"; }
 prs() {  # label -> "number<TAB>,labels,<TAB>head" of its open pull requests, oldest first
 	gh pr list --state open --label "$1" --limit 100 --json number,isDraft,labels,headRefOid \
@@ -72,10 +73,10 @@ last() { tail -1 "$J/gates/$1.tsv" 2>/dev/null | cut -f"$2"; }     # pr, field: 
 count() { cat "$J/gates/$1.tsv" 2>/dev/null | awk -F'\t' -v s="$2" -v r="$3" '(s == "" || $2 == s) && $3 == r {n++} END {print n+0}'; }  # pr sha-or-"" result
 to_person() {
 	gh pr edit "$1" --add-label "$HUMAN" >/dev/null || { gh label create "$HUMAN" >/dev/null; gh pr edit "$1" --add-label "$HUMAN" >/dev/null; } \
-		|| say "WARNING: could not label #$1 $HUMAN"
+		|| { say "WARNING: could not label #$1 $HUMAN"; return 1; }
 }
 comment() {  # pr, text. A review may quote anything: no @ in it may notify anyone.
-	printf '%s\n' "$2" | sed "s/@/@$(printf '\342\200\213')/g" | gh pr comment "$1" --body-file - >/dev/null || say "WARNING: could not comment on #$1"
+	printf '%s\n' "$2" | sed "s/@/@$(printf '\342\200\213')/g" | gh pr comment "$1" --body-file - >/dev/null || { say "WARNING: could not comment on #$1"; return 1; }
 }
 set_state() {  # pr, gate:<state> or "" -> exactly that one gate: label
 	local now l
@@ -102,7 +103,7 @@ new_tree() { drop_tree "$1" && git worktree add -q --detach "$1" "$2" 2>&1; }
 status() {
 	local n labels head seen=0
 	while IFS=$'\t' read -r n labels head; do
-		seen=1; printf '#%-5s %-42s %s\n' "$n" "$(tr ',' '\n' <<< "$labels" | grep -E "^gate:|^($HUMAN|$HOLD)\$" | paste -sd' ')" "$(last "$n" 3) $(last "$n" 4)"
+		seen=1; printf '#%-5s %-42s %s\n' "$n" "$(tr ',' '\n' <<< "$labels" | grep -E "^gate:|^($HUMAN|$HOLD)\$" | paste -sd' ' -)" "$(last "$n" 3) $(last "$n" 4)"
 	done < <(gh pr list --state open --limit 100 --json number,labels,headRefOid --jq 'sort_by(.number)[] | [.number, "," + ([.labels[].name] | join(",")) + ",", .headRefOid] | @tsv')
 	[ "$seen" = 1 ] || echo "no open pull request"
 }
@@ -166,21 +167,22 @@ gate_one() {  # pr
 }
 
 judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
-	local pr="$1" sha="$2" review="$3" out rc tree="$TREES-gate-$1" base_sha cmd
+	local pr="$1" sha="$2" review="$3" out rc tree="$TREES-gate-$1" base_sha cmd merged HOLDOUT=""
 	result=unavailable note=""
 	git fetch -q origin "$B" "pull/$pr/head" || { note="git fetch failed"; return; }
 	base_sha="$(git rev-parse "origin/$B")"
 	out="$("$HERE/lane.sh" "origin/$B" "$sha" 2>>"$LOG")"; rc=$?
-	LANE="$(sed -n 's/^LANE=//p' <<< "$out")"; LANE_WHY="$(sed -n 's/^WHY=//p' <<< "$out" | paste -sd';')"
+	LANE="$(sed -n 's/^LANE=//p' <<< "$out")"; LANE_WHY="$(sed -n 's/^WHY=//p' <<< "$out" | paste -sd';' -)"
 	[ "$rc" = 0 ] || { note="$LANE_WHY"; return; }
 
 	# Test what the base branch would become, not the branch on its own.
 	out="$(new_tree "$tree" "$sha")" || { note="could not create a worktree: $(head -1 <<< "$out")"; return; }
 	if ! git -C "$tree" -c user.name=gate -c user.email=gate@localhost -c merge.ff=true -c commit.gpgsign=false merge -q --no-edit "$base_sha" >>"$LOG" 2>&1; then
-		out="$(git -C "$tree" -c core.quotePath=false diff --name-only --diff-filter=U | paste -sd' ')"
+		out="$(git -C "$tree" -c core.quotePath=false diff --name-only --diff-filter=U | paste -sd' ' -)"
 		[ -n "$out" ] || { note="git merge failed"; return; }
 		result=red note="it conflicts with \`$B\` in: $out"; return
 	fi
+	merged="$(git -C "$tree" rev-parse HEAD)"
 	cmd="$AUTOTEAM_VALIDATE_CMD"
 	[ "$LANE" != 0 ] || cmd="${AUTOTEAM_VALIDATE_LIGHT_CMD:-$cmd}"
 	[ "$LANE" != 2 ] || cmd="${AUTOTEAM_VALIDATE_FULL_CMD:-$cmd}"
@@ -218,14 +220,37 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 		case "$rc" in
 			0) ;;
 			1) result=red note="the external reviewer asks for changes"; return ;;
-			5) result=human note="its checks pass, but it changes the gate itself, and a gate cannot clear its own changes"; return ;;
+			5) result=gate-edit note="its checks pass, but it changes the gate itself, and a gate cannot clear its own changes"; return ;;
 			124|137) note="the external reviewer did not answer in time"; return ;;
 			127) note="no external reviewer is installed"; return ;;
 			*) note="the external reviewer gave no verdict (exit $rc)"; return ;;
 		esac
 	fi
+	if [ "${AUTOTEAM_HOLDOUT:-0}" = 1 ] && [ "$LANE" != 0 ]; then holdout "$pr" "$sha" "$merged" || return; fi
 	echo "$base_sha" > "$J/tested/$sha" || { note="cannot write to $J"; return; }
-	result=green note="tested on top of \`$B\` at ${base_sha:0:12}"
+	result=green note="tested on top of \`$B\` at ${base_sha:0:12}$HOLDOUT"
+}
+
+holdout() {  # pr sha merged-commit -> 0 to go on; else sets result and note. Its report never reaches the log a fixer reads.
+	local info issues i when out rc
+	[ ! -e "$J/tested/$2.holdout" ] || { HOLDOUT="$(cat "$J/tested/$2.holdout")"; return 0; }
+	info="$("$HERE/holdout.sh" issues "$1")" && [ -n "$info" ] || { note="cannot read the linked issues"; return 1; }
+	read -r when issues <<< "$info"
+	# Whoever writes the description could unlink an issue to escape its scenarios: once linked, always judged.
+	tr ' ' '\n' <<< "$issues" | grep . >> "$J/gates/$1.issues"
+	issues="$(sort -nu "$J/gates/$1.issues")"
+	for i in $issues; do
+		out="$("$HERE/holdout.sh" judge "$i" "$3" "$when" 2>>"$LOG" 8>&-)"; rc=$?
+		case "$rc" in
+			0) HOLDOUT="$HOLDOUT, and it does what #$i asks ($out hidden scenarios hold)" ;;
+			1) result=red note="it does not do what #$i asks: hidden scenario $out fails. Read the issue again, not only the diff"; return 1 ;;
+			3) ;;   # none for this issue
+			4) HOLDOUT="$HOLDOUT, but the hidden scenario $out of #$i could not be settled, so a person decides"
+			   to_person "$1" || { note="a person must decide, and the pull request cannot be labelled $HUMAN"; return 1; } ;;
+			*) note="the hidden scenarios of #$i could not be judged"; return 1 ;;
+		esac
+	done
+	echo "$HOLDOUT" > "$J/tested/$2.holdout"
 }
 
 checks() {  # directory, command -> its exit code
@@ -251,7 +276,7 @@ Lane $LANE: $LANE_WHY."
 			set_state "$pr" gate:changes-required
 			if [ "$n" -gt "$FIX_ROUNDS" ]; then to_person "$pr"; next="Next: a person. $FIX_ROUNDS automatic fix(es) allowed, none left."
 			else next="Next: a fresh agent fixes it (attempt $n of $FIX_ROUNDS)."; fi ;;
-		human)
+		human|gate-edit)
 			head="Gate: a person must take this"; next="Next: a person reviews and merges it."
 			set_state "$pr" ""; to_person "$pr" ;;
 		base-red)
@@ -349,9 +374,9 @@ $1"; }
 		--permission-mode bypassPermissions --model "$AUTOTEAM_MODEL" --max-turns "$AUTOTEAM_MAX_TURNS" --output-format text ) > "$out" 2>&1 </dev/null 7>&-; rc=$?
 	new="$(git ls-remote origin "refs/heads/$branch" | cut -f1)"
 	# Only if claude failed: a fixer may well write "quota exceeded" about the code it is fixing.
-	if [ "$rc" != 0 ] && [ "$new" = "$sha" ] && [ "$(count "$pr" "$sha" fix-quota)" -lt 8 ] && grep -qiE 'usage limit reached|usage limit (hit|exceeded)|Claude usage limit|"status":[[:space:]]*"rejected"|quota exceeded' "$out"; then
+	if [ "$rc" != 0 ] && [ "$new" = "$sha" ] && [ "$(count "$pr" "$sha" fix-quota)" -lt 8 ] && grep -qiE "$LIMIT_RE" "$out"; then
 		echo $(( $(date +%s) + ${AUTOTEAM_COOLDOWN_SECONDS:-18000} )) > "$TEAM/.cooldown"
-		record "$pr" "$sha" fix-quota ""; sed -i '/\tfix-start\t/d' "$J/gates/$pr.tsv"
+		record "$pr" "$sha" fix-quota ""; awk -F'\t' '$3 != "fix-start"' "$J/gates/$pr.tsv" > "$J/gates/$pr.new" && mv "$J/gates/$pr.new" "$J/gates/$pr.tsv"
 		say "#$pr usage limit reached, the fix waits"; drop_tree "$tree"; set_state "$pr" gate:changes-required; return
 	fi
 	[ -n "$new" ] || { give_up "The branch \`$branch\` disappeared."; return; }
@@ -359,6 +384,68 @@ $1"; }
 	git fetch -q origin "$branch" && git merge-base --is-ancestor "$sha" "$new" || { give_up "The fixer rewrote the history of \`$branch\`, which it must never do."; return; }
 	drop_tree "$tree"; record "$pr" "$new" fixed "$note"; say "#$pr fixed at ${new:0:12}, back to the gate"
 	set_state "$pr" gate:requested
+}
+
+# ── The page a person reads before deciding on a risky change ───────────────────────────────────
+packet_pass() {
+	[ "${AUTOTEAM_PACKET:-1}" = 1 ] && [ ! -e "$TEAM/PAUSE" ] || return 0
+	exec 7>"$TEAM/.fix.lock"; flock -n 7 || return 0        # one agent at a time: a fixer, or this
+	[ "$(cat "$TEAM/.cooldown" 2>/dev/null || echo 0)" -le "$(date +%s)" ] 2>/dev/null || return 0
+	local n labels head list
+	list="$(prs "$HUMAN")" || return 1
+	while IFS=$'\t' read -r n labels head; do
+		[ -n "$n" ] && ! has "$labels" "$HOLD" || continue
+		[ "$(count "$n" "$head" packet)" = 0 ] && [ "$(count "$n" "$head" packet-failed)" -lt 3 ] || continue
+		# Only what the gate cleared, and only if the change itself is why a person is asked. With
+		# merging turned off every pull request waits for a person, and most need no page.
+		[ "$(count "$n" "$head" green)$(count "$n" "$head" gate-edit)" != 00 ] || continue
+		git fetch -q origin "$B" "pull/$n/head" || continue
+		[ "$("$HERE/lane.sh" "origin/$B" "$head" 2>/dev/null | sed -n 's/^LANE=//p')" = 2 ] || [ "${AUTOTEAM_AUTOMERGE:-0}" = 1 ] || continue
+		packet_one "$n" "$head"; break
+	done <<< "$list"
+}
+
+cut_at() {  # bytes; says so when it cuts, or half a change would be described as the whole
+	local text; text="$(cat)"
+	head -c "$1" <<< "$text"
+	[ "$(printf %s "$text" | wc -c)" -le "$1" ] || printf '\n[CUT HERE: only the first %s bytes are shown. Say in the page that you did not see the rest.]\n' "$1"
+}
+
+packet_one() {  # pr sha
+	local pr="$1" sha="$2" tree="$TREES-packet-$1" out log issue page h rc
+	log="$J/gates/$pr-$(round_of "$pr").log"; out="${log%.log}.packet.md"
+	failed() { record "$pr" "$sha" packet-failed "$1"; say "#$pr page not posted: $1 (see $out and $out.log)"; }
+	say "#$pr writing the page for the person who decides"
+	new_tree "$tree" "$sha" >/dev/null || { failed "no worktree"; return; }
+	issue="$("$HERE/holdout.sh" issues "$pr" | cut -d' ' -f2)"
+	{ cat "$HERE/packet_prompt.md"
+	  printf '\n## Why a person is asked\n'; "$HERE/lane.sh" "origin/$B" "$sha" 2>/dev/null | sed -n 's/^WHY=/- /p' | cut_at 4000
+	  # The first such line only: after it, the log is what the project's own tests print.
+	  printf '\n## What the script ran\n'; grep -m1 '^=== ' "$log" | sed 's/^=== [^:]*: //; s/$/ — passed, on the result of the merge/'
+	  printf '\n## What the external reviewer wrote\n'
+	  if [ -s "${log%.log}.review.md" ]; then cut_at 20000 < "${log%.log}.review.md"; else echo "No machine review: this change was not shown to it, or it had approved this commit before."; fi
+	  printf '\n## The pull request\n'; gh pr view "$pr" --json title,body --jq '.title + "\n\n" + (.body // "")' | cut_at 8000
+	  printf '\n## The issue\n'
+	  if [ -n "$issue" ]; then gh issue view "$issue" --json title,body --jq '.title + "\n\n" + (.body // "")' | cut_at 8000; else echo "none linked"; fi
+	  printf '\n## The diff\n'; git diff "origin/$B...$sha" | cut_at 100000
+	} > "$out.prompt"
+	# It can read this worktree and nothing else, and takes no instructions from the CLAUDE.md in it.
+	( cd "$tree" && timeout -k 60 900 env -u CLAUDECODE claude -p --restricted --safe-mode --strict-mcp-config --tools "Read,Grep,Glob" \
+		--model "$AUTOTEAM_MODEL" --max-turns 40 --output-format text ) < "$out.prompt" > "$out" 2>"$out.log" 7>&-; rc=$?
+	rm -f "$out.prompt"; drop_tree "$tree"
+	if [ "$rc" != 0 ] && grep -qiE "$LIMIT_RE" "$out" "$out.log"; then
+		echo $(( $(date +%s) + ${AUTOTEAM_COOLDOWN_SECONDS:-18000} )) > "$TEAM/.cooldown"; say "usage limit reached, the page waits"; return
+	fi
+	[ "$rc" = 0 ] || { failed "its author stopped with exit $rc"; return; }
+	page="$(sed -n '/^### A decision is needed/,$p' "$out")"
+	for h in "The question." "What is wrong today." "If you merge." "If you do not." "What was checked." "What could still go wrong."; do
+		grep -qF "**$h**" <<< "$page" || { failed "it has no \"$h\""; return; }
+	done
+	[ "${#page}" -le 8000 ] || { failed "too long"; return; }
+	comment "$pr" "$page
+
+<sub>Written by an agent from commit \`${sha:0:12}\`. It read the change, it did not run it.</sub>" || { failed "GitHub refused the comment"; return; }
+	record "$pr" "$sha" packet ""; say "#$pr page posted"
 }
 
 main "$@"; exit $?

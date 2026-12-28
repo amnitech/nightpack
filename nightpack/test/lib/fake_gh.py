@@ -25,6 +25,11 @@ def view(n):
     pr = dict(state["prs"][n], number=int(n))
     if pr["state"] == "OPEN":
         pr["headRefOid"] = git("rev-parse", "refs/heads/" + pr["headRefName"])
+        changed = git("diff", "--name-only", "refs/heads/%s...refs/heads/%s" % (pr["baseRefName"], pr["headRefName"])).split("\n")
+        pr["files"] = [{"path": f} for f in changed[:100]]
+        pr["changedFiles"] = len(changed)
+    pr.setdefault("title", "change " + n); pr.setdefault("body", ""); pr.setdefault("closingIssuesReferences", [])
+    pr.setdefault("createdAt", "2099-01-01T00:00:00Z")
     pr["labels"] = [{"name": l} for l in pr["labels"]]
     return pr
 
@@ -67,6 +72,8 @@ elif cmd == ["pr", "merge"]:
     git("update-ref", base, git("-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", tree, "-p", base, "-m", "merge #" + args[2]))
     pr["headRefOid"] = git("rev-parse", head); "--delete-branch" in args and git("update-ref", "-d", head)
     pr["state"] = "MERGED"; save()
+elif cmd == ["issue", "view"]:
+    answer(dict({"comments": []}, **state["issues"][args[2]]))
 elif cmd == ["label", "create"]:
     state["no_label"] = [l for l in state.get("no_label", []) if l != args[2]]; save()
 elif cmd == ["pr", "ready"]:

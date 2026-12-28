@@ -88,13 +88,13 @@ MAX="${AUTOTEAM_MAX_DIFF_LINES:-400}"; LIGHT_MAX="${AUTOTEAM_LIGHT_MAX_LINES:-15
 [[ "$LIGHT_MAX" =~ ^[0-9]+$ ]] || cannot "AUTOTEAM_LIGHT_MAX_LINES is not a number"
 
 why=()
-[ -z "$GATE_FILES" ] || why+=("changes the gate itself: $(paste -sd' ' <<< "$GATE_FILES")")
+[ -z "$GATE_FILES" ] || why+=("changes the gate itself: $(paste -sd' ' - <<< "$GATE_FILES")")
 if [ -n "${AUTOTEAM_SENSITIVE_PATHS:-}" ]; then
 	HIT="$(grep -iE -- "$AUTOTEAM_SENSITIVE_PATHS" <<< "$CHANGED")"; rc=$?
 	[ "$rc" -le 1 ] || cannot "AUTOTEAM_SENSITIVE_PATHS is not a valid regex"
-	[ -z "$HIT" ] || why+=("sensitive path: $(paste -sd' ' <<< "$HIT")")
+	[ -z "$HIT" ] || why+=("sensitive path: $(paste -sd' ' - <<< "$HIT")")
 fi
-[ -z "$DELETED" ] || why+=("deletes or renames: $(paste -sd' ' <<< "$DELETED")")
+[ -z "$DELETED" ] || why+=("deletes or renames: $(paste -sd' ' - <<< "$DELETED")")
 [ "$N_LINES" -le "$MAX" ] || why+=("$N_LINES changed lines, more than $MAX")
 if [ "${#why[@]}" -gt 0 ]; then echo LANE=2; printf 'WHY=%s\n' "${why[@]}"; exit 0; fi
 

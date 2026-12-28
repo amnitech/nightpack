@@ -50,7 +50,7 @@ for c in git gh claude flock timeout python3 "${V%% *}"; do
 done
 as_cron gh auth status >/dev/null 2>&1 || block "gh is not signed in from cron: run 'gh auth login' (with --insecure-storage if your keyring is locked when you are away)"
 as_cron env GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes" git -C "$REPO" fetch -q origin "$B" || block "cannot fetch $B from cron: use an https remote with 'gh auth setup-git', or an ssh key that needs no agent"
-for f in autoteam.config.sh gate_runner.sh lane.sh codex_review.sh merge_pr.sh deploy.sh fix_prompt.md; do
+for f in autoteam.config.sh gate_runner.sh lane.sh codex_review.sh merge_pr.sh deploy.sh holdout.sh fix_prompt.md packet_prompt.md; do
 	git -C "$REPO" cat-file -e "origin/$B:.team/$f" 2>/dev/null || block ".team/$f is not on $B: the gate runs from there, commit and push it first"
 done
 [ "$blocked" = 0 ] || exit 1

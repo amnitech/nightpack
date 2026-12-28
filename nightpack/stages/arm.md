@@ -16,7 +16,7 @@
    crontab, or a file the shell sources). Detect and explain; never write a key anywhere yourself.
 4. **`health.kind` is `none`** → say it plainly: nothing will pull the brake after a bad deploy.
 
-## Step 2 — Two questions for the operator
+## Step 2 — Three questions for the operator
 
 Ask them; never assume.
 
@@ -24,6 +24,10 @@ Ask them; never assume.
    and you merge. For yes: `automerge: true` in the findings, re-run DERIVE, commit the config.
 2. **Is there anything so harmless that the second model can skip it?** Typically `docs/*`. Suggest none
    to start with. For yes: `light_paths` in the findings, then the same.
+3. **Hidden acceptance tests?** Before the work, scenarios are written from the issue alone; afterwards a
+   model checks them on the product without seeing the diff. It catches the change that is correct, tested,
+   approved, and not what was asked. Two more model calls per item, and it only helps if issues say what
+   they want. Suggest it once the first week looks good. For yes: `holdout: true`, then the same.
 
 Recommend branch protection on the base branch either way: it is the only thing that physically stops an
 agent holding `gh` credentials.

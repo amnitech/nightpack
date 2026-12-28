@@ -26,6 +26,9 @@ Every `render.sh` KEY is covered (1:1, deterministic):
 | `AUTOTEAM_VALIDATE_FULL_CMD` | `validate_full_cmd` (default empty) | verbatim |
 | `AUTOTEAM_GATE_TIMEOUT` | `gate_timeout_seconds` (default `3600`) | as string |
 | `AUTOTEAM_FIX_ROUNDS` | `fix_rounds` (default `3`) | as string |
+| `AUTOTEAM_PACKET` | `review_packet` (default `true`) | `false` → `0`, else `1` |
+| `AUTOTEAM_HOLDOUT` | `holdout` (default `false`) | `true` → `1`, else `0` |
+| `AUTOTEAM_HOLDOUT_CMD` | `holdout_cmd` (default empty) | verbatim |
 | `AUTOTEAM_LIGHT_PATHS` | `light_paths[]` (default empty) | space-joined |
 | `AUTOTEAM_LIGHT_MAX_LINES` | `light_max_lines` (default `150`) | as string |
 | `AUTOTEAM_MAX_DIFF_LINES` | `max_diff_lines` (default `400`) | as string |

@@ -71,6 +71,9 @@
     "validate_full_cmd": { "type": "string", "description": "Heavier checks for lane 2, e.g. integration tests. -> AUTOTEAM_VALIDATE_FULL_CMD. Default '' (same as validate_cmd)." },
     "gate_timeout_seconds": { "type": "integer", "description": "Checks slower than this are stopped: gate:unavailable, not a failure. -> AUTOTEAM_GATE_TIMEOUT. Default 3600; at least three times what validate_cmd takes." },
     "fix_rounds": { "type": "integer", "description": "Automatic fixes of a red pull request before a person. -> AUTOTEAM_FIX_ROUNDS. Default 3, 0 = never." },
+    "review_packet": { "type": "boolean", "description": "Write a one-screen page for the person who decides on a risky change. -> AUTOTEAM_PACKET (1/0). Default true." },
+    "holdout": { "type": "boolean", "description": "Hidden acceptance scenarios, written from the issue before the work. Operator decision. -> AUTOTEAM_HOLDOUT (1/0). Default false." },
+    "holdout_cmd": { "type": "string", "description": "Read-only judge of the scenarios (stdin: scenarios, last argument: prompt). -> AUTOTEAM_HOLDOUT_CMD. Default '' (the external reviewer)." },
     "light_paths": { "type": "array", "items": { "type": "string" }, "description": "Shell patterns (no spaces) of files so harmless that a small change to them needs no external reviewer, e.g. docs/*. Operator decision. -> AUTOTEAM_LIGHT_PATHS. Default empty." },
     "light_max_lines": { "type": "integer", "description": "Above this, never lane 0. -> AUTOTEAM_LIGHT_MAX_LINES. Default 150." },
 
