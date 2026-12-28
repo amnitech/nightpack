@@ -8,6 +8,7 @@
 # Usage: holdout.sh write <issue>                  before the work; refuses once a pull request exists
 #        holdout.sh judge <issue> <commit> <when>  <when>: when the pull request was opened (ISO date)
 #        holdout.sh path  <issue>                  where its scenarios are
+#        holdout.sh issues <pr>                    when it was opened, then the issues it says it closes
 # Exit:  0 = written / every scenario holds · 1 = at least one fails · 2 = could not run ·
 #        3 = no usable scenarios (none, or written after the work) · 4 = the issue is too vague to
 #        write any / the judge cannot tell · 64 = usage
@@ -20,7 +21,7 @@ set -uo pipefail
 source "$(dirname "$0")/autoteam.config.sh" || exit 2
 export PATH="${AUTOTEAM_PATH_PREPEND:+$AUTOTEAM_PATH_PREPEND:}$PATH"
 CMD="${1:-}"; N="${2:-}"
-[[ "$N" =~ ^[0-9]+$ ]] || { echo "usage: holdout.sh write|path <issue> | judge <issue> <commit> <when>" >&2; exit 64; }
+[[ "$N" =~ ^[0-9]+$ ]] || { echo "usage: holdout.sh write|path <issue> | issues <pr> | judge <issue> <commit> <when>" >&2; exit 64; }
 cd "$AUTOTEAM_REPO" || exit 2
 KEY="$(basename "$AUTOTEAM_REPO")-$(printf %s "$AUTOTEAM_REPO" | cksum | cut -d' ' -f1)"
 DIR="${AUTOTEAM_HOLDOUT_DIR:-$HOME/.nightpack/holdouts}/$KEY"; F="$DIR/$N.md"
@@ -32,12 +33,16 @@ lint() {  # scenario file -> number of scenarios, or fails
 	     END { if (n < 1 || n > 5 || k != 4 || bad) exit 1; print n }' "$1"
 }
 
+# GitHub fills closingIssuesReferences only for pull requests to its default branch: read the body too.
+CLOSES='([.closingIssuesReferences[]?.number] + [(.body // "") | scan("(?i)\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\\s+#([0-9]+)") | .[0] | tonumber] | unique)'
+
 case "$CMD" in
+issues) gh pr view "$N" --json createdAt,body,closingIssuesReferences --jq ".createdAt + \" \" + ($CLOSES | map(tostring) | join(\" \"))" ;;
 path) echo "$F" ;;
 
 write)
 	[ ! -s "$F" ] || { echo "holdout #$N: already written"; exit 0; }
-	started="$(gh pr list --state all --search "$N in:body" --limit 100 --json closingIssuesReferences --jq "[.[].closingIssuesReferences[]?.number | select(. == $N)] | length")" || no 2 "cannot reach GitHub"
+	started="$(gh pr list --state all --search "$N in:body" --limit 100 --json body,closingIssuesReferences --jq "[.[] | $CLOSES[] | select(. == $N)] | length")" || no 2 "cannot reach GitHub"
 	[ "$started" = 0 ] || no 3 "a pull request already exists; scenarios written now would describe it"
 	issue="$(gh issue view "$N" --json title,body,comments --jq '.title + "\n\n" + .body + "\n\n" + ([.comments[].body] | join("\n\n---\n\n"))')" && [ -n "$issue" ] || no 2 "cannot read the issue"
 	mkdir -p "$DIR" && chmod 700 "$DIR" || no 2 "cannot create $DIR"
@@ -83,8 +88,8 @@ judge)
 	cp "$tmp/out" "$DIR/$N.verdict-${SHA:0:12}.md"; chmod 600 "$DIR/$N.verdict-${SHA:0:12}.md"
 	# One answer per scenario, no more, no less: anything else is not a verdict.
 	V="$(grep -oE '^SCENARIO S[0-9]+: (PASS|FAIL|INCONCLUSIVE)' "$tmp/out" | sort -u)"
-	[ "$(sed 's/:.*//' <<< "$V" | sort -u | paste -sd,)" = "$(for i in $(seq "$n"); do echo "SCENARIO S$i"; done | paste -sd,)" ] && [ "$(wc -l <<< "$V")" = "$n" ] || no 2 "the judge did not answer every scenario once"
-	ids() { sed -n "s/^SCENARIO \(S[0-9]*\): $1\$/\1/p" <<< "$V" | paste -sd' '; }
+	[ "$(sed 's/:.*//' <<< "$V" | sort -u | paste -sd, -)" = "$(for i in $(seq "$n"); do echo "SCENARIO S$i"; done | paste -sd, -)" ] && [ "$(wc -l <<< "$V")" -eq "$n" ] || no 2 "the judge did not answer every scenario once"
+	ids() { sed -n "s/^SCENARIO \(S[0-9]*\): $1\$/\1/p" <<< "$V" | paste -sd' ' -; }
 	# Only the numbers leave this script: a scenario the fixer can read becomes a to-do list.
 	[ -z "$(ids FAIL)" ] || { echo "$(ids FAIL) of $n"; exit 1; }
 	[ -z "$(ids INCONCLUSIVE)" ] || { echo "$(ids INCONCLUSIVE) of $n"; exit 4; }

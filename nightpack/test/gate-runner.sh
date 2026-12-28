@@ -33,7 +33,7 @@ if grep -q '^+.*SMELL'; then echo "hello @somebody"; echo "VERDICT: CHANGES_REQU
 S
 cat > "$tmp/bin/claude" <<'S'
 #!/usr/bin/env bash
-case "$*" in *"hidden acceptance scenarios"*) echo x >> "$T/writes"; cat "$T/scenarios"; exit 0 ;; *--restricted*) printf '%s\n' "$*" > "$T/asked"; echo x >> "$T/pages"; cat "$T/page"; exit 0 ;; esac
+case "$*" in *"hidden acceptance scenarios"*) echo x >> "$T/writes"; cat "$T/scenarios"; exit 0 ;; *--restricted*) cat > "$T/asked"; echo x >> "$T/pages"; cat "$T/page"; exit 0 ;; esac
 echo x >> "$T/fixes"; cat "$T/fixer" > "$T/fixer.run"; bash "$T/fixer.run"
 S
 chmod +x "$tmp/bin/"*
@@ -164,11 +164,14 @@ ok "a risky change gets a page for the person"        "$(got 30) $(said 30 'A de
 ok "written from the facts"                           "$(grep -c -e '^Login change' -e 'sensitive path: src/auth/a.txt' -e 'bash scripts/check.sh — passed' "$tmp/asked")" 3
 ok "which names nobody"                               "$(jq -r '.prs["30"].comments[]' "$GH_STATE" | grep -c '@someone')" 0
 run; ok "once per commit"                             "$(lines "$tmp/pages")" 0
+pr 36 src/auth/e.txt x; ( flock 7; run; ok "not while a fixer is at work"          "$(lines "$tmp/pages")" 0 ) 7> .team/.fix.lock
+mv "$tmp/bin/claude" "$tmp/claude.up"; printf '#!/usr/bin/env bash\nexit 1\n' > "$tmp/bin/claude"; chmod +x "$tmp/bin/claude"; run; mv "$tmp/claude.up" "$tmp/bin/claude"; run
+ok "its author failed once: asked again"              "$(said 36 'A decision is needed') $(lines "$tmp/pages")" "1 1"
 sed -i '/If you do not/d' "$tmp/page"; pr 31 src/auth/b.txt x; run
-ok "an incomplete page is not posted, nor retried"    "$(said 31 'A decision is needed') $(run; lines "$tmp/pages")" "0 0"
+ok "an incomplete page is not posted, three tries at most" "$(said 31 'A decision is needed') $(run; run; run; lines "$tmp/pages")" "0 0"
 pr 32 scripts/check.sh true; run
 ok "a change to the gate gets one too"                "$(got 32) $(lines "$tmp/pages")" "OPEN human-required 1"
-for n in 30 31 32; do close $n; done
+for n in 30 31 32 36; do close $n; done
 config 'AUTOTEAM_AUTOMERGE=0'; pr 33 src/u.txt x; run
 ok "merging off, ordinary change: no page"            "$(got 33) $(lines "$tmp/pages")" "OPEN gate:green,human-required 0"
 config 'AUTOTEAM_PACKET=0'; pr 34 src/auth/c.txt x; run
@@ -208,6 +211,10 @@ ok "hidden: the judge saw no history"                 "$(grep -c '^\.git$' "$tmp
 printf 'SCENARIO S1: FAIL - pays twice\nSCENARIO S2: PASS - y\n' > "$tmp/verdict"; pr 41 src/w.txt x "$L"; run
 ok "hidden: the wrong answer, approved by everyone else" "$(got 41) $(said 41 'hidden scenario S1 of 2 fails')" "OPEN gate:changes-required,human-required 1"
 ok "hidden: the scenario itself is not given away"    "$(grep -rl 'pays twice' .team/journal | wc -l | tr -d ' ') $(said 41 'pays twice')" "0 0"
+edit 41 '.closingIssuesReferences = [] | .labels = ["gate:requested"]'; run
+ok "hidden: unlinking the issue does not help"        "$(got 41)" "OPEN gate:changes-required,human-required"
+pr 46 src/b3.txt x '.body = "Refunds. Fixes #100"'; run
+ok "hidden: a link GitHub ignores is read in the body" "$(got 46)" "OPEN gate:changes-required,human-required"
 printf 'SCENARIO S1: PASS - x\nSCENARIO S2: INCONCLUSIVE - y\n' > "$tmp/verdict"; pr 42 src/x2.txt x "$L"; run
 ok "hidden: the judge cannot tell: a person"          "$(got 42) $(said 42 'could not be settled')" "OPEN gate:green,human-required 1"
 printf 'SCENARIO S1: PASS - x\n' > "$tmp/verdict"; pr 43 src/y2.txt x "$L"; run

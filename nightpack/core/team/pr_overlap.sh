@@ -31,9 +31,9 @@ found=0
 while IFS=$'\t' read -r n head total listed title; do
 	[ -n "$n" ] && [ "$head" != "$HEAD_NAME" ] || continue
 	if [ "$total" -gt "$listed" ]; then   # gh stops at 100 files; a cut list would look like "no overlap"
-		git fetch -q origin "$B" "pull/$n/head:refs/nightpack/overlap" --force || cannot "cannot read all $total files of #$n"
-		theirs="$(git -c core.quotePath=false diff --name-only --no-renames "origin/$B...refs/nightpack/overlap")" || cannot "cannot read #$n"
-		git update-ref -d refs/nightpack/overlap
+		git fetch -q origin "$B" "pull/$n/head:refs/nightpack/overlap-$$" --force || cannot "cannot read all $total files of #$n"
+		theirs="$(git -c core.quotePath=false diff --name-only --no-renames "origin/$B...refs/nightpack/overlap-$$")" || cannot "cannot read #$n"
+		git update-ref -d "refs/nightpack/overlap-$$"
 	else theirs="$(gh pr view "$n" --json files --jq '.files[].path')" || cannot "cannot read #$n"; fi
 	common="$(awk 'NR == FNR { if (/\/$/) dir[$0]; else file[$0]; next } $0 in file { print; next } { for (d in dir) if (index($0, d) == 1) { print; next } }' \
 		<(printf '%s\n' "$MINE") <(printf '%s\n' "$theirs"))"

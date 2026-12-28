@@ -49,8 +49,8 @@ CHECKS="$(gh pr view "$PR" --json statusCheckRollup --jq '
 	 | (if (.s | IN("","PENDING","EXPECTED","QUEUED","IN_PROGRESS","WAITING","REQUESTED")) then "running: " else "red: " end) + .n]
 	| if length == 0 then "none pending" else join("\n") end')" || cannot "CI status unreadable"
 [ -n "$CHECKS" ] || cannot "CI status unreadable"
-grep -q '^red: ' <<< "$CHECKS" && stop 4 "CI is red: $(sed -n 's/^red: //p' <<< "$CHECKS" | paste -sd',')"
-grep -q '^running: ' <<< "$CHECKS" && stop 7 "CI is running: $(sed -n 's/^running: //p' <<< "$CHECKS" | paste -sd',')"
+grep -q '^red: ' <<< "$CHECKS" && stop 4 "CI is red: $(sed -n 's/^red: //p' <<< "$CHECKS" | paste -sd',' -)"
+grep -q '^running: ' <<< "$CHECKS" && stop 7 "CI is running: $(sed -n 's/^running: //p' <<< "$CHECKS" | paste -sd',' -)"
 [ "$CHECKS" = "none pending" ] || cannot "CI status unreadable"
 
 why=()

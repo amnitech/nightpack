@@ -32,7 +32,7 @@ git push origin HEAD:<branch>
 ```
 Leave **one** comment on the pull request, starting with `### Fix`: each point of the verdict, and
 what you did about it (fixed in which commit, or wrong and the proof, or minor and left). Then stop.
-Do not touch labels, do not run the gate, do not merge, do not wait: the runner takes over.
+Do not touch labels, the title or the description, do not run the gate, do not merge, do not wait: the runner takes over.
 
 ## 5. When there is nothing you should push
 Every finding is wrong, the decision is not yours, or the check is right and the change is not: push
