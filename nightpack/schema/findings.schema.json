@@ -103,6 +103,11 @@
     "model": { "description": "LLM for the loop. -> AUTOTEAM_MODEL. Default 'opus'.", "type": "string" },
     "max_turns": { "description": "Per-iteration turn cap. -> AUTOTEAM_MAX_TURNS. Default 400.", "type": "integer" },
     "cooldown_seconds": { "description": "Back-off after a genuine usage-limit BLOCK. -> AUTOTEAM_COOLDOWN_SECONDS. Default 18000 (5h).", "type": "integer" },
+    "run_timeout_seconds": { "type": "integer", "description": "One wake is stopped after this long. -> AUTOTEAM_RUN_TIMEOUT. Default 7200." },
+    "automerge": { "type": "boolean", "description": "May merge_pr.sh merge without a person? Operator decision, asked at ARM. -> AUTOTEAM_AUTOMERGE (1/0). Default false." },
+    "max_diff_lines": { "type": "integer", "description": "Larger diffs wait for a person. -> AUTOTEAM_MAX_DIFF_LINES. Default 400." },
+    "sensitive_paths": { "type": "string", "description": "Case-insensitive extended regex on changed paths that always wait for a person. -> AUTOTEAM_SENSITIVE_PATHS. Default: the one in autoteam.config.example.sh." },
+    "gate_paths": { "type": "array", "items": { "type": "string" }, "description": "Extra shell patterns (no spaces) for files that are part of the gate, e.g. a test config the validate command reads. -> AUTOTEAM_GATE_PATHS." },
     "path_prepend": { "description": "Dir prepended to PATH under cron so local tools (codex) resolve. -> AUTOTEAM_PATH_PREPEND. Default '~/.local/bin' expanded. May be '' if none needed.", "type": "string" },
     "k": { "description": "Max non-conflicting items dispatched per iteration. -> AUTOTEAM_K. Default 3.", "type": "integer" },
 

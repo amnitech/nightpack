@@ -84,7 +84,7 @@ root cause and where it lived (upstream/downstream). Note the test result.}
 
 Refs #{issue} | Fixes #{issue}   (if applicable)
 
-Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 ```
 
 **Attribution:**
@@ -110,7 +110,7 @@ git commit -m "$(cat <<'EOF'
 
 {body}
 
-Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```

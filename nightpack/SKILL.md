@@ -140,6 +140,8 @@ the kill-switch is proven.
 ├── test/
 │   ├── fixtures/example-findings.json   # captured PROBE+INVENTORY output → deterministic dogfood input
 │   ├── dogfood-scaffold.sh             # reference-oracle gate (DERIVE+SCAFFOLD vs live config)
+│   ├── verdict-gate.sh                 # only a real approval passes the reviewer
+│   ├── merge-gate.sh                   # only a fully checked PR merges
 │   └── arm-killswitch.sh               # hermetic gate: PAUSE halt + cron append-if-absent idempotency (ARM)
 └── core/                        # the vendored portable kit (the thing that travels)
     ├── MANIFEST.md              # what's bundled + generic-vs-template; INVENTORY's baseline

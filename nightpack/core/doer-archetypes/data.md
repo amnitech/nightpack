@@ -102,7 +102,7 @@ feat(<scope>): <concise summary>
 - <what changed; additive/reversible note + rollback>
 - closes #<n>
 
-Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 git push -u origin HEAD --no-verify

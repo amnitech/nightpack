@@ -4,7 +4,7 @@
 `validate_cmd` once on a clean checkout (cheap, high-signal calibration), optionally run one full
 **shadow doer iteration** (worktree → implement → full gate incl. the external validator → STOP), and
 report green/red. This is the calibration that catches a hollow or wrong gate; it is **not** a
-perpetual dry mode (auto-merge is on from the first armed wake — `docs/PRD.md:234-236`).
+perpetual dry mode.
 
 **Reads:** `.team/autoteam.config.sh` (`AUTOTEAM_VALIDATE_CMD`, `AUTOTEAM_VALIDATOR_CMD`,
 `AUTOTEAM_REPO`), `.team/.bootstrap/findings.json` (`inventory.validator.available`, `validate_cmd`,
@@ -77,7 +77,7 @@ synthetic one) and run **one** full doer iteration, ending in the gate — **nev
 1. Create a throwaway worktree (`../$AUTOTEAM_WORKTREE_PREFIX-dryrun-<slug>`), dispatch the matching
    doer (`AUTOTEAM_DOERS`) to implement upstream + tests there.
 2. Run the **full gate** in the worktree: `$AUTOTEAM_VALIDATE_CMD`, the advisory reviewers, then
-   `.team/codex_review.sh --base origin/main` (exit 0 is the only pass).
+   `.team/codex_review.sh --base origin/<base branch>` (exit 0 is the only pass).
 3. **STOP — do not merge, do not `gh pr ready`/`gh pr merge`.** Capture the would-be PR (the diff
    summary + the validator VERDICT) for the report.
 4. Remove the worktree:

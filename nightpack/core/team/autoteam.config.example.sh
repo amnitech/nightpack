@@ -13,10 +13,12 @@
 
 # ── Identity & runtime ──
 AUTOTEAM_REPO="/abs/path/to/repo"                 # findings.repo.root
+AUTOTEAM_BASE_BRANCH="main"                       # findings.repo.default_branch — what doers branch from and merge into
 AUTOTEAM_PATH_PREPEND="$HOME/.local/bin"          # findings.path_prepend — dir of local tools (codex) for cron PATH; "" if none
 AUTOTEAM_MODEL="opus"                             # findings.model
 AUTOTEAM_MAX_TURNS="400"                          # findings.max_turns
 AUTOTEAM_COOLDOWN_SECONDS="18000"                 # findings.cooldown_seconds — back-off after a genuine usage-limit BLOCK
+AUTOTEAM_RUN_TIMEOUT="7200"                       # findings.run_timeout_seconds — one wake is stopped after this long
 
 # ── Backlog / labels / batch ──
 AUTOTEAM_BACKLOG_LABEL="team-auto"                # findings.labels.backlog  (namespaced if labels.collision)
@@ -33,6 +35,16 @@ AUTOTEAM_DOERS="<backend-doer> <frontend-doer> <infra-doer>"
 AUTOTEAM_VALIDATE_CMD="<validate cmd>"            # findings.validate_cmd — composite gate (e.g. /validate, or a && chain)
 AUTOTEAM_VALIDATOR_CMD=""                         # findings.inventory.validator.resolved_cmd — external read-only
                                                   # validator; empty = core default `codex exec -s read-only` (codex_review.sh)
+
+AUTOTEAM_GATE_PATHS=""                            # findings.gate_paths — extra files that ARE the gate (shell patterns, space-separated).
+                                                  # Already covered: .team/ .claude/ .github/ .gitattributes CLAUDE.md AGENTS.md and
+                                                  # whatever AUTOTEAM_VALIDATE_CMD names or runs through make/just/task/npm
+
+# ── Merge (merge_pr.sh). A match, a deletion or a large diff goes to a person. ──
+AUTOTEAM_AUTOMERGE="0"                            # findings.automerge — 0: every PR waits for a person; 1: merge_pr.sh may merge
+AUTOTEAM_MAX_DIFF_LINES="400"                     # findings.max_diff_lines — added + removed
+AUTOTEAM_SENSITIVE_PATHS='(^|[/_.-])(auth|oauth|login|session|permission|payment|billing|invoice|credit|wallet|secret|credential|crypto|migration)s?([/_.-]|$)|(^|/)\.env|\.sql$'
+                                                  # findings.sensitive_paths — extended regex on changed paths, case-insensitive
 
 # ── Deploy hint (human-readable string rendered into the playbook; real deploy = autoteam_deploy) ──
 AUTOTEAM_DEPLOY_HINT="<deploy cmd>"               # findings.deploy.cmd  (empty/none if a merge is live with no restart)

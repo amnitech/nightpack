@@ -2,8 +2,8 @@
 
 **Goal:** take the dry-run-calibrated `.team/` live — seed the backlog/priority labels collision-aware,
 install the orchestrator + sentinel crontab lines idempotently, and **prove the `.team/PAUSE`
-kill-switch halts a wake** before trusting cron. After ARM the loop is self-driving: auto-merge is on
-from the next wake. Every destructive op is idempotent, reversible, and `--print`-first.
+kill-switch halts a wake** before trusting cron. After ARM the loop works by itself; whether it may
+also **merge** by itself is a separate question, asked in Step 1. Every destructive op is idempotent, reversible, and `--print`-first.
 
 **Reads:** `.team/autoteam.config.sh` (`AUTOTEAM_REPO`, `AUTOTEAM_BACKLOG_LABEL`/`HUMAN_LABEL`/
 `PAUSE_LABEL`, `AUTOTEAM_VALIDATOR_CMD`, `AUTOTEAM_PATH_PREPEND`), `.team/.bootstrap/findings.json`
@@ -37,17 +37,23 @@ Apply `reference/arm-recipe.md` §(c) blocks:
    required-lane rule; `codex_review.sh` fails closed at 127).
 3. **Hollow `validate_cmd`** (PROBE placeholder / `notes[]` warning) → **BLOCK** (no auto-merge on a
    no-op gate).
-   **The gate is on `origin/main`**: the playbook runs the reviewer from there, never from the branch
-   under review. `git fetch -q origin main && git cat-file -e origin/main:.team/codex_review.sh` fails
-   → **BLOCK**: commit `.team/` to `main` first.
+   **The gate is on the base branch** (`$AUTOTEAM_BASE_BRANCH`): the playbook runs the reviewer from there, never from the branch
+   under review. `git fetch -q origin "$AUTOTEAM_BASE_BRANCH"`, then `git cat-file -e "origin/$AUTOTEAM_BASE_BRANCH:.team/<f>"` for
+   `codex_review.sh`, `merge_pr.sh` and `autoteam.config.sh`; any failure
+   → **BLOCK**: commit `.team/` there first.
 4. **`gh auth status`** OK → else **BLOCK** (`gh auth login`; labels + PRs go through `gh`).
 5. **LLM key in the cron environment** — **detect + instruct, never write.** The headless `claude -p`
    the orchestrator runs needs its key present where cron executes. Detect whether it is exported; if
    not, instruct the operator to add it to the cron environment (a sourced `~/.config` file or a
-   crontab-level export) — **never** write a secret into the repo or config (protected-path rule,
-   `docs/PRD.md:240-243`).
+   crontab-level export) — **never** write a secret into the repo or config (protected-path rule).
 6. **`health.kind == none`** → **WARN, not block**: the sentinel installs but its probe is a no-op
    (documented reduced guarantee — no health-trip; rely on CI-watch / revert-PR).
+
+7. **May the loop merge without a person?** Ask; never assume. Default **no** (`AUTOTEAM_AUTOMERGE="0"`):
+   the loop opens reviewed PRs and a person merges. Suggest a week of that before turning it on. For
+   yes, set `automerge: true` in the findings, re-run DERIVE, and commit the config to the base branch
+   (`merge_pr.sh` reads it from there). Recommend branch protection either way: it is the only thing
+   that physically stops an agent holding `gh` credentials.
 
 ## Step 2 — Seed labels (collision-aware, skip-if-exists)
 
@@ -118,8 +124,8 @@ fi
 rm -f "$REPO/.team/PAUSE"   # clear so the first real wake runs
 ```
 
-This exercises the real `run_orchestrator.sh:28-30` PAUSE branch (which precedes the `claude -p`
-dispatch at `:72`). **If it fails, ARM must not leave cron installed** — back the cron lines out (above)
+This exercises the real `run_orchestrator.sh` PAUSE branch (which precedes the `claude -p`
+dispatch). **If it fails, ARM must not leave cron installed** — back the cron lines out (above)
 and STOP loudly. A loop whose kill-switch can't halt is more dangerous than no loop. (The hermetic
 proof of this property is `test/arm-killswitch.sh`.)
 
@@ -130,7 +136,7 @@ proof of this property is `test/arm-killswitch.sh`.)
 > - **Labels:** backlog `<…>` · human `<…>` · pause `<…>` · P0–P3 (seeded / already present)
 > - **Cron:** orchestrator hourly (`0 * * * *`) · sentinel /15m (`*/15 * * * *`) — append-if-absent
 > - **Kill-switch:** verified ✓ (a paused wake halts, exit 0, no dispatch)
-> - **First wake:** auto-merge is ON from the next orchestrator tick.
+> - **Merging:** `<off: every PR waits for a person | on: merge_pr.sh merges what passes>`
 > - **⚠** `<health:none reduced guarantee / LLM-key-in-cron reminder, if any>`
 >
 > **Disarm:** `touch <REPO>/.team/PAUSE` halts immediately (next wake). To remove the loop entirely,
