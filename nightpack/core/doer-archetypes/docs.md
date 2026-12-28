@@ -39,6 +39,8 @@ a reviewer or the external validator returned findings from a prior round, they 
 them as the spec for this round.
 
 - `gh issue view <n>` — read the full issue and any prior comments.
+- If `scripts/knowledge/kb.py` exists, run `python3 scripts/knowledge/kb.py route <files you will edit>`
+  and `search <symptom>`, and read the matches: their invariants bind your change.
 - Read your memory (`MEMORY.md`) for prior runs, blockers, and lessons.
 
 ## Step 2: Locate the doc + verify against the code
@@ -72,6 +74,9 @@ policy, or generated/vendored reference docs. Surface a needed change to those i
 them for a human.
 
 **Protected paths you must NEVER modify:** {{PROTECTED_PATHS}}.
+
+If the repo has a knowledge bundle and this item taught something durable (a root cause, a binding
+decision, a trap that bit twice), or made a concept false, write it with `/knowledge-capture` in this PR.
 
 ## Step 5: Self-validate
 

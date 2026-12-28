@@ -45,6 +45,7 @@ From inside the worktree, after the internal lanes are green:
 G=$(mktemp -d) && git fetch -q origin {{AUTOTEAM_BASE_BRANCH}} && git archive origin/{{AUTOTEAM_BASE_BRANCH}} .team | tar -x -C "$G" \
   && "$G/.team/codex_review.sh"; echo "gate exit $?"; rm -rf "$G"
 ```
+If `scripts/knowledge/kb_gate.sh` exists, it must exit 0 too: `bash scripts/knowledge/kb_gate.sh origin/{{AUTOTEAM_BASE_BRANCH}}`.
 **The exit code decides, not your reading of the text.** `0` is the only pass. `5` (the branch edits
 the gate: `.team/`, `.claude/`, `.github/`, `.gitattributes`, or what the validate command runs) → label {{AUTOTEAM_HUMAN_LABEL}} and stop. `3`, `4` or `127` → no review happened:
 retry once, then escalate; there are no findings to hand back. `1` → read the saved review (its path is printed). If the VERDICT is `CHANGES_REQUIRED` or any blocking/major finding

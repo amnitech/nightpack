@@ -23,6 +23,20 @@ Every claim must have a `file:line` reference. No speculation.
 
 ---
 
+## Phase 0: CONSULT — What Is Already Written
+
+If the repo has a knowledge bundle (`scripts/knowledge/kb.py`), ask it before reading code:
+
+```bash
+python3 scripts/knowledge/kb.py search {topic}
+python3 scripts/knowledge/kb.py route {files you are about to open}
+```
+
+Let the matching concepts pick your reading list. They describe the code as of their timestamp: verify
+and cite anything load-bearing from the source. Name the concepts you used in the artifact.
+
+---
+
 ## Phase 1: PARSE — Understand the Question
 
 ### 1.1 Read Mentioned Files

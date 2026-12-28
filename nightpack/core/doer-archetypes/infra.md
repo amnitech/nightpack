@@ -41,6 +41,8 @@ a reviewer or the external validator returned findings from a prior round, they 
 them as the spec for this round.
 
 - `gh issue view <n>` — read the full issue and any prior comments.
+- If `scripts/knowledge/kb.py` exists, run `python3 scripts/knowledge/kb.py route <files you will edit>`
+  and `search <symptom>`, and read the matches: their invariants bind your change.
 - Read your memory (`MEMORY.md`) for prior runs, blockers, and lessons.
 - **Read upstream first**: an infra symptom (a flaky deploy, a red CI job) usually has a root cause one
   step up — fix the origin, not a retry/sleep band-aid downstream.
@@ -78,6 +80,9 @@ autoteam loop's own scheduled jobs, or alters **secret handling / how credential
 these as human-required even when the rest of the diff would auto-merge.
 
 **Protected paths you must NEVER modify:** {{PROTECTED_PATHS}}.
+
+If the repo has a knowledge bundle and this item taught something durable (a root cause, a binding
+decision, a trap that bit twice), or made a concept false, write it with `/knowledge-capture` in this PR.
 
 ## Step 5: Self-validate
 

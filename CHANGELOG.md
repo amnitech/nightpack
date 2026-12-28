@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### A memory, and more skills
+
+- New `knowledge/` bundle with its tool (`kb.py`), a hook that shows agents what is written about the file they just edited, and a merge check.
+- New skills: `/knowledge`, `/knowledge-capture`, `/issue-grooming`, `/source-discipline`. New agent: `knowledge-curator`.
+- Agents, `/dev-workflow` and the doers use the bundle when the repo has one, and work the same without it.
+- `/nightpack tools`, or `./install.sh --tools <repo>`, installs all this without the night loop.
+- A repo that already has a different `knowledge/` folder is left alone.
+
 ### The merge no longer rests on the model's word
 
 - **Automatic merging is now off by default.** Pull requests wait for a person until you set `AUTOTEAM_AUTOMERGE="1"`. Repos deployed earlier merged on their own from the first run; after upgrading they stop until you set it.

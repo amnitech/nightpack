@@ -39,6 +39,8 @@ a reviewer or the external validator returned findings from a prior round, they 
 them as the spec for this round.
 
 - `gh issue view <n>` — read the full issue and any prior comments.
+- If `scripts/knowledge/kb.py` exists, run `python3 scripts/knowledge/kb.py route <files you will edit>`
+  and `search <symptom>`, and read the matches: their invariants bind your change.
 - Read your memory (`MEMORY.md`) for prior runs, blockers, and lessons.
 - **Read upstream first**: a data symptom (a bad value, a slow query) often originates at the write
   path / schema, not the read — fix the origin, not a downstream patch over dirty data.
@@ -76,6 +78,9 @@ prod): **destructive SQL** (DROP / ALTER type / rename / TRUNCATE / NOT NULL on 
 the change and open the PR, but label it `human-required` — never auto-merge an irreversible data change.
 
 **Protected paths you must NEVER modify:** {{PROTECTED_PATHS}}.
+
+If the repo has a knowledge bundle and this item taught something durable (a root cause, a binding
+decision, a trap that bit twice), or made a concept false, write it with `/knowledge-capture` in this PR.
 
 ## Step 5: Self-validate
 

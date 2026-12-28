@@ -40,6 +40,11 @@ DECISION NEEDED: {what the user needs to decide after reading this}
 
 ---
 
+If the repo has a knowledge bundle, run `python3 scripts/knowledge/kb.py search {topic}` first: the question may already have
+been decided, with the rejected options written down.
+
+---
+
 ## Phase 2: DISCOVER — Parallel Research
 
 Launch 2-3 agents in parallel:

@@ -14,7 +14,7 @@ description: |
   ("deploy the autoteam here", "install the autonomous loop", "bootstrap autoteam in this repo").
   NOT for running an already-armed loop, and NOT for day-to-day feature work in an armed repo (use the bundled /dev-workflow skill).
 disable-model-invocation: true   # heavyweight installer — operator-triggered only, never auto-fire
-argument-hint: "[stage] — omit to run PROBE then INVENTORY"
+argument-hint: "[stage | tools] — omit to set up the night loop; `tools` installs only the skills, agents and knowledge bundle"
 ---
 
 # nightpack
@@ -108,7 +108,15 @@ PROBE and INVENTORY write/extend a single findings file in the target repo:
    dispatch) — backing cron out and STOPping if it fails — then present the live summary + disarm. It
    consumes `findings.json` + `.team/autoteam.config.sh` verbatim (no re-derivation) and uses
    `reference/arm-recipe.md` for the label set + cron lines + recipes.
-8. If the user explicitly names a stage (`/nightpack probe|inventory|derive|scaffold|dry-run|arm`),
+8. **`/nightpack tools`**: everything except the night loop. Run PROBE and INVENTORY (steps 2–3, they
+   find the commands `dev-workflow` needs), then `core/install_core.sh <repo root>`, and STOP. No `.team/`
+   loop, no label, no cron. Relay what it kept, every `PROBLEM:` and every `NOTE:`. Then offer, without
+   doing it unasked: a first pass that writes three to five concepts from the code (`/knowledge-capture`),
+   and these lines for the repo's `CLAUDE.md`:
+
+   > Before editing or diagnosing, run `python3 scripts/knowledge/kb.py route <file>`. After a root
+   > cause, a binding decision or a repeated trap, use `/knowledge-capture`.
+9. If the user explicitly names a stage (`/nightpack probe|inventory|derive|scaffold|dry-run|arm`),
    run just that stage. Each assumes its predecessor's findings/staging/`.team/` exists; if missing, it
    says so and runs the predecessor first.
 
@@ -141,14 +149,17 @@ the kill-switch is proven.
 │   ├── fixtures/example-findings.json   # captured PROBE+INVENTORY output → deterministic dogfood input
 │   ├── dogfood-scaffold.sh             # reference-oracle gate (DERIVE+SCAFFOLD vs live config)
 │   ├── verdict-gate.sh                 # only a real approval passes the reviewer
+│   ├── knowledge.sh                    # the bundle installs anywhere and its checks catch what they claim
 │   ├── merge-gate.sh                   # only a fully checked PR merges
 │   └── arm-killswitch.sh               # hermetic gate: PAUSE halt + cron append-if-absent idempotency (ARM)
 └── core/                        # the vendored portable kit (the thing that travels)
     ├── MANIFEST.md              # what's bundled + generic-vs-template; INVENTORY's baseline
     ├── team/                    # .team/ scripts + templates + blanked config example
-    ├── agents/                  # the 11 generic advisory agents + health-sentinel
+    ├── install_core.sh          # installs knowledge, skills and agents without the loop (copy-if-absent)
+    ├── knowledge/               # an empty bundle + kb.py, its gate and the post-edit hook
+    ├── agents/                  # the 12 generic advisory agents + health-sentinel
     ├── doer-archetypes/         # per-domain doer templates DERIVE fills (backend, frontend, infra, docs, data)
-    └── skills/                  # bundled dev-workflow skill (installed by SCAFFOLD when present)
+    └── skills/                  # dev-workflow, knowledge, knowledge-capture, issue-grooming, source-discipline
 ```
 
 PROBE/INVENTORY/DERIVE write only under `.team/.bootstrap/` in the **target** repo; SCAFFOLD then

@@ -9,7 +9,8 @@ the *missing* generic agents — then STOP **before** ARM (no labels, no cron, n
 machinery + `core/MANIFEST.md`).
 **Writes (target repo):** `.team/` (core scripts, config, rendered playbook/contract, journal,
 `.gitignore`), `.claude/agents/` (missing generic agents + generated doers), and — if `core/skills/`
-is present — `.claude/skills/` (bundled skills, rendered per repo).
+is present — `.claude/skills/` (bundled skills, rendered per repo), `knowledge/` + `scripts/knowledge/`,
+and one hook in `.claude/settings.json`.
 **Hard rule:** **idempotent, never clobber.** An existing `.team/autoteam.config.sh` or an
 already-present agent is never overwritten — refuse or back up, and never touch `agents_present`. A
 write that can't proceed (e.g. a root-owned `.claude/agents/`) is surfaced loudly with the exact
@@ -89,15 +90,15 @@ journal/*.log
 journal/approvals/
 ```
 
-## Step 7 — (forward-compatible) Install bundled skills
+## Step 7 — Install the knowledge bundle and the skills
 
-**If `core/skills/` exists** (Phase 7+): for each `<skill>` under `core/skills/`, copy it to
-`.claude/skills/<skill>` (never overwrite a present one — back up + note on collision), then render its
-per-repo tokens:
 ```bash
-core/skills/dev-workflow/render-project-map.sh .team/.bootstrap/findings.json .claude/skills/dev-workflow
+<skill>/core/install_core.sh . knowledge skills
 ```
-This is a **no-op when `core/skills/` is absent** — so a build without Phase 7 is unaffected.
+
+It copies only what is absent, fills dev-workflow from `.team/.bootstrap/findings.json`, adds one hook
+to `.claude/settings.json`, and reports what it kept. Relay every `PROBLEM:` and `NOTE:` line. If the
+operator does not want a knowledge bundle, pass `skills` alone: everything else works without it.
 
 ## Step 8 — Present the tree + STOP (before ARM)
 

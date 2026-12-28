@@ -51,6 +51,16 @@ You are a documentarian, not a critic or consultant.
 - Look for exports, public methods, route handlers
 - Identify the "surface area" of the component
 
+### Step 1b: What is already written about these files
+
+If the repo has a knowledge bundle, start from the concepts that claim the files in scope:
+
+```bash
+[ -f scripts/knowledge/kb.py ] && python3 scripts/knowledge/kb.py route <files in scope>
+```
+
+They are pointers to check, not evidence. When the code says otherwise, report both, with `file:line`.
+
 ### Step 2: Trace the Code Path
 
 - Follow function calls step by step

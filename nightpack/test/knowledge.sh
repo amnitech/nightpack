@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# knowledge.sh — does the knowledge part install into any repo, and do its checks catch what they claim?
+# Hermetic: scratch repos, no network, no model. Usage: bash nightpack/test/knowledge.sh
+set -uo pipefail
+KIT="$(cd "$(dirname "$0")/.." && pwd)"
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+export TMPDIR="$tmp" PYTHONDONTWRITEBYTECODE=1
+failed=0
+is() {  # name, expected, actual
+	if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1 (expected '$2', got '$3')"; failed=1; fi
+}
+has() { if grep -qF -- "$2" <<< "$3"; then echo "ok    $1"; else echo "FAIL  $1 (no '$2' in: ${3:0:300})"; failed=1; fi; }
+newrepo() { git init -q -b trunk "$tmp/$1"; cd "$tmp/$1" || exit 1; mkdir -p "src/a b"; echo 'x = 1' > src/pay.py; echo y > "src/a b/z.py"; git add .; git commit -qm base; }
+kb() { python3 scripts/knowledge/kb.py "$@"; }
+
+echo "== install"
+newrepo empty; out="$(bash "$KIT/core/install_core.sh" . 2>&1)"; is "installs into an empty repo" 0 $?
+has "says dev-workflow was left out, and why" "left out: dev-workflow" "$out"
+is "leaves no unfilled blank" "" "$(grep -rlE '\{\{[A-Z_]+\}\}' knowledge scripts .claude)"
+before="$(find . -path ./.git -prune -o -type f -exec cksum {} + | sort)"
+bash "$KIT/core/install_core.sh" . >/dev/null 2>&1; is "running it twice succeeds" 0 $?
+is "and changes nothing" "$before" "$(find . -path ./.git -prune -o -type f -exec cksum {} + | sort)"
+git add .; git commit -qm install; bash scripts/knowledge/kb_gate.sh trunk >/dev/null 2>&1; is "the fresh bundle passes its own gate" 0 $?
+
+newrepo used; mkdir -p .claude/skills/knowledge .claude/agents
+echo mine > .claude/skills/knowledge/SKILL.md; echo mine > .claude/agents/code-reviewer.md
+echo '{"model":"x","hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[]}]}}' > .claude/settings.json
+bash "$KIT/core/install_core.sh" . >/dev/null 2>&1; is "installs into a repo that has its own setup" 0 $?
+is "keeps its skill" mine "$(cat .claude/skills/knowledge/SKILL.md)"
+is "keeps its agent" mine "$(cat .claude/agents/code-reviewer.md)"
+is "keeps its settings and adds the hook" "x 2" "$(python3 -c 'import json; d=json.load(open(".claude/settings.json")); print(d["model"], len(d["hooks"]["PostToolUse"]))')"
+
+newrepo other; mkdir knowledge .claude; echo hello > knowledge/notes.txt; echo '{ // comment' > .claude/settings.json
+out="$(bash "$KIT/core/install_core.sh" . knowledge 2>&1)"; is "refuses a knowledge/ that is something else" 1 $?
+is "and leaves it alone" "notes.txt" "$(ls knowledge)"
+newrepo broken; mkdir .claude; echo '{ // comment' > .claude/settings.json
+bash "$KIT/core/install_core.sh" . knowledge >/dev/null 2>&1; is "says so when settings.json cannot be read" 1 $?
+is "and leaves it as it was" '{ // comment' "$(cat .claude/settings.json)"
+newrepo full; mkdir -p .team/.bootstrap; cp "$KIT/test/fixtures/example-findings.json" .team/.bootstrap/findings.json
+bash "$KIT/core/install_core.sh" . skills >/dev/null 2>&1; is "with findings, dev-workflow is installed" 0 $?
+is "and filled in" "" "$(grep -rlE '\{\{(PROJECT_MAP|VALIDATE_CMD)\}\}' .claude/skills/dev-workflow --include=*.md)"
+
+echo "== the loop: write, find, check"
+cd "$tmp/empty" || exit 1
+concept() {  # file, code_path, body
+	printf -- "---\ntype: Decision\ntitle: Pay Once\ndescription: A retry must not charge twice.\ncode_paths:\n- %s\ntimestamp: '%s'\n---\n\n# Pay once\n\n%s\n" "$2" "${STAMP:-2020-01-01T00:00:00+00:00}" "$3" > "$1"
+}
+concept knowledge/decisions/pay-once.md src/pay.py "See [how](/CONTRIBUTING.md)."
+kb validate --strict >/dev/null 2>&1; is "a good concept validates" 0 $?
+kb reindex --check >/dev/null 2>&1;  is "a missing index entry is noticed" 1 $?
+kb reindex >/dev/null 2>&1; has "reindex adds it" "(pay-once.md)" "$(cat knowledge/decisions/index.md)"
+has "a file leads to its concept" "decisions/pay-once.md" "$(kb route src/pay.py 2>&1)"
+has "so does a word" "decisions/pay-once.md" "$(kb search charge 2>&1)"
+has "a concept older than its code is listed" "decisions/pay-once.md" "$(kb drift 2>&1)"
+bad() {  # name, expected message
+	out="$(kb validate 2>&1)"; is "refused: $1" 1 $?; has "  and named" "$2" "$out"
+}
+D=knowledge/decisions/pay-once.md
+concept $D src/gone.py x;                       bad "a path that does not exist" "src/gone.py"
+concept $D src/pay.py "[a](/domain/nope.md)";   bad "a broken link" "/domain/nope.md"
+STAMP=yesterday concept $D src/pay.py x;        bad "a bad timestamp" "yesterday"
+echo secret > local.env; echo local.env > .gitignore
+concept $D local.env x;                         bad "a path only this machine has" "gitignored"
+echo "no frontmatter" > $D;                     bad "a concept without frontmatter" "pay-once.md"
+concept $D src/pay.py 'In code: `[a](nope.md)`.'; echo "- oops" > knowledge/log.d/2026-01-01-x.md; bad "a log entry without its title" "2026-01-01-x.md"
+echo "## 2026-01-01 — Paid once" > knowledge/log.d/2026-01-01-x.md
+kb validate --strict >/dev/null 2>&1; is "a link shown as code is not a link" 0 $?
+
+echo "== the hook"
+hook() { printf '{"session_id":"%s","tool_name":"%s","tool_input":{"file_path":"%s"}}' "$1" "$2" "$3" | bash scripts/knowledge/hook_post_edit.sh; }
+has "editing a file shows its concept" "pay-once" "$(hook s1 Edit "$PWD/src/pay.py")"
+is "once per session"            "" "$(hook s1 Edit "$PWD/src/pay.py")"
+is "silent when nothing matches" "" "$(hook s2 Edit "$PWD/src/a b/z.py")"
+is "silent for other tools"      "" "$(hook s3 Bash "$PWD/src/pay.py")"
+is "silent on bad input"         "0" "$(echo nonsense | bash scripts/knowledge/hook_post_edit.sh; echo $?)"
+git add .; git commit -qm concept; git worktree add -q "$tmp/wt" -b wt
+has "works from a worktree, with the main checkout's hook" "pay-once" "$(hook s4 Edit "$tmp/wt/src/pay.py")"
+
+echo "== the gate"
+git checkout -q -b change; echo 'x = 2' > src/pay.py; echo z > "src/a b/new.py"; git add .; git commit -qm c
+out="$(bash scripts/knowledge/kb_gate.sh trunk 2>&1)"; is "a sound branch passes" 0 $?
+has "and names the concepts it touches" "decisions/pay-once.md" "$out"
+has "an unknown base is said, not shown as clean" "NOT MEASURED" "$(bash scripts/knowledge/kb_gate.sh nowhere 2>&1)"
+concept $D src/pay.py x; sed -i.bak 's/Pay Once/Pay Twice/' $D
+bash scripts/knowledge/kb_gate.sh trunk >/dev/null 2>&1; is "an outdated index does not" 1 $?
+
+[ "$failed" = 0 ] || { echo "KNOWLEDGE FAIL"; exit 1; }
+echo "KNOWLEDGE PASS"
