@@ -29,6 +29,7 @@ fail() { echo "DOGFOOD FAIL: $*" >&2; exit 1; }
 
 echo "== Step 1: DERIVE (deterministic generator) =="
 FINDINGS="$FIXTURE" ARCHE_DIR="$KIT/core/doer-archetypes" \
+EXAMPLE="$KIT/core/team/autoteam.config.example.sh" \
 OUT_CONFIG="$tmp/derived/autoteam.config.sh" OUT_AGENTS="$tmp/derived/agents" \
 python3 - <<'PY' || fail "generator errored"
 import json, os, re
@@ -81,9 +82,17 @@ for d in f.get("domains", []):
 doers_str = " ".join(names)
 
 # --- (a) scalars ---
+def example_value(key):  # defaults that live in the example config, single-quoted there
+    return re.search(r"^%s='([^']*)'" % key, open(os.environ["EXAMPLE"]).read(), re.M).group(1)
 val = f["inventory"]["validator"].get("resolved_cmd", "")
 scalars = [
     ("AUTOTEAM_REPO", f["repo"]["root"]),
+    ("AUTOTEAM_BASE_BRANCH", f["repo"]["default_branch"]),
+    ("AUTOTEAM_RUN_TIMEOUT", str(f.get("run_timeout_seconds", 7200))),
+    ("AUTOTEAM_AUTOMERGE", "1" if f.get("automerge") is True else "0"),
+    ("AUTOTEAM_MAX_DIFF_LINES", str(f.get("max_diff_lines", 400))),
+    ("AUTOTEAM_SENSITIVE_PATHS", f.get("sensitive_paths") or example_value("AUTOTEAM_SENSITIVE_PATHS")),
+    ("AUTOTEAM_GATE_PATHS", " ".join(f.get("gate_paths", []))),
     ("AUTOTEAM_PATH_PREPEND", f.get("path_prepend", "")),
     ("AUTOTEAM_MODEL", f.get("model", "opus")),
     ("AUTOTEAM_MAX_TURNS", str(f.get("max_turns", 400))),
@@ -100,7 +109,7 @@ scalars = [
     ("AUTOTEAM_PROTECTED_PATHS", " · ".join(f["protected_paths"])),
     ("AUTOTEAM_HUMAN_REQUIRED_CLASSES", f["human_required_classes"]),
 ]
-SINGLE = {"AUTOTEAM_PROTECTED_PATHS", "AUTOTEAM_HUMAN_REQUIRED_CLASSES"}
+SINGLE = {"AUTOTEAM_SENSITIVE_PATHS", "AUTOTEAM_PROTECTED_PATHS", "AUTOTEAM_HUMAN_REQUIRED_CLASSES"}
 
 def scalar_line(k, v):
     v = str(v)
@@ -181,6 +190,11 @@ PY
 
 bash -n "$tmp/derived/autoteam.config.sh" || fail "derived config does not parse (bash -n)"
 echo "  bash -n: OK"
+# The generated config must define every key the example documents (else a new key ships half-wired).
+for k in $(grep -oE '^AUTOTEAM_[A-Z_]+' "$KIT/core/team/autoteam.config.example.sh"); do
+	[ "$(grep -c "^$k=" "$tmp/derived/autoteam.config.sh")" = 1 ] || fail "derived config does not define $k exactly once"
+done
+echo "  every key of autoteam.config.example.sh is generated"
 
 # Every domain lacking a shipped archetype MUST be recorded in derived/notes.txt (no silent drop).
 FINDINGS="$FIXTURE" ARCHE_DIR="$KIT/core/doer-archetypes" NOTES="$tmp/derived/notes.txt" python3 - <<'PY' || fail "skipped-domain not surfaced"
@@ -226,7 +240,8 @@ f = json.load(open(os.environ["FINDINGS"]))
 WHITELIST = {"AUTOTEAM_DOERS", "AUTOTEAM_VALIDATOR_CMD"}
 # The FULL scalar contract DERIVE must emit (render KEYS + the runtime-only scalars) — checked against
 # the derived config itself, NOT inferred from the hand-tuned live reference.
-REQUIRED_SCALARS = ["AUTOTEAM_REPO","AUTOTEAM_PATH_PREPEND","AUTOTEAM_MODEL","AUTOTEAM_MAX_TURNS",
+REQUIRED_SCALARS = ["AUTOTEAM_REPO","AUTOTEAM_BASE_BRANCH","AUTOTEAM_RUN_TIMEOUT","AUTOTEAM_AUTOMERGE",
+    "AUTOTEAM_MAX_DIFF_LINES","AUTOTEAM_SENSITIVE_PATHS","AUTOTEAM_GATE_PATHS","AUTOTEAM_PATH_PREPEND","AUTOTEAM_MODEL","AUTOTEAM_MAX_TURNS",
     "AUTOTEAM_COOLDOWN_SECONDS","AUTOTEAM_BACKLOG_LABEL","AUTOTEAM_HUMAN_LABEL","AUTOTEAM_PAUSE_LABEL",
     "AUTOTEAM_K","AUTOTEAM_WORKTREE_PREFIX","AUTOTEAM_DOERS","AUTOTEAM_VALIDATE_CMD","AUTOTEAM_VALIDATOR_CMD",
     "AUTOTEAM_DEPLOY_HINT","AUTOTEAM_PROTECTED_PATHS","AUTOTEAM_HUMAN_REQUIRED_CLASSES"]
@@ -293,7 +308,7 @@ fi
 echo "== Step 3: SCAFFOLD into scratch dir + render =="
 mkdir -p "$tmp/target/.team" "$tmp/target/.claude/agents"
 cp -p "$KIT"/core/team/run_orchestrator.sh "$KIT"/core/team/run_sentinel.sh \
-      "$KIT"/core/team/codex_review.sh "$KIT"/core/team/render.sh \
+      "$KIT"/core/team/codex_review.sh "$KIT"/core/team/merge_pr.sh "$KIT"/core/team/render.sh \
       "$KIT"/core/team/orchestrator.md.tmpl "$KIT"/core/team/README.md.tmpl "$tmp/target/.team/" || fail "core copy failed"
 cp "$tmp/derived/autoteam.config.sh" "$tmp/target/.team/autoteam.config.sh"
 

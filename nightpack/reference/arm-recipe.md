@@ -128,8 +128,8 @@ fi
 rm -f "$REPO/.team/PAUSE"                          # clear it so the first real wake runs
 ```
 
-This exercises the real `run_orchestrator.sh:28-30` PAUSE branch: the check precedes the `claude -p`
-dispatch (`:72`), so a paused wake exits 0 having invoked nothing. **If this fails, ARM must STOP
+This exercises the real `run_orchestrator.sh` PAUSE branch: the check precedes the `claude -p`
+dispatch, so a paused wake exits 0 having invoked nothing. **If this fails, ARM must STOP
 loudly and must NOT leave cron installed** — a loop whose kill-switch doesn't halt is more dangerous
 than no loop. (`test/arm-killswitch.sh` proves this same property hermetically off the live host.)
 

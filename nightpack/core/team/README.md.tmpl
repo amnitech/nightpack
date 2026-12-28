@@ -1,8 +1,8 @@
 # `.team/` — Autonomous Engineering Team
 
 The contract for the 24/7 autonomous engineering team. This is the **guardrail system**: with
-full auto-merge enabled, the machine of gates + worktree isolation + {{AUTOTEAM_HUMAN_LABEL}} carve-outs +
-the health sentinel is what protects `main` — not manual PR review.
+automatic merging enabled, the machine of gates + worktree isolation + {{AUTOTEAM_HUMAN_LABEL}} carve-outs +
+the health sentinel is what protects `{{AUTOTEAM_BASE_BRANCH}}` — not manual PR review.
 
 ## Members
 | Member | Role |
@@ -21,8 +21,9 @@ the health sentinel is what protects `main` — not manual PR review.
 5. `pr-test-analyzer` — behavioral coverage of changed logic above threshold
 6. **external validator review** — `.team/codex_review.sh`, run from the base branch, exit 0 is the only pass; findings → doer fixes → re-gate → re-review (≤ 3 rounds)
 
-Auto-merge (squash, `gh`, `push --no-verify`) happens ONLY when every gate is green **and** the
-change is not in a {{AUTOTEAM_HUMAN_LABEL}} class.
+The merge itself goes through `.team/merge_pr.sh`, also run from the base branch. It trusts nobody: it
+merges only the exact commit the validator approved, with green CI, no sensitive path, no deletion, a
+diff under the size limit, and `AUTOTEAM_AUTOMERGE=1`. Anything else waits for a person.
 
 ## Human-required classes (NEVER auto-merge, even if the gate is green)
 {{AUTOTEAM_HUMAN_REQUIRED_CLASSES}}. These get a PR labeled `{{AUTOTEAM_HUMAN_LABEL}}` and wait for a human merge.
@@ -31,8 +32,8 @@ change is not in a {{AUTOTEAM_HUMAN_LABEL}} class.
 {{AUTOTEAM_PROTECTED_PATHS}}.
 
 ## Git discipline
-Worktree per task (never the shared checkout) · squash-merge · no force-push · no rebase of `main` ·
-`git push --no-verify` (repo policy) on the agent branch only · merge via `gh`. No `--reload`; one
+Worktree per task (never the shared checkout) · squash-merge · no force-push · no rebase of `{{AUTOTEAM_BASE_BRANCH}}` ·
+`git push --no-verify` (repo policy) on the agent branch only · merge via `.team/merge_pr.sh`. No `--reload`; one
 strategic service restart after merge if needed.
 
 ## Kill-switch

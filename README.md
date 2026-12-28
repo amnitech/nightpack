@@ -42,42 +42,43 @@ flowchart TD
   R --> V{A different model<br/>reads the diff}
   V -- refuses, 3 rounds max --> D
   V -- approves --> S{Sensitive change?}
-  S -- no --> M[Merge]
+  S -- no --> M[Merge, if you allowed it]
   S -- yes --> H[A person decides]
   V -- no clear verdict --> H
   style H fill:#b93a0a,stroke:#b93a0a,color:#fff
 ```
 
 - **The author never grades its own work.** The reviewer is another model, read-only, asked to refute the change.
-- **Some changes always go to a person**: auth, money, destructive SQL, secrets, deletions, large diffs. You choose the list.
+- **It starts by asking you.** Out of the box every pull request waits for a person. You turn automatic merging on when you trust it.
+- **Some changes always go to a person**: auth, money, migrations, secrets, deletions, large diffs. A script checks this, not the model. You choose the list.
 - **Only a real approval passes.** A crash, a quoted verdict or silence all count as no.
-- **A branch cannot touch its own judge.** The reviewer runs from `main`, and any change to the gate goes to a person.
+- **Only the approved commit merges.** Push once more after the review and it needs a new review.
+- **A branch cannot touch its own judge.** The reviewer runs from the base branch. A change to the gate, to CI, or to the script that runs your tests goes to a person.
 - **A health check pulls the brake.** If your service goes down after a deploy, the loop pauses itself.
 
 ## Try to fool the gate
 
-The self-test needs no network and no model:
+The self-tests need no network and no model:
 
 ```console
-$ bash nightpack/test/verdict-gate.sh
-ok    exit 0   a clean approval passes
-ok    exit 1   a refusal blocks
+$ bash nightpack/test/verdict-gate.sh     # can anything but a real approval pass the reviewer?
 ok    exit 1   a refusal that quotes an approval still blocks
-ok    exit 1   our prompt echoed on stderr is not a verdict
-ok    exit 4   our prompt echoed on stdout is not a verdict
 ok    exit 4   an approval followed by a doubt does not pass
 ok    exit 4   a validator that crashes does not pass
-ok    exit 4   a silent validator does not pass
-ok    exit 0   a .gitattributes cannot hide a change
-ok    exit 5   a branch that edits the gate goes to a human
-ok    exit 3   an empty diff is not an approval
-ok    exit 127 a missing validator blocks
-VERDICT-GATE PASS
+ok    exit 5   rewriting the validate script: a human
+ok    exit 0   an existing .gitattributes cannot hide a change
+...
+$ bash nightpack/test/merge-gate.sh       # can a pull request merge without every fact checking out?
+ok    exit 3   a commit nobody approved does not merge
+ok    exit 3   red or running CI does not merge
+ok    exit 5   auth code goes to a person
+ok    exit 5   so does a large diff
+...
 ```
 
 It exists because the first version failed. That gate searched the whole transcript for `VERDICT: PASS`, and the transcript included our own question, which contains those words. A refusal could come back as an approval. **If you deployed this kit under its former name, `autoteam-kit`, read the [upgrade note](CHANGELOG.md).**
 
-If you find a thirteenth way through, please open an issue.
+If you find another way through, please open an issue.
 
 ## What it installs
 

@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 # .team/run_orchestrator.sh — one autoteam loop iteration (cron-driven, h24).
 # Engine: headless `claude -p` executing the .team/orchestrator.md playbook
-# (Agent dispatch in worktrees + gate + Codex + multi-round fix loop — the flow
-# proven on the #350 pilot). NOT the Archon DAG (acyclic, can't express the
-# gate→fix→re-gate loop).
+# (Agent dispatch in worktrees + gate + external validator + multi-round fix loop).
 #
 # Controls: .team/PAUSE (kill-switch) · flock single-flight · adaptive cooldown
 # on Claude 5h-quota / out-of-credits. Logs to .team/journal/cron-orchestrator.log.
@@ -14,6 +12,7 @@ set -uo pipefail
 source "$(dirname "$0")/autoteam.config.sh"
 
 REPO="$AUTOTEAM_REPO"
+BASE_BRANCH="${AUTOTEAM_BASE_BRANCH:-main}"
 cd "$REPO" || exit 1
 # cron's PATH lacks ~/.local/bin (where codex lives; claude is in /usr/bin). Add it
 # so the gate's codex_review.sh and any local tool resolve under cron.
@@ -61,15 +60,17 @@ PROMPT_FILE=$(mktemp)
 	echo "DISPATCH them as PARALLEL subagents via the Agent tool with isolation: worktree (agent"
 	echo "definitions load from .claude/agents/). Then gate each item INDEPENDENTLY — don't block"
 	echo "the batch on the slowest. Full gate incl. Codex (.team/codex_review.sh): CRITICAL/HIGH"
-	echo "need Codex confirmation, fix MEDIUM/LOW directly. Auto-merge each only on green gate +"
-	echo "Codex PASS + non-human-required; else open a human-required PR."
+	echo "need Codex confirmation, fix MEDIUM/LOW directly. Merge ONLY through merge_pr.sh, run from"
+	echo "the base branch as section 4 says, and never with 'gh pr merge' yourself."
 	if [ -n "$FORCE_ISSUE" ]; then echo "FORCED: include GitHub issue #$FORCE_ISSUE in this batch."; fi
 	echo "Finish when every picked item is at a terminal state (merged / human-required / no-converge)."
 } > "$PROMPT_FILE"
 
 RUNOUT=$(mktemp)
-# Unattended: bypass permissions (no human to approve), bounded turns, opus.
-env -u CLAUDECODE claude -p "$(cat "$PROMPT_FILE")" \
+# Unattended: bypass permissions (no human to approve), bounded turns and bounded time. Without a
+# time limit a hung run would hold the lock, and every later wake would skip in silence.
+RUN_TIMEOUT="${AUTOTEAM_RUN_TIMEOUT:-7200}"
+timeout -k 60 "$RUN_TIMEOUT" env -u CLAUDECODE claude -p "$(cat "$PROMPT_FILE")" \
 	--permission-mode bypassPermissions \
 	--model "$AUTOTEAM_MODEL" \
 	--max-turns "$AUTOTEAM_MAX_TURNS" \
@@ -77,6 +78,7 @@ env -u CLAUDECODE claude -p "$(cat "$PROMPT_FILE")" \
 rc=$?
 tail -c 4000 "$RUNOUT" >> "$LOG"
 echo "" >> "$LOG"; echo "$(ts) CLAUDE END rc=$rc" >> "$LOG"
+case "$rc" in 124|137) echo "$(ts) TIMEOUT: the run was stopped after ${RUN_TIMEOUT}s; its open PRs and worktrees are left as they are" >> "$LOG" ;; esac
 
 # Adaptive cooldown — ONLY on a genuine BLOCK (the 5h plan window is exhausted).
 # NOTE: the benign rate-limit event carries "overageStatus":"rejected" /
@@ -89,13 +91,15 @@ if grep -qiE 'usage limit reached|usage limit (hit|exceeded)|Claude usage limit|
 fi
 rm -f "$PROMPT_FILE" "$RUNOUT"
 
-# ── Best-effort DEPLOY: if origin/main advanced and ff is clean, sync + restart ──
+# ── Best-effort DEPLOY: if the base branch advanced and ff is clean, sync + restart ──
 git fetch origin --quiet 2>/dev/null || true
-if ! git merge-base --is-ancestor origin/main main 2>/dev/null; then
-	if git merge-base --is-ancestor main origin/main 2>/dev/null; then
-		if git merge --ff-only origin/main >> "$LOG" 2>&1; then
+if ! git merge-base --is-ancestor "origin/$BASE_BRANCH" "$BASE_BRANCH" 2>/dev/null; then
+	if git merge-base --is-ancestor "$BASE_BRANCH" "origin/$BASE_BRANCH" 2>/dev/null; then
+		if [ "$(git branch --show-current)" != "$BASE_BRANCH" ]; then
+			echo "$(ts) DEPLOY SKIPPED: the checkout is not on $BASE_BRANCH" >> "$LOG"
+		elif git merge --ff-only "origin/$BASE_BRANCH" >> "$LOG" 2>&1; then
 			if autoteam_deploy >> "$LOG" 2>&1; then
-				echo "$(ts) DEPLOYED: ff-sync + backend restart" >> "$LOG"
+				echo "$(ts) DEPLOYED: ff-sync + autoteam_deploy" >> "$LOG"
 			else
 				echo "$(ts) DEPLOY: code synced (ff) but restart needs manual deploy ('$AUTOTEAM_DEPLOY_HINT'; autoteam_deploy returned nonzero — e.g. no passwordless sudo)" >> "$LOG"
 			fi
@@ -103,7 +107,7 @@ if ! git merge-base --is-ancestor origin/main main 2>/dev/null; then
 			echo "$(ts) DEPLOY SKIPPED: ff-merge failed (dirty collision?) — manual sync needed" >> "$LOG"
 		fi
 	else
-		echo "$(ts) DEPLOY SKIPPED: local main not ff-able to origin/main — manual reconcile" >> "$LOG"
+		echo "$(ts) DEPLOY SKIPPED: local $BASE_BRANCH not ff-able to origin/$BASE_BRANCH — manual reconcile" >> "$LOG"
 	fi
 fi
 exit 0

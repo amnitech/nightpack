@@ -27,6 +27,7 @@ self-contained and so INVENTORY has a fixed baseline to compare a target repo ag
 | `run_orchestrator.sh` | One loop iteration: kill-switch check, single-flight flock, quota cooldown, headless `claude -p` over the playbook, best-effort ff-deploy. Repo-agnostic — sources `autoteam.config.sh`. | generic — always install |
 | `run_sentinel.sh` | Deterministic 24/7 health watchdog: retry-with-grace `autoteam_probe` → trip `.team/PAUSE` → open a P0 issue. Repo-agnostic — the probe is config-injected. | generic — always install |
 | `codex_review.sh` | External read-only validator lane (diff-in / `VERDICT:` -out, bounded rounds). Pluggable behind `AUTOTEAM_VALIDATOR_CMD`; Codex (`codex exec -s read-only`) is the built-in default; fails closed (exit 127) if no validator resolves. | generic — always install |
+| `merge_pr.sh` | The only sanctioned merge: re-checks approved commit, CI, sensitive paths, deletions, size and pause, then merges that exact commit or hands the PR to a person. | generic — always install |
 | `render.sh` | Fills `{{AUTOTEAM_*}}` tokens in a `.tmpl` from `autoteam.config.sh`. The `KEYS` array is the exact scalar config contract PROBE/DERIVE must produce. | generic — always install |
 | `orchestrator.md.tmpl` | The playbook (GUARD→PICK→DISPATCH→GATE→MERGE→RECORD→DEPLOY→WATCH, K-conflict-aware, bounded fix loop). Tokens: `AUTOTEAM_REPO/HUMAN_LABEL/PAUSE_LABEL/K/BACKLOG_LABEL/VALIDATE_CMD/WORKTREE_PREFIX/DEPLOY_HINT`. | template — render per repo |
 | `README.md.tmpl` | The contract (gate lanes, human-required classes, kill-switch, git discipline, journal). Tokens: `AUTOTEAM_HUMAN_LABEL/VALIDATE_CMD/BACKLOG_LABEL/PAUSE_LABEL`. | template — render per repo |
@@ -93,7 +94,7 @@ cookbooks, modelled on the origin repo's `dev-workflow` but stripped of all prod
 parameterized per repo. Installed alongside the loop so a deployed repo gets **both** the autonomous
 loop *and* a structured human/Claude dev workflow on its own stack. The 11 generic advisory agents
 above are its shared substrate (research/plan/review lean on them). The generalization ruleset +
-per-cookbook audit trail lives in `reference/dev-workflow-generalization.md`. Phase 7 in `docs/PRD.md`.
+per-cookbook audit trail lives in `reference/dev-workflow-generalization.md`.
 
 | File | Role | Class |
 |------|------|-------|

@@ -29,9 +29,10 @@ fields (`domains`, `inventory`, `labels`). Point the operator at `stages/probe.m
 ## Step 2 — Map scalars → config values
 
 Using **table (a)** of `reference/derive-mapping.md`, fill every `core/team/render.sh` KEY from its
-findings field, **plus** the runtime-only scalars `AUTOTEAM_PATH_PREPEND`,
+findings field, **plus** the runtime-only scalars `AUTOTEAM_RUN_TIMEOUT`, `AUTOTEAM_AUTOMERGE`,
+`AUTOTEAM_MAX_DIFF_LINES`, `AUTOTEAM_SENSITIVE_PATHS`, `AUTOTEAM_GATE_PATHS`, `AUTOTEAM_PATH_PREPEND`,
 `AUTOTEAM_COOLDOWN_SECONDS`, `AUTOTEAM_VALIDATOR_CMD` (sourced, not rendered — but still required in the
-config). Emit `KEY="value"` (single-quote only `AUTOTEAM_PROTECTED_PATHS` and
+config). Emit `KEY="value"` (single-quote only `AUTOTEAM_SENSITIVE_PATHS`, `AUTOTEAM_PROTECTED_PATHS` and
 `AUTOTEAM_HUMAN_REQUIRED_CLASSES`), applying the **escaping rule** from the mapping (escape `\ " $ \`` in
 double-quoted values; `'` → `'\''` in single-quoted ones) so an arbitrary repo path/class can't break
 the bash. Joins: `protected_paths[]` → ` · `; `human_required_classes` is already a ` · `-joined string.

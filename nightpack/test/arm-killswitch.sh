@@ -5,7 +5,7 @@
 # repo (mirror reference/arm-recipe.md §(b) cron + §(c) kill-switch):
 #   (a) PAUSE halt — a temp AUTOTEAM_REPO with a minimal .team/autoteam.config.sh + .team/PAUSE; run
 #       the REAL core/team/run_orchestrator.sh; assert it exits 0, logs PAUSED, and NEVER invokes
-#       `claude` (the PAUSE check precedes the `claude -p` dispatch — run_orchestrator.sh:28-30 vs :72).
+#       `claude` (the PAUSE check precedes the `claude -p` dispatch).
 #       A stub `claude` on PATH would create a sentinel file if reached; the test asserts it never does.
 #   (b) cron append-if-absent idempotency — run the recipe against a fake crontab STRING twice; assert
 #       the two lines are added once, the second run is a no-op, and unrelated lines are preserved.

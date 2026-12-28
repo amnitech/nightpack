@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### The merge no longer rests on the model's word
+
+- **Automatic merging is now off by default.** Pull requests wait for a person until you set `AUTOTEAM_AUTOMERGE="1"`. Repos deployed earlier merged on their own from the first run; after upgrading they stop until you set it.
+- New `.team/merge_pr.sh`, the only merge path the playbook allows. It merges only the exact commit the reviewer approved, with green CI, no sensitive path, no deletion or rename, and a diff under 400 lines. Before, the playbook asked the model to check this.
+- A branch that edits CI, a `.gitattributes`, `CLAUDE.md`, `AGENTS.md`, or what the validate command runs (a script, a Makefile, npm scripts) now goes to a person. Before, a branch could rewrite its own tests and pass.
+- Reviews are saved in the main checkout. Before, they were deleted with the worktree.
+- A hung run is stopped after two hours. Before, it kept the lock and every later run skipped.
+- The base branch comes from the config (`AUTOTEAM_BASE_BRANCH`). Before, only `main` worked.
+
+**To upgrade a deployed repo:** pause it, copy `codex_review.sh`, `merge_pr.sh`, `run_orchestrator.sh`, `render.sh` and the two `.tmpl` files from `nightpack/core/team/` into `.team/`, add the new keys of `autoteam.config.example.sh` to your config, render the two templates again with `.team/render.sh`, commit to the base branch, unpause.
+
 ### Security: the reviewer's refusal could be read as an approval
 
 **Affected:** every deployment of this kit under its former name, `autoteam-kit`.

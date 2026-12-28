@@ -18,6 +18,12 @@ Every `render.sh` KEY is covered (1:1, deterministic):
 | config KEY | findings source | transform |
 |------------|-----------------|-----------|
 | `AUTOTEAM_REPO` | `repo.root` | verbatim |
+| `AUTOTEAM_BASE_BRANCH` | `repo.default_branch` | verbatim |
+| `AUTOTEAM_RUN_TIMEOUT` | `run_timeout_seconds` (default `7200`) | as string |
+| `AUTOTEAM_AUTOMERGE` | `automerge` (default `false`) | `true` → `1`, else `0` |
+| `AUTOTEAM_MAX_DIFF_LINES` | `max_diff_lines` (default `400`) | as string |
+| `AUTOTEAM_SENSITIVE_PATHS` | `sensitive_paths` (default: the value in `autoteam.config.example.sh`) | verbatim, single-quoted |
+| `AUTOTEAM_GATE_PATHS` | `gate_paths[]` (default empty) | space-joined |
 | `AUTOTEAM_PATH_PREPEND` | `path_prepend` | verbatim (may be `""`) |
 | `AUTOTEAM_MODEL` | `model` (default `opus`) | verbatim |
 | `AUTOTEAM_MAX_TURNS` | `max_turns` (default `400`) | as string |
@@ -34,7 +40,7 @@ Every `render.sh` KEY is covered (1:1, deterministic):
 | `AUTOTEAM_PROTECTED_PATHS` | `protected_paths[]` | join with ` · ` |
 | `AUTOTEAM_HUMAN_REQUIRED_CLASSES` | `human_required_classes` | verbatim (already a ` · `-joined string in findings) |
 
-Quoting: scalar values are emitted as `KEY="value"`, except `AUTOTEAM_PROTECTED_PATHS` and
+Quoting: scalar values are emitted as `KEY="value"`, except `AUTOTEAM_SENSITIVE_PATHS`, `AUTOTEAM_PROTECTED_PATHS` and
 `AUTOTEAM_HUMAN_REQUIRED_CLASSES` which use single quotes `KEY='…'` (they contain `·`, `/`, spaces and
 no expansion is wanted) — matching `autoteam.config.example.sh`.
 
