@@ -90,6 +90,13 @@ scalars = [
     ("AUTOTEAM_BASE_BRANCH", f["repo"]["default_branch"]),
     ("AUTOTEAM_RUN_TIMEOUT", str(f.get("run_timeout_seconds", 7200))),
     ("AUTOTEAM_AUTOMERGE", "1" if f.get("automerge") is True else "0"),
+    ("AUTOTEAM_PREPARE_CMD", f.get("prepare_cmd", "")),
+    ("AUTOTEAM_VALIDATE_LIGHT_CMD", f.get("validate_light_cmd", "")),
+    ("AUTOTEAM_VALIDATE_FULL_CMD", f.get("validate_full_cmd", "")),
+    ("AUTOTEAM_GATE_TIMEOUT", str(f.get("gate_timeout_seconds", 3600))),
+    ("AUTOTEAM_FIX_ROUNDS", str(f.get("fix_rounds", 3))),
+    ("AUTOTEAM_LIGHT_PATHS", " ".join(f.get("light_paths", []))),
+    ("AUTOTEAM_LIGHT_MAX_LINES", str(f.get("light_max_lines", 150))),
     ("AUTOTEAM_MAX_DIFF_LINES", str(f.get("max_diff_lines", 400))),
     ("AUTOTEAM_SENSITIVE_PATHS", f.get("sensitive_paths") or example_value("AUTOTEAM_SENSITIVE_PATHS")),
     ("AUTOTEAM_GATE_PATHS", " ".join(f.get("gate_paths", []))),
@@ -307,9 +314,7 @@ fi
 
 echo "== Step 3: SCAFFOLD into scratch dir + render =="
 mkdir -p "$tmp/target/.team" "$tmp/target/.claude/agents"
-cp -p "$KIT"/core/team/run_orchestrator.sh "$KIT"/core/team/run_sentinel.sh \
-      "$KIT"/core/team/codex_review.sh "$KIT"/core/team/merge_pr.sh "$KIT"/core/team/render.sh \
-      "$KIT"/core/team/orchestrator.md.tmpl "$KIT"/core/team/README.md.tmpl "$tmp/target/.team/" || fail "core copy failed"
+cp -p "$KIT"/core/team/render.sh "$KIT"/core/team/orchestrator.md.tmpl "$KIT"/core/team/README.md.tmpl "$tmp/target/.team/" || fail "core copy failed"
 cp "$tmp/derived/autoteam.config.sh" "$tmp/target/.team/autoteam.config.sh"
 
 "$tmp/target/.team/render.sh" "$tmp/target/.team/orchestrator.md.tmpl" --out "$tmp/target/.team/orchestrator.md" || fail "render orchestrator failed"

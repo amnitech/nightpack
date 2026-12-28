@@ -2,7 +2,7 @@
 
 This is the runnable spec the scheduled session (`/schedule` or `cron`) executes on every wake to
 emulate the continuous 24/7 loop. One wake = process the top backlog item(s) to a terminal state
-(merged, escalated to `{{AUTOTEAM_HUMAN_LABEL}}`, or {{AUTOTEAM_PAUSE_LABEL}}). Keep it tight; do not free-wheel.
+(handed to the gate, escalated to `{{AUTOTEAM_HUMAN_LABEL}}`, or {{AUTOTEAM_PAUSE_LABEL}}). Keep it tight; do not free-wheel.
 
 Contract, gate, classes, and protected paths: `.team/README.md`. Fix upstream, not downstream.
 
@@ -16,7 +16,9 @@ if [ -e .team/PAUSE ]; then echo "PAUSED: $(cat .team/PAUSE)"; exit 0; fi
 # Ignore unrelated prior-session worktrees in `git worktree list`; only the doers YOU
 # spawn this run count toward the K={{AUTOTEAM_K}} limit.
 ```
-Append a wake line to `.team/journal/$(date +%F).md`.
+Append a wake line to `.team/journal/$(date +%F).md`. Then look for pull requests of this loop that were
+left behind, open with no `gate:` label and no {{AUTOTEAM_HUMAN_LABEL}} label (a previous wake was cut off): finish
+steps 3–4 for them first.
 
 ### 1. PICK — up to K={{AUTOTEAM_K}} non-conflicting items (parallel fan-out)
 ```bash
@@ -24,9 +26,10 @@ gh issue list --label {{AUTOTEAM_BACKLOG_LABEL}} --state open \
   --json number,title,labels --jq 'sort_by(.labels[].name)'
 ```
 Select the top **K={{AUTOTEAM_K}}** highest-priority (`P0`→`P3`) **unblocked** issues NOT labeled
-`{{AUTOTEAM_HUMAN_LABEL}}`/`{{AUTOTEAM_PAUSE_LABEL}}`. **Conflict-aware**: before adding an issue to the batch, infer the
+`{{AUTOTEAM_HUMAN_LABEL}}`/`{{AUTOTEAM_PAUSE_LABEL}}`, and with no open pull request that closes them already
+(`gh pr list --state open --search "<n> in:body"`). **Conflict-aware**: before adding an issue to the batch, infer the
 files it will touch (from the issue body / your knowledge of the code) and DROP any issue whose
-file set overlaps another already in the batch — two parallel doers must never edit the same
+file set overlaps another already in the batch or an open pull request — two parallel doers must never edit the same
 file (merge-conflict + clobber risk). If fewer than K are non-conflicting, take fewer. If none →
 log "backlog empty" and stop. Record the chosen `#<n>` set in the journal.
 
@@ -35,71 +38,34 @@ Dispatch all picked items **in parallel** via the Agent tool with `isolation: wo
 agents (`{{AUTOTEAM_DOERS}}`) are defined in `.claude/agents/` — match each issue to the doer whose
 domain (backend / frontend / infra / docs / data) fits. Each doer: verify worktree →
 `git fetch origin && git rebase origin/{{AUTOTEAM_BASE_BRANCH}}` → implement upstream + tests → self-validate → push →
-open a PR (do NOT merge). Then steps 3–6 run **per item, independently** — a fast item merges while
-a slower one is still in its fix loop. Do not block the batch on the slowest item.
+open a PR whose body says `Closes #<n>`. Then steps 3–4 run **per item, independently**: do not block
+the batch on the slowest.
 
-### 3. GATE — external validator sign-off (the piece a plain plan-to-pr lacks)
-From inside the worktree, after the internal lanes are green:
+### 3. REVIEW — before the gate, while the doer still has its context
+On each pull request run `code-reviewer`, `silent-failure-hunter` and `pr-test-analyzer` (plus a domain
+verifier if `.claude/agents/` has one for what changed). Check each finding in the code; hand the real
+ones back to the same doer, once. What remains after that is for the gate to judge.
+
+### 4. HAND OVER — then stop
+If the change touches a **{{AUTOTEAM_HUMAN_LABEL}} class** ({{AUTOTEAM_HUMAN_REQUIRED_CLASSES}}), say why in a comment and
+add that label too: it is still tested and reviewed, but only a person merges it.
 ```bash
-# The judge comes from the base branch, never from the branch it is judging.
-G=$(mktemp -d) && git fetch -q origin {{AUTOTEAM_BASE_BRANCH}} && git archive origin/{{AUTOTEAM_BASE_BRANCH}} .team | tar -x -C "$G" \
-  && "$G/.team/codex_review.sh"; echo "gate exit $?"; rm -rf "$G"
+gh pr edit <pr> --add-label gate:requested
 ```
-If `scripts/knowledge/kb_gate.sh` exists, it must exit 0 too: `bash scripts/knowledge/kb_gate.sh origin/{{AUTOTEAM_BASE_BRANCH}}`.
-**The exit code decides, not your reading of the text.** `0` is the only pass. `5` (the branch edits
-the gate: `.team/`, `.claude/`, `.github/`, `.gitattributes`, or what the validate command runs) → label {{AUTOTEAM_HUMAN_LABEL}} and stop. `3`, `4` or `127` → no review happened:
-retry once, then escalate; there are no findings to hand back. `1` → read the saved review (its path is printed). If the VERDICT is `CHANGES_REQUIRED` or any blocking/major finding
-stands: hand the findings back to the doer (re-dispatch with the findings as the spec), re-run
-the internal validate, then re-run the validator. **Bounded to 3 rounds.** No convergence after 3 →
-`gh pr edit <pr> --add-label {{AUTOTEAM_HUMAN_LABEL}}`, comment the unresolved findings, stop.
-
-### 4. MERGE DECISION
-Merge ONLY when: `{{AUTOTEAM_VALIDATE_CMD}}` green · code-reviewer/silent-failure-hunter/pr-test-analyzer clean ·
-any domain verifier green (if its domain was touched) · **external validator exit code 0**.
-
-Then check the **{{AUTOTEAM_HUMAN_LABEL}} classes** (see `.team/README.md`:
-{{AUTOTEAM_HUMAN_REQUIRED_CLASSES}}). If the diff touches any → do NOT merge;
-`gh pr edit <pr> --add-label {{AUTOTEAM_HUMAN_LABEL}}` + comment why, stop.
-
-Otherwise hand it to the merge script. It re-checks the facts itself (approved commit, green CI,
-sensitive paths, deletions, size, pause) and **it has the last word**: never run `gh pr merge` yourself.
-```bash
-G=$(mktemp -d) && git fetch -q origin {{AUTOTEAM_BASE_BRANCH}} && git archive origin/{{AUTOTEAM_BASE_BRANCH}} .team | tar -x -C "$G" \
-  && "$G/.team/merge_pr.sh" <pr>; echo "merge exit $?"; rm -rf "$G"
-```
-`0` → merged. `5` → a person must merge; the PR is already labelled and commented, that item is done.
-`6` → paused, stop the batch. `3` → something could not be checked or is not ready: if the head moved,
-review again; if CI is still running, wait for it; otherwise label {{AUTOTEAM_HUMAN_LABEL}} and stop.
+**That is the end of your work on this item.** `.team/gate_runner.sh`, a script run by cron, takes it from
+there: it runs `{{AUTOTEAM_VALIDATE_CMD}}` on the result of the merge, asks the external reviewer, sends a
+fresh fixer when something is wrong, and merges what may be merged. So never run the validation as a
+gate, never call the external reviewer, never fix a `gate:` verdict, never merge, never wait for any of it.
 
 ### 5. RECORD + CLEANUP
 ```bash
-git worktree remove ../{{AUTOTEAM_WORKTREE_PREFIX}}-<n>-<slug> --force 2>/dev/null || true
-gh issue close <n> --comment "Shipped via autoteam loop: <PR link>"   # if fully resolved
+git worktree remove ../{{AUTOTEAM_WORKTREE_PREFIX}}-<n>-<slug> --force 2>/dev/null || true   # the branch is pushed
 ```
-Append the decision (pick → gate rounds → merge/escalate) to `.team/journal/$(date +%F).md`.
-
-### 6. DEPLOY (make the merge live)
-A merge to `origin/{{AUTOTEAM_BASE_BRANCH}}` is inert until the running service's checkout is synced. The service runs
-from the shared checkout `{{AUTOTEAM_REPO}}`. After a service-affecting merge, deploy with a
-**fast-forward only** sync that preserves local working-tree edits and untracked files:
-```bash
-cd {{AUTOTEAM_REPO}}
-git fetch origin
-git merge-base --is-ancestor {{AUTOTEAM_BASE_BRANCH}} origin/{{AUTOTEAM_BASE_BRANCH}} || { echo "{{AUTOTEAM_BASE_BRANCH}} not ff-able — STOP, escalate"; exit 1; }
-git merge --ff-only origin/{{AUTOTEAM_BASE_BRANCH}}          # ff won't touch files unchanged upstream; dirty edits survive
-{{AUTOTEAM_DEPLOY_HINT}}     # NO --reload; one strategic restart per deploy
-```
-If the ff is not clean (the local branch diverged, or an upstream change collides with a dirty file),
-do NOT force it — log it, leave a `.team/PAUSE`-style note, and surface for a human.
-
-### 7. POST-MERGE WATCH
-After deploy, the next `health-sentinel` run verifies the health signal (`autoteam_probe`). On a
-regression it opens a revert PR and trips `.team/PAUSE`. Worktree gate tests are static and need no
-running service; the restart above is the deploy, not a validation step.
+Append the decision (pick → review → handed over, or why not) to `.team/journal/$(date +%F).md`.
 
 ## Hard rules
 - Never edit the shared checkout — worktree per task.
 - Never force-push, never rebase `{{AUTOTEAM_BASE_BRANCH}}`, never `git add -A` near `.env*`.
-- Never modify protected paths. Never merge outside `merge_pr.sh`.
+- Never modify protected paths. Never merge: `gate_runner.sh` does, through `merge_pr.sh`.
 - Up to K={{AUTOTEAM_K}} non-conflicting items per wake, dispatched in parallel; each reaches its own terminal
-  state (merged / {{AUTOTEAM_HUMAN_LABEL}} / no-converge). The cron re-wakes for the next batch.
+  state (handed to the gate / {{AUTOTEAM_HUMAN_LABEL}} / dropped). The cron re-wakes for the next batch.

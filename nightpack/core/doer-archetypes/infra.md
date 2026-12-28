@@ -131,7 +131,7 @@ backlog/blockers for the next run.
 - Fix upstream, one item per PR, never force-push, never rebase the default branch, never touch the
   shared checkout.
 - Reversible + idempotent over clever; never weaken the gate, the CI, or the loop's own guardrails.
-- The independent gate (`code-reviewer`, `silent-failure-hunter`, `pr-test-analyzer`, plus the
-  **external read-only validator**) and the merge decision are run by the orchestrator — your job is a
-  clean, validated, root-cause PR that survives that gate.
+- You stop at the pull request. Internal reviewers may send you findings once; then a script plays the
+  gate (your checks on the merged result, and an **external read-only reviewer**) and decides about the
+  merge. Never label, gate or merge your own pull request, and never wait for a verdict.
 - When re-dispatched with reviewer/validator findings, treat them as the spec and fix the real cause.

@@ -32,13 +32,22 @@ AUTOTEAM_WORKTREE_PREFIX="<repo>-team"            # findings.worktree_prefix —
 AUTOTEAM_DOERS="<backend-doer> <frontend-doer> <infra-doer>"
 
 # ── Gate ──
-AUTOTEAM_VALIDATE_CMD="<validate cmd>"            # findings.validate_cmd — composite gate (e.g. /validate, or a && chain)
+# gate_runner.sh runs these in a fresh worktree of the pull request, merged with the base branch.
+AUTOTEAM_PREPARE_CMD=""                           # findings.prepare_cmd — installs what a fresh worktree lacks (e.g. npm ci); "" if nothing
+AUTOTEAM_VALIDATE_CMD="<validate cmd>"            # findings.validate_cmd — composite gate, a shell command (make ci, or a && chain)
+AUTOTEAM_VALIDATE_LIGHT_CMD=""                    # findings.validate_light_cmd — quicker checks for lane 0; "" = the same command
+AUTOTEAM_VALIDATE_FULL_CMD=""                     # findings.validate_full_cmd — heavier checks for lane 2; "" = the same command
+AUTOTEAM_GATE_TIMEOUT="3600"                      # findings.gate_timeout_seconds — checks slower than this are stopped, not failed
+AUTOTEAM_FIX_ROUNDS="3"                           # findings.fix_rounds — automatic fixes before a person; 0 = never fix
+AUTOTEAM_LIGHT_PATHS=""                           # findings.light_paths — lane 0: small changes that touch only these skip the
+                                                  # external reviewer (e.g. "docs/* *.md"). "" = everything is reviewed
+AUTOTEAM_LIGHT_MAX_LINES="150"                    # findings.light_max_lines — above this, never lane 0
 AUTOTEAM_VALIDATOR_CMD=""                         # findings.inventory.validator.resolved_cmd — external read-only
                                                   # validator; empty = core default `codex exec -s read-only` (codex_review.sh)
 
 AUTOTEAM_GATE_PATHS=""                            # findings.gate_paths — extra files that ARE the gate (shell patterns, space-separated).
-                                                  # Already covered: .team/ .claude/ .github/ .gitattributes CLAUDE.md AGENTS.md and
-                                                  # whatever AUTOTEAM_VALIDATE_CMD names or runs through make/just/task/npm
+                                                  # Already covered: .team/ .claude/ .github/ scripts/knowledge/ .gitattributes CLAUDE.md AGENTS.md
+                                                  # and whatever the commands above name or run through make/just/task/npm
 
 # ── Merge (merge_pr.sh). A match, a deletion or a large diff goes to a person. ──
 AUTOTEAM_AUTOMERGE="0"                            # findings.automerge — 0: every PR waits for a person; 1: merge_pr.sh may merge

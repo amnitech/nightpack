@@ -103,11 +103,9 @@ PROBE and INVENTORY write/extend a single findings file in the target repo:
    or `validate_cmd` is hollow — optionally one shadow doer iteration through the full gate (Level 2),
    write a report to `.team/journal/dry-run-<ts>.md`, and **GATE on a green Level 1**. It never merges.
 7. After a green DRY-RUN (or an explicit logged override), read **`stages/arm.md`** and execute it:
-   seed labels collision-aware (skip-if-exists), install the orchestrator + sentinel crontab lines
-   append-if-absent (`--print` first), **verify `touch .team/PAUSE` halts a wake** (exit 0, PAUSED, no
-   dispatch) — backing cron out and STOPping if it fails — then present the live summary + disarm. It
-   consumes `findings.json` + `.team/autoteam.config.sh` verbatim (no re-derivation) and uses
-   `reference/arm-recipe.md` for the label set + cron lines + recipes.
+   ask the two questions only the operator can answer, then run `core/arm.sh` (`--print` first). It
+   checks everything, creates the labels, **proves that `.team/PAUSE` stops the loop**, and only then
+   installs the cron lines.
 8. **`/nightpack tools`**: everything except the night loop. Run PROBE and INVENTORY (steps 2–3, they
    find the commands `dev-workflow` needs), then `core/install_core.sh <repo root>`, and STOP. No `.team/`
    loop, no label, no cron. Relay what it kept, every `PROBLEM:` and every `NOTE:`. Then offer, without
@@ -143,18 +141,19 @@ the kill-switch is proven.
 │   └── findings.schema.json     # the Phase 3→4 contract (validate findings against this)
 ├── reference/
 │   ├── probe-heuristics.md      # stack-marker → command lookup table (used by PROBE)
-│   ├── derive-mapping.md        # findings → config field map + per-kind probe/deploy templates (DERIVE)
-│   └── arm-recipe.md            # label set + crontab lines + append-if-absent / kill-switch recipes (DRY-RUN/ARM)
+│   └── derive-mapping.md        # findings → config field map + per-kind probe/deploy templates (DERIVE)
 ├── test/
 │   ├── fixtures/example-findings.json   # captured PROBE+INVENTORY output → deterministic dogfood input
 │   ├── dogfood-scaffold.sh             # reference-oracle gate (DERIVE+SCAFFOLD vs live config)
 │   ├── verdict-gate.sh                 # only a real approval passes the reviewer
 │   ├── knowledge.sh                    # the bundle installs anywhere and its checks catch what they claim
+│   ├── gate-runner.sh                  # every pull request gets the verdict it deserves
 │   ├── merge-gate.sh                   # only a fully checked PR merges
-│   └── arm-killswitch.sh               # hermetic gate: PAUSE halt + cron append-if-absent idempotency (ARM)
+│   └── arm-killswitch.sh               # arming refuses, stops and undoes as it should (core/arm.sh)
 └── core/                        # the vendored portable kit (the thing that travels)
     ├── MANIFEST.md              # what's bundled + generic-vs-template; INVENTORY's baseline
     ├── team/                    # .team/ scripts + templates + blanked config example
+    ├── arm.sh                   # labels, kill-switch proof, cron lines; --disarm undoes it
     ├── install_core.sh          # installs knowledge, skills and agents without the loop (copy-if-absent)
     ├── knowledge/               # an empty bundle + kb.py, its gate and the post-edit hook
     ├── agents/                  # the 12 generic advisory agents + health-sentinel

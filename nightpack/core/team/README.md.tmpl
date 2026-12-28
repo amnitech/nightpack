@@ -7,24 +7,44 @@ the health sentinel is what protects `{{AUTOTEAM_BASE_BRANCH}}` — not manual P
 ## Members
 | Member | Role |
 |---|---|
-| **orchestrator** (driven by a `/schedule` or `cron` loop over `.team/run_orchestrator.sh`) | Pull backlog → worktree → dispatch → gate → merge/escalate → record |
+| **orchestrator** (driven by a `/schedule` or `cron` loop over `.team/run_orchestrator.sh`) | Pull backlog → worktree → dispatch → internal review → hand over to the gate → record |
+| **gate runner** (`.team/gate_runner.sh`, cron, no model) | Test → external review → fix, merge or escalate |
 | doers: `{{AUTOTEAM_DOERS}}` | One per repo domain; implement an issue in an isolated worktree, push, open a PR |
 | `health-sentinel` | 24/7 monitor + kill-switch + revert |
 | **external validator** (read-only) | Independent critic — critiques, never writes. `.team/codex_review.sh` (Codex default; pluggable via `AUTOTEAM_VALIDATOR_CMD`) |
 | reused advisory agents | code-reviewer · silent-failure-hunter · pr-test-analyzer · triage-agent (+ any domain verifier present) |
 
-## The merge gate (ALL must pass, sequential)
-1. `{{AUTOTEAM_VALIDATE_CMD}}` — the repo's composite validate command (lint + typecheck + tests + build)
-2. `code-reviewer` — 0 high-confidence (≥80) bugs
-3. `silent-failure-hunter` — 0 swallowed errors / inappropriate fallbacks introduced
-4. domain verifier (if one is present in `.claude/agents/`) — green when the diff touches its domain
-5. `pr-test-analyzer` — behavioral coverage of changed logic above threshold
-6. knowledge bundle, if the repo has one: `scripts/knowledge/kb_gate.sh` exits 0
-7. **external validator review** — `.team/codex_review.sh`, run from the base branch, exit 0 is the only pass; findings → doer fixes → re-gate → re-review (≤ 3 rounds)
+## From issue to merge
+1. The orchestrator picks issues and gives each to a doer, in its own worktree.
+2. The internal reviewers read the pull request while the doer can still answer.
+3. It is labelled `gate:requested`, and the agents stop there.
+4. `.team/gate_runner.sh`, a script on cron, plays the gate. No model decides from here on.
 
-The merge itself goes through `.team/merge_pr.sh`, also run from the base branch. It trusts nobody: it
-merges only the exact commit the validator approved, with green CI, no sensitive path, no deletion, a
-diff under the size limit, and `AUTOTEAM_AUTOMERGE=1`. Anything else waits for a person.
+## The gate
+| Lane | What falls in it | What it goes through | Who merges |
+|---|---|---|---|
+| 0, light | only `AUTOTEAM_LIGHT_PATHS` (empty by default), small | your checks | the script |
+| 1, ordinary | everything else | your checks, then the external reviewer | the script |
+| 2, risk | sensitive path, deletion, large diff | the same, or your heavier checks | a person |
+| 2, the gate itself | `.team/`, `.claude/`, CI, what the checks run | your checks | a person, without a machine review |
+
+The lane comes from the diff, by rules (`.team/lane.sh`). "Your checks" is `{{AUTOTEAM_VALIDATE_CMD}}`, run on
+the pull request **merged with the current base**, then the knowledge bundle's own check if there is one.
+The script merges only when `AUTOTEAM_AUTOMERGE=1`; until then every lane waits for a person.
+
+| Label | Meaning | What happens next |
+|---|---|---|
+| `gate:requested` | waiting | judged, oldest first |
+| `gate:running` | being judged | |
+| `gate:green` | tested and approved | merged, or a comment says why a person must |
+| `gate:changes-required` | a real problem | a fresh agent fixes it, `AUTOTEAM_FIX_ROUNDS` times at most, then a person |
+| `gate:fixing` | that agent is at work | back to `gate:requested` |
+| `gate:unavailable` | the gate could not run | asked again on its own; it says nothing about the change |
+
+Any pull request can use the gate, not only the loop's: add `gate:requested`. A new push after a verdict
+sends it back to the queue. `.team/gate_runner.sh --status` shows where everything stands, and
+`--once <pr>` judges one now. Every script runs from the copy on `{{AUTOTEAM_BASE_BRANCH}}`, so a branch cannot
+change its own judge.
 
 ## Human-required classes (NEVER auto-merge, even if the gate is green)
 {{AUTOTEAM_HUMAN_REQUIRED_CLASSES}}. These get a PR labeled `{{AUTOTEAM_HUMAN_LABEL}}` and wait for a human merge.
@@ -34,16 +54,15 @@ diff under the size limit, and `AUTOTEAM_AUTOMERGE=1`. Anything else waits for a
 
 ## Git discipline
 Worktree per task (never the shared checkout) · squash-merge · no force-push · no rebase of `{{AUTOTEAM_BASE_BRANCH}}` ·
-`git push --no-verify` (repo policy) on the agent branch only · merge via `.team/merge_pr.sh`. No `--reload`; one
+`git push --no-verify` (repo policy) on the agent branch only · merge via `.team/merge_pr.sh`, which only the gate runner calls. No `--reload`; one
 strategic service restart after merge if needed.
 
 ## Kill-switch
 ```bash
-touch .team/PAUSE     # halt all dispatch on the next orchestrator wake
+touch .team/PAUSE     # no new work, no gate, no fix, no merge
 rm .team/PAUSE        # resume
 ```
-The orchestrator checks for `.team/PAUSE` first thing every wake and dispatches nothing while it
-exists. `health-sentinel` trips it automatically on a detected post-merge regression (and opens a
+The orchestrator and the gate runner check it first thing, and `merge_pr.sh` again before a merge. `health-sentinel` trips it automatically on a detected post-merge regression (and opens a
 revert PR). Every pick / gate result / merge / escalation / revert is logged under
 `.team/journal/<YYYY-MM-DD>.md`.
 

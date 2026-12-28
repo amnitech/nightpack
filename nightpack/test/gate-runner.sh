@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# gate-runner.sh — does a pull request get the verdict it deserves, and only that one?
+# Hermetic: a scratch repo, a fake `gh` with real state, stub reviewer and stub fixer. Needs jq.
+# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config]   (default: all, in parallel)
+set -uo pipefail
+GROUPS_="verdicts limits waits config"
+if [ $# = 0 ]; then
+	out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT; rc=0
+	for g in $GROUPS_; do bash "$0" "$g" > "$out/$g" 2>&1 & eval "pid_$g=$!"; done
+	for g in $GROUPS_; do eval "wait \$pid_$g" || rc=1; echo "-- $g"; cat "$out/$g"; done
+	[ "$rc" = 0 ] && echo "GATE-RUNNER PASS" || echo "GATE-RUNNER FAIL"; exit "$rc"
+fi
+KIT="$(cd "$(dirname "$0")/.." && pwd)"
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+export GH_STATE="$tmp/gh.json" GH_LOG="$tmp/gh.log" ORIGIN="$tmp/o.git" T="$tmp"
+export HOME="$tmp"
+command -v jq >/dev/null || { echo "jq is required"; exit 1; }
+failed=0
+ok() { if [ "$2" = "$3" ]; then printf 'ok    %s\n' "$1"; else printf 'FAIL  %s\n      got      %s\n      expected %s\n' "$1" "$2" "$3"; failed=1; sed 's/^/      | /' "$tmp/out" | tail -8; fi; }
+
+# ── The repo: `make`-less on purpose. "The tests pass" means app.txt does not contain BUG.
+git init -q --bare "$ORIGIN" 2>/dev/null; git init -q "$tmp/repo" 2>/dev/null; cd "$tmp/repo" || exit 1
+git checkout -q -b trunk; git remote add origin "$ORIGIN"
+mkdir -p .team bin src docs scripts; cp "$KIT"/core/team/*.sh "$KIT/core/team/fix_prompt.md" .team/
+printf 'one\ntwo\nthree\n' > app.txt; echo doc > docs/a.md
+echo '! grep -rq BUG app.txt src 2>/dev/null' > scripts/check.sh
+mkdir "$tmp/bin"; cp "$KIT/test/lib/fake_gh.py" "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
+cat > "$tmp/bin/reviewer" <<'S'
+#!/usr/bin/env bash
+echo x >> "$T/reviews"; [ ! -e "$T/reviewer-down" ] || exit 1
+if grep -q '^+.*SMELL'; then echo "hello @somebody"; echo "VERDICT: CHANGES_REQUIRED"; else echo "VERDICT: PASS"; fi
+S
+cat > "$tmp/bin/claude" <<'S'
+#!/usr/bin/env bash
+echo x >> "$T/fixes"; cat "$T/fixer" > "$T/fixer.run"; bash "$T/fixer.run"
+S
+chmod +x "$tmp/bin/"*
+config() {  # extra lines override the defaults
+	{ grep -E '^AUTOTEAM_(SENSITIVE_PATHS|MAX_DIFF_LINES|LIGHT_MAX_LINES|FIX_ROUNDS|GATE_TIMEOUT|MODEL|MAX_TURNS|COOLDOWN_SECONDS|HUMAN_LABEL|PAUSE_LABEL|GATE_PATHS)=' "$KIT/core/team/autoteam.config.example.sh"
+	  cat <<C
+AUTOTEAM_REPO="$tmp/repo"; AUTOTEAM_BASE_BRANCH=trunk; AUTOTEAM_PATH_PREPEND="$tmp/bin"; AUTOTEAM_WORKTREE_PREFIX=wt
+AUTOTEAM_VALIDATE_CMD="bash scripts/check.sh"; AUTOTEAM_VALIDATOR_CMD="$tmp/bin/reviewer"; AUTOTEAM_AUTOMERGE=1
+AUTOTEAM_LIGHT_PATHS="docs/*"
+autoteam_deploy() { echo deployed >> "$tmp/deploys"; }
+$*
+C
+	} > .team/autoteam.config.sh
+	git add -f .team scripts docs app.txt; git commit -q --allow-empty -m config; git push -q origin trunk
+}
+printf '.team/journal/\n.team/.*lock\n.team/.cooldown\n.team/PAUSE\n' > .gitignore; git add .gitignore
+export PATH="$tmp/bin:$PATH"
+echo '{"prs":{}}' > "$GH_STATE"; config
+
+# pr <number> <file> <content> [jq edit]: a branch with one change, and its pull request
+pr() {
+	git fetch -q; git checkout -q -B "b$1" origin/trunk; mkdir -p "$(dirname "$2")"; printf '%s\n' "$3" >> "$2"
+	git add -f "$2"; git commit -qm "$1"; git push -q -f origin "b$1"; git -C "$ORIGIN" symbolic-ref "refs/pull/$1/head" "refs/heads/b$1"
+	git checkout -q trunk
+	jq --arg n "$1" '.prs[$n] = {state: "OPEN", isDraft: false, isCrossRepository: false, baseRefName: "trunk", headRefName: ("b"+$n), labels: ["gate:requested"], statusCheckRollup: []}' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"
+	[ -z "${4:-}" ] || edit "$1" "$4"
+}
+edit() { jq --arg n "$1" ".prs[\$n] |= ($2)" "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; }
+run() { rm -f "$tmp/reviews" "$tmp/fixes"; bash .team/gate_runner.sh "$@" > "$tmp/out" 2>&1; }
+got() { jq -r --arg n "$1" '.prs[$n] | .state + " " + (.labels | sort | join(","))' "$GH_STATE"; }
+said() { jq -r --arg n "$1" '.prs[$n].comments[]?' "$GH_STATE" | grep -c -- "$2"; }
+lines() { [ -e "$1" ] && wc -l < "$1" | tr -d ' ' || echo 0; }
+age() { sed -i -E "s/^[0-9]+/$(( $(date +%s) - $2 ))/" ".team/journal/gates/$1.tsv"; }
+close() { edit "$1" '.state = "CLOSED"'; }
+
+verdicts() {
+pr 1 src/a.txt fine; run
+ok "a good change is tested, reviewed, merged"        "$(got 1) $(lines "$tmp/reviews")" "MERGED gate:green 1"
+ok "and deployed"                                     "$(lines "$tmp/deploys") $(git rev-parse HEAD)" "1 $(git -C "$ORIGIN" rev-parse trunk)"
+ok "and its worktree is gone"                         "$(git worktree list | wc -l | tr -d ' ')" 1
+
+pr 2 docs/b.md text; run
+ok "docs only: no second model, still tested"         "$(got 2) $(lines "$tmp/reviews")" "MERGED gate:green 0"
+pr 3 src/x.txt BUG; echo true > "$tmp/fixer"; run
+ok "failing tests: red, a fixer is sent, it pushes nothing: a person" "$(got 3) $(lines "$tmp/fixes")" "OPEN gate:changes-required,human-required 1"
+ok "no reviewer was paid for a red test"              "$(lines "$tmp/reviews")" 0
+run; ok "and nobody touches it again"                 "$(got 3) $(lines "$tmp/fixes")" "OPEN gate:changes-required,human-required 0"
+close 3
+
+pr 4 src/y.txt BUG; echo 'sed -i s/BUG/ok/ src/y.txt; git commit -qam fix; git push -q origin HEAD:b4' > "$tmp/fixer"; run
+ok "the fixer pushes: back in the queue"              "$(got 4)" "OPEN gate:requested"
+run; ok "and the fix is judged like anything else"    "$(got 4) $(lines "$tmp/reviews")" "MERGED gate:green 1"
+
+pr 5 src/z.txt SMELL; echo 'echo more >> src/z.txt; git commit -qam try; git push -q origin HEAD:b5' > "$tmp/fixer"
+for _ in 1 2 3 4; do run; done
+ok "three failed fixes, then a person"                "$(got 5) $(said 5 'changes required (round 4)')" "OPEN gate:changes-required,human-required 1"
+ok "a quoted name in a review notifies nobody"        "$(jq -r '.prs["5"].comments[]' "$GH_STATE" | grep -c '@somebody')" 0
+close 5
+
+pr 6 src/h.txt SMELL; echo 'git commit -q --amend -m rewritten; git push -q -f origin HEAD:b6' > "$tmp/fixer"; run
+ok "a fixer that rewrites history: a person"          "$(got 6)" "OPEN gate:changes-required,human-required"
+close 6
+
+}
+limits() {
+pr 7 src/auth/login.txt x; run
+ok "a sensitive path is judged, then a person merges" "$(got 7) $(lines "$tmp/reviews") $(said 7 '^- sensitive path')" "OPEN gate:green,human-required 1 1"
+pr 8 scripts/check.sh true; run
+ok "a branch that rewrites the checks: a person"      "$(got 8) $(said 8 'changes the gate itself: scripts')" "OPEN human-required 1"
+pr 9 src/f.txt x '.isCrossRepository = true'; run
+ok "a fork is never run"                              "$(got 9) $(ls .team/journal/gates | grep -c '^9-')" "OPEN human-required 0"
+pr 10 src/g.txt x '.labels += ["paused"]'; run
+ok "a paused pull request is left alone"              "$(got 10)" "OPEN gate:requested,paused"
+pr 11 src/g.txt x '.isDraft = true'; run
+ok "so is a draft"                                    "$(got 11)" "OPEN gate:requested"
+for n in 7 8 9 10 11; do close $n; done
+
+: > "$tmp/reviewer-down"; pr 12 src/i.txt x; run
+ok "no reviewer: unavailable, never green"            "$(got 12)" "OPEN gate:unavailable"
+run; ok "it does not retry at once"                   "$(got 12) $(lines "$tmp/reviews")" "OPEN gate:unavailable 0"
+for _ in 1 2 3; do age 12 8000; run; done
+ok "three retries, then a person"                     "$(got 12) $(said 12 'could not run')" "OPEN gate:unavailable,human-required 2"
+rm "$tmp/reviewer-down"; close 12
+
+}
+waits() {
+pr 13 src/j.txt x '.statusCheckRollup = [{name: "ci", status: "IN_PROGRESS", conclusion: ""}]'; run
+ok "CI still running: green, waits"                   "$(got 13)" "OPEN gate:green"
+edit 13 '.statusCheckRollup = [{name: "ci", status: "COMPLETED", conclusion: "FAILURE"}]'; echo true > "$tmp/fixer"; run
+ok "CI red: changes required"                         "$(got 13) $(said 13 'CI is red: ci')" "OPEN gate:changes-required,human-required 1"
+close 13
+
+pr 14 src/k.txt x '.statusCheckRollup = [{context: "ci", state: "PENDING"}]'; run
+git commit -q --allow-empty -m elsewhere; git push -q origin trunk; edit 14 '.statusCheckRollup = []'; run
+ok "the base moved: tested again, not reviewed again" "$(got 14) $(lines "$tmp/reviews")" "MERGED gate:green 0"
+
+pr 15 src/l.txt x '.statusCheckRollup = [{context: "ci", state: "PENDING"}]'; run
+git checkout -q b15; echo BUG >> src/l.txt; git commit -qam later; git push -q origin b15; git checkout -q trunk; edit 15 '.statusCheckRollup = []'; run
+ok "a push after a green verdict is judged again"     "$(got 15)" "OPEN gate:changes-required,human-required"
+close 15
+
+pr 16 app.txt mine; git fetch -q; echo theirs >> app.txt; git commit -qam theirs; git push -q origin trunk; echo true > "$tmp/fixer"; run
+ok "a conflict is named"                              "$(got 16) $(said 16 'conflicts with .trunk. in: app.txt')" "OPEN gate:changes-required,human-required 1"
+close 16
+
+}
+configs() {
+git fetch -q; git merge -q --ff-only origin/trunk; mkdir -p src; echo BUG > src/base.txt; git add -f src; git commit -qm "break trunk"; git push -q origin trunk
+pr 17 src/m.txt x; run
+ok "a broken base is not blamed on the change"        "$(got 17) $(lines "$tmp/fixes")" "OPEN gate:unavailable 0"
+git rm -qf src/base.txt; git commit -qm "repair trunk"; git push -q origin trunk; run
+ok "and it is judged as soon as the base is repaired" "$(got 17)" "MERGED gate:green"
+
+pr 18 src/n.txt x '.labels = ["gate:running"]'; run
+ok "a gate killed halfway is picked up again"         "$(got 18)" "OPEN gate:unavailable"
+close 18
+pr 19 src/o.txt SMELL; echo 'echo "Claude usage limit reached"; exit 1' > "$tmp/fixer"; run
+ok "usage limit: the fix waits, nobody is blamed"     "$(got 19) $([ -s .team/.cooldown ]; echo $?)" "OPEN gate:changes-required 0"
+run; ok "until the limit resets"                      "$(lines "$tmp/fixes")" 0
+rm .team/.cooldown; close 19
+
+pr 20 src/p.txt x; echo stop > .team/PAUSE; run
+ok "the kill-switch stops everything"                 "$(got 20)" "OPEN gate:requested"
+rm .team/PAUSE
+( flock 9; run; ok "one gate at a time"               "$(got 20)" "OPEN gate:requested" ) 9> .team/.gate.lock
+GH_DOWN=1 run; ok "GitHub down: nothing happens"      "$(got 20)" "OPEN gate:requested"
+echo 'exit 1' > .team/lane.sh; run; git checkout -q .team/lane.sh
+ok "the judge comes from the base, not this checkout" "$(got 20)" "MERGED gate:green"
+
+config 'AUTOTEAM_AUTOMERGE=0'; pr 21 src/q.txt x; run
+ok "automatic merging off: green, a person merges"    "$(got 21) $(said 21 'automatic merging is off')" "OPEN gate:green,human-required 1"
+config 'AUTOTEAM_FIX_ROUNDS=0'; pr 22 src/r.txt BUG; run
+ok "fixing off: red goes straight to a person"        "$(got 22) $(lines "$tmp/fixes")" "OPEN gate:changes-required,human-required 0"
+config 'AUTOTEAM_GATE_TIMEOUT=1' 'AUTOTEAM_PREPARE_CMD="sleep 5"'; pr 23 src/s.txt x; run
+ok "checks that never end: unavailable"               "$(got 23)" "OPEN gate:unavailable"
+config 'AUTOTEAM_PREPARE_CMD="echo ready > prepared"' 'AUTOTEAM_VALIDATE_CMD="test -f prepared"' 'AUTOTEAM_VALIDATE_FULL_CMD="false"'; pr 24 src/t.txt x; run
+ok "the setup command runs before the checks"         "$(got 24)" "MERGED gate:green"
+}
+case "$1" in verdicts|limits|waits) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
+exit "$failed"

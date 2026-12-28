@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# .team/lane.sh — how much checking does this change deserve, and may it merge without a person?
+#
+# Decided from the diff alone, by rules, never by a model. Every other script asks this one, so
+# there is a single definition of "sensitive" and of "part of the gate".
+#
+#   LANE=0  light     every file matches AUTOTEAM_LIGHT_PATHS and the diff is small.
+#                     Quick validation, no second model.
+#   LANE=1  ordinary  Full validation and the external reviewer.
+#   LANE=2  risk      Sensitive path, deletion, large diff, or a change to the gate itself.
+#                     Same checks as lane 1 (or AUTOTEAM_VALIDATE_FULL_CMD), then a person merges.
+#
+# Usage: lane.sh <base-ref> <commit>               prints LANE=<n>, then one WHY=<reason> per line
+#        lane.sh --gate-files <base-ref> <commit>  prints the changed files that are part of the gate
+# Exit:  0 = decided · 2 = usage · 3 = could not decide (it still prints LANE=2: doubt is risk)
+#
+# Run the copy that lives on the BASE branch: a branch must not be able to declare itself light.
+set -uo pipefail
+ONLY_GATE=0; [ "${1:-}" = --gate-files ] && { ONLY_GATE=1; shift; }
+[ $# = 2 ] || { echo "usage: lane.sh [--gate-files] <base-ref> <commit>" >&2; exit 2; }
+BASE="$1"; SHA="$2"; RANGE="$BASE...$SHA"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+cannot() { [ "$ONLY_GATE" = 1 ] || printf 'LANE=2\nWHY=could not decide: %s\n' "$*"; echo "ERROR: $*" >&2; exit 3; }
+# shellcheck disable=SC1091
+[ ! -f "$HERE/autoteam.config.sh" ] || source "$HERE/autoteam.config.sh" || cannot "unreadable config next to $0"
+
+CHANGED="$(git -c core.quotePath=false diff --name-only --no-renames "$RANGE")" || cannot "cannot diff against $BASE"
+[ -n "$CHANGED" ] || cannot "empty diff"
+
+# ── What is part of the gate: .team/, the knowledge checks, the agents' instructions, CI, .gitattributes (it decides what
+# a diff shows), and whatever the validate commands run. A branch that rewrites the entry point of
+# its own tests can always turn them green.
+GATE_FILES="$(grep -E '^(\.team|\.claude|\.github|scripts/knowledge)/|(^|/)\.gitattributes$|(^|/)(CLAUDE|AGENTS)\.md$' <<< "$CHANGED" | grep -vE '^\.team/journal/' || true)"
+add_gate_file() { grep -qxF -- "$1" <<< "$GATE_FILES" || GATE_FILES="${GATE_FILES:+$GATE_FILES$'\n'}$1"; }
+
+set -f   # the lists below are shell patterns to match, not files to expand
+# Extra gate paths chosen by the repo: space-separated shell patterns (`*` also crosses `/`).
+for pat in ${AUTOTEAM_GATE_PATHS:-}; do
+	while IFS= read -r f; do
+		# shellcheck disable=SC2053
+		[[ "$f" == $pat ]] && add_gate_file "$f"
+	done <<< "$CHANGED"
+done
+
+# Files the commands name (`bash scripts/validate.sh`), or run through a task runner.
+COMMANDS="${AUTOTEAM_VALIDATE_CMD:-} ; ${AUTOTEAM_VALIDATE_LIGHT_CMD:-} ; ${AUTOTEAM_VALIDATE_FULL_CMD:-} ; ${AUTOTEAM_PREPARE_CMD:-}"
+WORDS="$(tr -s '();&|<>"'"'"' \t' '\n' <<< "$COMMANDS" | sed 's|^\./||')"
+for w in $WORDS; do
+	case "$w" in
+		make|gmake) pats='Makefile makefile GNUmakefile *.mk' ;;
+		just)       pats='justfile Justfile .justfile' ;;
+		task)       pats='Taskfile.yml Taskfile.yaml' ;;
+		*[./]*)     pats="$w" ;;
+		*) continue ;;
+	esac
+	for pat in $pats; do
+		while IFS= read -r f; do
+			# shellcheck disable=SC2053
+			[[ "$f" == $pat || "$f" == */$pat ]] && add_gate_file "$f"
+		done <<< "$CHANGED"
+	done
+done
+
+# npm-like runners read their commands from package.json, which ordinary changes edit too: only
+# a change to its "scripts" block counts. Unreadable means changed.
+pkg_scripts() {
+	git cat-file -e "$1" 2>/dev/null || { echo absent; return 0; }
+	git show "$1" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin).get("scripts"), sort_keys=True))' 2>/dev/null
+}
+if grep -qxE 'npm|npx|pnpm|yarn|bun' <<< "$WORDS"; then
+	MB="$(git merge-base "$BASE" "$SHA")" || cannot "no common ancestor with $BASE"
+	while IFS= read -r f; do
+		case "$f" in package.json|*/package.json) ;; *) continue ;; esac
+		before="$(pkg_scripts "$MB:$f")" && after="$(pkg_scripts "$SHA:$f")" && [ "$before" = "$after" ] || add_gate_file "$f"
+	done <<< "$CHANGED"
+fi
+if [ "$ONLY_GATE" = 1 ]; then [ -z "$GATE_FILES" ] || printf '%s\n' "$GATE_FILES"; exit 0; fi
+
+# ── The lane.
+DELETED="$(git -c core.quotePath=false diff --name-only --no-renames --diff-filter=D "$RANGE")" || cannot "diff failed"
+# Counted on the patch: --numstat reports no lines at all for a file marked -diff in .gitattributes.
+N_LINES="$(git diff -U0 --text --no-renames --no-ext-diff --no-textconv "$RANGE" \
+	| awk '/^diff --git /{h=1} /^@@/{h=0; next} !h && /^[+-]/{n++} END{print n+0}')" || cannot "diff failed"
+MAX="${AUTOTEAM_MAX_DIFF_LINES:-400}"; LIGHT_MAX="${AUTOTEAM_LIGHT_MAX_LINES:-150}"
+[[ "$MAX" =~ ^[0-9]+$ ]] || cannot "AUTOTEAM_MAX_DIFF_LINES is not a number"
+[[ "$LIGHT_MAX" =~ ^[0-9]+$ ]] || cannot "AUTOTEAM_LIGHT_MAX_LINES is not a number"
+
+why=()
+[ -z "$GATE_FILES" ] || why+=("changes the gate itself: $(paste -sd' ' <<< "$GATE_FILES")")
+if [ -n "${AUTOTEAM_SENSITIVE_PATHS:-}" ]; then
+	HIT="$(grep -iE -- "$AUTOTEAM_SENSITIVE_PATHS" <<< "$CHANGED")"; rc=$?
+	[ "$rc" -le 1 ] || cannot "AUTOTEAM_SENSITIVE_PATHS is not a valid regex"
+	[ -z "$HIT" ] || why+=("sensitive path: $(paste -sd' ' <<< "$HIT")")
+fi
+[ -z "$DELETED" ] || why+=("deletes or renames: $(paste -sd' ' <<< "$DELETED")")
+[ "$N_LINES" -le "$MAX" ] || why+=("$N_LINES changed lines, more than $MAX")
+if [ "${#why[@]}" -gt 0 ]; then echo LANE=2; printf 'WHY=%s\n' "${why[@]}"; exit 0; fi
+
+light=0
+if [ -n "${AUTOTEAM_LIGHT_PATHS:-}" ] && [ "$N_LINES" -le "$LIGHT_MAX" ]; then
+	light=1
+	while IFS= read -r f; do
+		ok=0
+		# shellcheck disable=SC2053
+		for pat in $AUTOTEAM_LIGHT_PATHS; do [[ "$f" == $pat ]] && ok=1; done
+		[ "$ok" = 1 ] || light=0
+	done <<< "$CHANGED"
+	# A symlink or a submodule is not a document, whatever its name.
+	git diff --raw --no-renames "$RANGE" | awk '$2 ~ /^1[26]0000$/ {f=1} END {exit f}' || light=0
+fi
+if [ "$light" = 1 ]; then printf 'LANE=0\nWHY=only light paths, %s changed lines\n' "$N_LINES"
+else printf 'LANE=1\nWHY=ordinary change, %s changed lines\n' "$N_LINES"; fi

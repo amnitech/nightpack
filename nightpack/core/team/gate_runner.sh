@@ -1,0 +1,350 @@
+#!/usr/bin/env bash
+# .team/gate_runner.sh — plays the merge gate, outside any agent's turn. No model decides here.
+#
+# An agent that waits for a gate pays for the wait, can be cut off in the middle, and is the wrong
+# judge of its own work. So a doer stops at its pull request and labels it gate:requested. This
+# script, run by cron every five minutes, does the rest:
+#
+#   gate:requested ──> gate:running ──> gate:green ────────────> merge_pr.sh merges, or a person does
+#                                  ├──> gate:changes-required ─> gate:fixing ──> gate:requested
+#                                  └──> gate:unavailable ──────> asked again later, on its own
+#
+#   green             merges cleanly, passes your checks on top of the current base, and is approved
+#   changes-required  a real problem. A fresh agent gets AUTOTEAM_FIX_ROUNDS attempts, then a person
+#   unavailable       the gate could not run: reviewer down, timeout. Never a green, and never blamed
+#                     on the pull request. Three retries, then a person. When the base branch itself
+#                     is broken, it waits for the base to move
+#
+# The human label takes a pull request away from the runner: no fix, no merge. The pause label also
+# stops the gate. A push to a judged pull request sends it back to the queue. Forks are refused:
+# gating one would run a stranger's code on this machine.
+#
+# Usage: gate_runner.sh              one pass (cron)
+#        gate_runner.sh --once <pr>  gate this pull request now, whatever its labels
+#        gate_runner.sh --status     what every pull request is waiting for
+#
+# Everything it did for PR 7 is in .team/journal/gates/7.tsv, with one log per round beside it.
+set -uo pipefail
+main() {
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck disable=SC1091
+source "$HERE/autoteam.config.sh" || exit 1
+REPO="$AUTOTEAM_REPO"; B="${AUTOTEAM_BASE_BRANCH:-main}"; TEAM="$REPO/.team"; J="$TEAM/journal"
+HUMAN="${AUTOTEAM_HUMAN_LABEL:-human-required}"; HOLD="${AUTOTEAM_PAUSE_LABEL:-paused}"
+FIX_ROUNDS="${AUTOTEAM_FIX_ROUNDS:-3}"; TREES="$(dirname "$REPO")/$AUTOTEAM_WORKTREE_PREFIX"
+cd "$REPO" || exit 1
+export PATH="${AUTOTEAM_PATH_PREPEND:+$AUTOTEAM_PATH_PREPEND:}$PATH"
+mkdir -p "$J/gates" "$J/approvals" "$J/tested" || exit 1
+[ "${1:-}" != --status ] || { status; exit 0; }
+[ ! -e "$TEAM/PAUSE" ] || { say "PAUSED: $(head -1 "$TEAM/PAUSE")"; exit 0; }
+
+# Run the copy that is on the base branch, whatever this checkout looks like right now.
+if [ "${GATE_FROM_BASE:-}" != "$HERE" ]; then
+	git fetch -q origin "$B" || { say "cannot fetch $B, nothing done"; exit 1; }
+	G="$(mktemp -d)" || exit 1
+	git archive "origin/$B" .team | tar -x -C "$G" && [ -f "$G/.team/gate_runner.sh" ] \
+		|| { say "the gate is not committed on $B, nothing done"; rm -rf "$G"; exit 1; }
+	GATE_FROM_BASE="$G/.team" bash "$G/.team/gate_runner.sh" "$@"; rc=$?
+	rm -rf "$G"; exit "$rc"
+fi
+unset GATE_FROM_BASE
+
+case "${1:-}" in
+	"")     ensure_labels; ( gate_pass ); ( fix_pass ) ;;   # subshells: leaving one always frees its lock
+	--once) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "usage: gate_runner.sh --once <pr>" >&2; exit 2; }
+	        ensure_labels
+	        exec 8>"$TEAM/.gate.lock"; flock -n 8 || { say "a gate is already running, try again later"; exit 1; }
+	        gate_one "$2" ;;
+	*)      echo "usage: gate_runner.sh [--once <pr> | --status]" >&2; exit 2 ;;
+esac
+}
+
+# ── Small tools ─────────────────────────────────────────────────────────────────────────────────
+say() { echo "$(date -u +%FT%TZ) $*"; }
+prs() {  # label -> "number<TAB>,labels,<TAB>head" of its open pull requests, oldest first
+	gh pr list --state open --label "$1" --limit 100 --json number,isDraft,labels,headRefOid \
+		--jq 'sort_by(.number)[] | select(.isDraft | not) | [.number, "," + ([.labels[].name] | join(",")) + ",", .headRefOid] | @tsv'
+}
+has() { case "$1" in *",$2,"*) return 0 ;; *) return 1 ;; esac; }   # ,labels, label
+record() { printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$2" "$3" "$4" >> "$J/gates/$1.tsv"; }   # pr sha result note
+last() { tail -1 "$J/gates/$1.tsv" 2>/dev/null | cut -f"$2"; }     # pr, field: 1 time 2 sha 3 result 4 note
+count() { cat "$J/gates/$1.tsv" 2>/dev/null | awk -F'\t' -v s="$2" -v r="$3" '(s == "" || $2 == s) && $3 == r {n++} END {print n+0}'; }  # pr sha-or-"" result
+to_person() { gh pr edit "$1" --add-label "$HUMAN" >/dev/null || say "WARNING: could not label #$1 $HUMAN"; }
+comment() {  # pr, text. A review may quote anything: no @ in it may notify anyone.
+	printf '%s\n' "$2" | sed "s/@/@$(printf '\342\200\213')/g" | gh pr comment "$1" --body-file - >/dev/null || say "WARNING: could not comment on #$1"
+}
+set_state() {  # pr, gate:<state> or "" -> exactly that one gate: label
+	local now l
+	now="$(gh pr view "$1" --json labels --jq '[.labels[].name] | join("\n")')" || { say "cannot read the labels of #$1"; return 1; }
+	if [ -n "$2" ] && ! grep -qxF "$2" <<< "$now"; then
+		gh pr edit "$1" --add-label "$2" >/dev/null || { say "cannot label #$1 $2"; return 1; }
+	fi
+	while IFS= read -r l; do
+		case "$l" in "$2") ;; gate:*) gh pr edit "$1" --remove-label "$l" >/dev/null || say "WARNING: could not remove $l from #$1" ;; esac
+	done <<< "$now"
+}
+round_of() { local r=0; while [ -e "$J/gates/$1-$((r+1)).log" ]; do r=$((r+1)); done; echo "$r"; }   # pr -> its latest round
+ensure_labels() {
+	[ -e "$J/gates/.labels" ] && return 0
+	local s ok=1
+	for s in "requested|0E8A16|waiting for the gate" "running|1D76DB|the gate is running" "green|0E8A16|tested and approved" \
+		"changes-required|D93F0B|the gate found a problem" "fixing|FBCA04|an agent is fixing it" "unavailable|CCCCCC|the gate could not run, it will retry"; do
+		gh label create "gate:${s%%|*}" --color "$(cut -d'|' -f2 <<< "$s")" --description "${s##*|}" --force >/dev/null || ok=0
+	done
+	[ "$ok" = 1 ] && : > "$J/gates/.labels" || say "WARNING: could not create every gate: label"
+}
+drop_tree() { git worktree remove --force "$1" 2>/dev/null; git worktree prune; [ ! -e "$1" ]; }
+new_tree() { drop_tree "$1" && git worktree add -q --detach "$1" "$2" 2>&1; }
+status() {
+	local n labels head seen=0
+	while IFS=$'\t' read -r n labels head; do
+		seen=1; printf '#%-5s %-42s %s\n' "$n" "$(tr ',' '\n' <<< "$labels" | grep -E "^gate:|^($HUMAN|$HOLD)\$" | paste -sd' ')" "$(last "$n" 3) $(last "$n" 4)"
+	done < <(gh pr list --state open --limit 100 --json number,labels,headRefOid --jq 'sort_by(.number)[] | [.number, "," + ([.labels[].name] | join(",")) + ",", .headRefOid] | @tsv')
+	[ "$seen" = 1 ] || echo "no open pull request"
+}
+
+# ── One pass of the gate: finish what is started, then take the oldest request ──────────────────
+gate_pass() {
+	exec 8>"$TEAM/.gate.lock"
+	flock -n 8 || return 0          # a gate is running; its pass will take the next one
+	local n labels head list due try
+	# We hold the lock, so nobody is running these: a previous pass was killed.
+	list="$(prs gate:running)" || { say "cannot list pull requests"; return 1; }
+	while IFS=$'\t' read -r n labels head; do [ -n "$n" ] && conclude "$n" "$head" unavailable "the machine stopped in the middle of the gate" ""; done <<< "$list"
+
+	# A verdict is about a commit. New commit, new verdict.
+	for due in gate:green gate:changes-required gate:unavailable; do
+		list="$(prs "$due")" || return 1
+		while IFS=$'\t' read -r n labels head; do
+			[ -n "$n" ] && [ "$(last "$n" 2)" != "$head" ] && ! has "$labels" "$HOLD" && set_state "$n" gate:requested && say "#$n moved, back in the queue"
+		done <<< "$list"
+	done
+
+	list="$(prs gate:unavailable)" || return 1
+	while IFS=$'\t' read -r n labels head; do
+		[ -n "$n" ] && ! has "$labels" "$HUMAN" && ! has "$labels" "$HOLD" || continue
+		try="$(count "$n" "$head" unavailable)"
+		case "$try" in 0|1) due=900 ;; 2) due=2700 ;; *) due=7200 ;; esac
+		if [ "$(last "$n" 3)" = base-red ]; then   # not its fault: no limit, and at once when the base moves
+			due=7200; [ "$(last "$n" 4 | awk '{print $NF}')" = "$(git rev-parse "origin/$B")" ] || due=0
+		fi
+		[ $(( $(date +%s) - $(last "$n" 1) )) -lt "$due" ] || { set_state "$n" gate:requested && say "#$n goes back to the queue"; }
+	done <<< "$list"
+
+	list="$(prs gate:green)" || return 1
+	while IFS=$'\t' read -r n labels head; do
+		[ -n "$n" ] && ! has "$labels" "$HUMAN" && ! has "$labels" "$HOLD" && merge_one "$n" "$head"
+	done <<< "$list"
+
+	list="$(prs gate:requested)" || return 1
+	while IFS=$'\t' read -r n labels head; do
+		[ -n "$n" ] && ! has "$labels" "$HOLD" || continue
+		gate_one "$n"; break
+	done <<< "$list"
+}
+
+# ── The gate ────────────────────────────────────────────────────────────────────────────────────
+gate_one() {  # pr
+	local pr="$1" info sha base fork state round result note review="" LANE="" LANE_WHY=""
+	info="$(gh pr view "$pr" --json headRefOid,baseRefName,isCrossRepository,state --jq '[.headRefOid, .baseRefName, (.isCrossRepository | tostring), .state] | @tsv')" \
+		|| { say "cannot read #$pr"; return 1; }
+	IFS=$'\t' read -r sha base fork state <<< "$info"
+	[ "$state" = OPEN ] || { say "#$pr is $state"; return 1; }
+	if [ "$fork" != false ]; then conclude "$pr" "$sha" human "it comes from a fork, and gating it would run its code on the gate's machine" ""; return; fi
+	if [ "$base" != "$B" ]; then conclude "$pr" "$sha" human "it targets \`$base\`, and this gate only judges \`$B\`" ""; return; fi
+	set_state "$pr" gate:running || return 1
+	round=$(( $(round_of "$pr") + 1 ))
+	LOG="$J/gates/$pr-$round.log"; : > "$LOG"; review="$J/gates/$pr-$round.review.md"
+	say "#$pr gate starts at ${sha:0:12} (round $round)"
+	judge "$pr" "$sha" "$review"
+	drop_tree "$TREES-gate-$pr" || say "WARNING: could not remove $TREES-gate-$pr"
+	conclude "$pr" "$sha" "$result" "$note" "$review"
+}
+
+judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
+	local pr="$1" sha="$2" review="$3" out rc tree="$TREES-gate-$1" base_sha cmd
+	result=unavailable note=""
+	git fetch -q origin "$B" "pull/$pr/head" || { note="git fetch failed"; return; }
+	base_sha="$(git rev-parse "origin/$B")"
+	out="$("$HERE/lane.sh" "origin/$B" "$sha" 2>>"$LOG")"; rc=$?
+	LANE="$(sed -n 's/^LANE=//p' <<< "$out")"; LANE_WHY="$(sed -n 's/^WHY=//p' <<< "$out" | paste -sd';')"
+	[ "$rc" = 0 ] || { note="$LANE_WHY"; return; }
+
+	# Test what the base branch would become, not the branch on its own.
+	out="$(new_tree "$tree" "$sha")" || { note="could not create a worktree: $(head -1 <<< "$out")"; return; }
+	if ! git -C "$tree" -c user.name=gate -c user.email=gate@localhost merge -q --no-edit "$base_sha" >>"$LOG" 2>&1; then
+		out="$(git -C "$tree" -c core.quotePath=false diff --name-only --diff-filter=U | paste -sd' ')"
+		[ -n "$out" ] || { note="git merge failed"; return; }
+		result=red note="it conflicts with \`$B\` in: $out"; return
+	fi
+	cmd="$AUTOTEAM_VALIDATE_CMD"
+	[ "$LANE" != 0 ] || cmd="${AUTOTEAM_VALIDATE_LIGHT_CMD:-$cmd}"
+	[ "$LANE" != 2 ] || cmd="${AUTOTEAM_VALIDATE_FULL_CMD:-$cmd}"
+	checks "$tree" "$cmd"; rc=$?
+	case "$rc" in
+		0) ;;
+		124|137) note="the checks did not finish in ${AUTOTEAM_GATE_TIMEOUT:-3600}s"; return ;;
+		*) # Is it this change, or was the base branch already broken?
+			if [ ! -e "$J/gates/.base-ok-$base_sha-$LANE" ]; then
+				say "#$pr checks failed ($rc), trying $B alone"; echo "=== $B alone, for comparison" >> "$LOG"
+				new_tree "$TREES-gate-base" "$base_sha" >>"$LOG" || { note="could not create a worktree for $B"; return; }
+				if checks "$TREES-gate-base" "$cmd"; then : > "$J/gates/.base-ok-$base_sha-$LANE"; rc=red; else rc=base; fi
+				drop_tree "$TREES-gate-base"
+			else rc=red; fi
+			if [ "$rc" = red ]; then result=red note="the checks fail: \`$cmd\`"
+			else result=base-red note="\`$B\` itself fails the same checks, at $base_sha"; fi
+			return ;;
+	esac
+	if [ -f "$tree/scripts/knowledge/kb_gate.sh" ] && ! ( cd "$tree" && bash scripts/knowledge/kb_gate.sh "origin/$B" ) >>"$LOG" 2>&1; then
+		result=red note="the knowledge bundle does not validate: \`bash scripts/knowledge/kb_gate.sh origin/$B\`"; return
+	fi
+
+	if [ "$LANE" = 0 ]; then
+		echo "light lane" > "$J/approvals/$sha"
+	elif [ -e "$J/approvals/$sha" ] && ! grep -qx "light lane" "$J/approvals/$sha"; then
+		echo "=== already approved at this commit, only the base moved" >> "$LOG"
+	else
+		git -C "$tree" checkout -q -f --detach "$sha" >>"$LOG" 2>&1 || { note="git checkout failed"; return; }
+		( cd "$tree" && timeout -k 60 "${AUTOTEAM_REVIEW_TIMEOUT:-1800}" "$HERE/codex_review.sh" --base "origin/$B" --out "$review" ) >>"$LOG" 2>&1 8>&-; rc=$?
+		case "$rc" in
+			0) ;;
+			1) result=red note="the external reviewer asks for changes"; return ;;
+			5) result=human note="its checks pass, but it changes the gate itself, and a gate cannot clear its own changes"; return ;;
+			124|137) note="the external reviewer did not answer in time"; return ;;
+			127) note="no external reviewer is installed"; return ;;
+			*) note="the external reviewer gave no verdict (exit $rc)"; return ;;
+		esac
+	fi
+	echo "$base_sha" > "$J/tested/$sha" || { note="cannot write to $J"; return; }
+	result=green note="tested on top of \`$B\` at ${base_sha:0:12}"
+}
+
+checks() {  # directory, command -> its exit code
+	echo "=== $1: $2" >> "$LOG"
+	# The project's tests have no use for these tokens. (They still run as your user.)
+	( cd "$1" && env -u GH_TOKEN -u GITHUB_TOKEN -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u CLAUDECODE \
+		timeout -k 60 "${AUTOTEAM_GATE_TIMEOUT:-3600}" bash -c "$(printf '{ %s\n} && { %s\n}' "${AUTOTEAM_PREPARE_CMD:-:}" "$2")" ) >>"$LOG" 2>&1 </dev/null 8>&-
+}
+
+conclude() {  # pr sha result note review-file
+	local pr="$1" sha="$2" result="$3" note="$4" review="$5" n next body lane="" head
+	record "$pr" "$sha" "$result" "$note"; say "#$pr $result: $note"
+	[ -z "${LANE:-}" ] || lane="
+Lane $LANE: $LANE_WHY."
+	case "$result" in
+		green)
+			head="Gate: green"; next="Next: \`merge_pr.sh\` merges it, or says why a person must."
+			[ "$LANE" = 0 ] && next="No second model read this change, it only touches light paths. $next"
+			set_state "$pr" gate:green
+			if [ "$(count "$pr" "$sha" green)" -gt 1 ]; then merge_one "$pr" "$sha"; return; fi ;;   # same commit, only the base moved
+		red)
+			n="$(count "$pr" "" red)"; head="Gate: changes required (round $n)"
+			set_state "$pr" gate:changes-required
+			if [ "$n" -gt "$FIX_ROUNDS" ]; then to_person "$pr"; next="Next: a person. $FIX_ROUNDS automatic fix(es) allowed, none left."
+			else next="Next: a fresh agent fixes it (attempt $n of $FIX_ROUNDS)."; fi ;;
+		human)
+			head="Gate: a person must take this"; next="Next: a person reviews and merges it."
+			set_state "$pr" ""; to_person "$pr" ;;
+		base-red)
+			head="Gate: waiting for \`$B\`"; next="This says nothing about the change. Next: it is judged again when \`$B\` moves."
+			set_state "$pr" gate:unavailable
+			[ "$(count "$pr" "$sha" base-red)" -le 1 ] || return ;;
+		*)
+			n="$(count "$pr" "$sha" unavailable)"; head="Gate: could not run"
+			set_state "$pr" gate:unavailable
+			if [ "$n" -gt 3 ]; then to_person "$pr"; next="Next: a person. Three retries did not help. Fix the cause, remove \`$HUMAN\`, add \`gate:requested\`."
+			elif [ "$n" -gt 1 ]; then return      # said once is enough
+			else next="This says nothing about the change. Next: it is asked again automatically."; fi ;;
+	esac
+	body="### $head
+
+Commit \`${sha:0:12}\`: $note.$lane
+$next"
+	[ "$result" != red ] || body="$body
+Full log, on the gate's machine: \`.team/journal/gates/$pr-$(round_of "$pr").log\`"
+	if [ -n "$review" ] && [ -s "$review" ]; then body="$body
+
+<details><summary>What the external reviewer wrote</summary>
+
+$(head -c 40000 "$review")
+
+</details>"; fi
+	comment "$pr" "$body"
+	[ "$result" != green ] || merge_one "$pr" "$sha"
+}
+
+merge_one() {  # pr sha
+	local pr="$1" sha="$2" out rc LANE="" LANE_WHY=""
+	out="$("$HERE/merge_pr.sh" "$pr" 2>&1)"; rc=$?
+	say "#$pr merge_pr.sh ($rc): $(tail -1 <<< "$out")"
+	case "$rc" in
+		0) record "$pr" "$sha" merged ""; say "$("$HERE/deploy.sh" 2>&1 8>&- | tail -1)" ;;
+		4) conclude "$pr" "$sha" red "$(sed 's/^NOT MERGED: //' <<< "$out" | tail -1)" "" ;;
+		8) set_state "$pr" gate:requested ;;
+		3|7) [ $(( $(date +%s) - $(last "$pr" 1) )) -lt 86400 ] || conclude "$pr" "$sha" human "green for a day and still not mergeable: $(tail -1 <<< "$out")" "" ;;
+	esac
+}
+
+# ── One pass of the fixer: a fresh agent, one attempt per red verdict ───────────────────────────
+fix_pass() {
+	[ ! -e "$TEAM/PAUSE" ] || return 0
+	exec 7>"$TEAM/.fix.lock"
+	flock -n 7 || return 0
+	local n labels head list until_
+	list="$(prs gate:fixing)" || return 1
+	while IFS=$'\t' read -r n labels head; do   # its fixer was killed: we hold the lock
+		[ -n "$n" ] && set_state "$n" gate:changes-required
+	done <<< "$list"
+	[ "$FIX_ROUNDS" -gt 0 ] || return 0
+	until_="$(cat "$TEAM/.cooldown" 2>/dev/null || echo 0)"
+	[ "${until_:-0}" -le "$(date +%s)" ] 2>/dev/null || { say "no fix until the usage limit resets"; return 0; }
+	list="$(prs gate:changes-required)" || return 1
+	while IFS=$'\t' read -r n labels head; do
+		[ -n "$n" ] && ! has "$labels" "$HUMAN" && ! has "$labels" "$HOLD" && [ "$(last "$n" 2)" = "$head" ] && [ "$(count "$n" "" red)" -le "$FIX_ROUNDS" ] || continue
+		fix_one "$n" "$head"; break
+	done <<< "$list"
+}
+
+fix_one() {  # pr sha
+	local pr="$1" sha="$2" branch tree="$TREES-fix-$1" note new out log review
+	branch="$(gh pr view "$pr" --json headRefName --jq .headRefName)" || return 1
+	give_up() { drop_tree "$tree"; record "$pr" "$sha" fix-failed "$1"; say "#$pr fix failed: $1"; to_person "$pr"; set_state "$pr" gate:changes-required
+		comment "$pr" "### Fix: a person must take this
+
+$1"; }
+	# The name ends up in a command an agent types.
+	[[ "$branch" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] && [ "$branch" != "$B" ] || { give_up "The branch name \`$branch\` is not one the fixer accepts."; return; }
+	[ "$(count "$pr" "$sha" fix-start)" -lt 2 ] || { give_up "The fixer was interrupted twice on this commit."; return; }
+	note="$(awk -F'\t' '$3 == "red" {l = $4} END {print l}' "$J/gates/$pr.tsv")"
+	log="$J/gates/$pr-$(round_of "$pr").log"; review="${log%.log}.review.md"
+	set_state "$pr" gate:fixing || return 1
+	record "$pr" "$sha" fix-start "$note"; say "#$pr fix starts at ${sha:0:12}: $note"
+	git fetch -q origin "$B" "$branch" && out="$(new_tree "$tree" "$sha")" || { give_up "Could not prepare a worktree: $(head -1 <<< "${out:-git fetch failed}")"; return; }
+	out="${log%.log}.fix.log"
+	( cd "$tree" && timeout -k 60 "${AUTOTEAM_RUN_TIMEOUT:-7200}" env -u CLAUDECODE claude -p "$(cat "$HERE/fix_prompt.md")
+
+## This pull request
+- number: $pr
+- branch: $branch
+- base branch: $B
+- your worktree, already created: $tree
+- the verdict: $note
+- the gate's log: $log
+- the external reviewer's report: $([ -s "$review" ] && echo "$review" || echo "none this round")
+- setup command: ${AUTOTEAM_PREPARE_CMD:-none}
+- validate command: $AUTOTEAM_VALIDATE_CMD" \
+		--permission-mode bypassPermissions --model "$AUTOTEAM_MODEL" --max-turns "$AUTOTEAM_MAX_TURNS" --output-format text ) > "$out" 2>&1 </dev/null 7>&-
+	new="$(git ls-remote origin "refs/heads/$branch" | cut -f1)"
+	if [ "$new" = "$sha" ] && grep -qiE 'usage limit reached|usage limit (hit|exceeded)|Claude usage limit|"status":[[:space:]]*"rejected"|quota exceeded' "$out"; then
+		echo $(( $(date +%s) + ${AUTOTEAM_COOLDOWN_SECONDS:-18000} )) > "$TEAM/.cooldown"
+		record "$pr" "$sha" fix-quota ""; sed -i '/\tfix-start\t/d' "$J/gates/$pr.tsv"
+		say "#$pr usage limit reached, the fix waits"; drop_tree "$tree"; set_state "$pr" gate:changes-required; return
+	fi
+	[ -n "$new" ] || { give_up "The branch \`$branch\` disappeared."; return; }
+	[ "$new" != "$sha" ] || { give_up "The fixer pushed nothing. If it left a comment, its reason is there."; return; }
+	git fetch -q origin "$branch" && git merge-base --is-ancestor "$sha" "$new" || { give_up "The fixer rewrote the history of \`$branch\`, which it must never do."; return; }
+	drop_tree "$tree"; record "$pr" "$new" fixed "$note"; say "#$pr fixed at ${new:0:12}, back to the gate"
+	set_state "$pr" gate:requested
+}
+
+main "$@"; exit $?

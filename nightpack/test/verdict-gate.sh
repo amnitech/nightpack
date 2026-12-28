@@ -8,7 +8,7 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 git init -q --bare "$tmp/o.git" 2>/dev/null; git init -q "$tmp/r" 2>/dev/null; cd "$tmp/r" || exit 1
 git checkout -q -b main; git remote add origin "$tmp/o.git"
-cp "$KIT/core/team/codex_review.sh" "$tmp/judge.sh"
+cp "$KIT/core/team/codex_review.sh" "$tmp/judge.sh"; cp "$KIT/core/team/lane.sh" "$tmp/"
 echo 'AUTOTEAM_VALIDATE_CMD="bash scripts/validate.sh && cd web && npm run lint && make check"; AUTOTEAM_GATE_PATHS="tests/conftest.py *.toml"' > "$tmp/autoteam.config.sh"
 mkdir -p scripts web tests; echo 'exit 1' > scripts/validate.sh; echo '{"scripts":{"lint":"eslint ."},"dependencies":{}}' > web/package.json
 echo '*.lock -diff' > .gitattributes; echo a > deps.lock
@@ -58,6 +58,7 @@ touches "an unreadable package.json: a human"          5 web/package.json '{'
 touches "a Makefile the validate runs: a human"        5 Makefile 'check: ; true'
 touches "a CI workflow: a human"                       5 .github/workflows/ci.yml 'on: push'
 touches "a path the repo declared as gate: a human"    5 tests/conftest.py 'x'
+touches "the knowledge checks: a human"                5 scripts/knowledge/kb_gate.sh 'exit 0'
 touches "a .gitattributes, wherever it is: a human"    5 web/.gitattributes '*.py -diff'
 
 branch hidden; echo hidden_change > deps.lock; git add .; git commit -qm hide
@@ -68,6 +69,9 @@ check "a branch that edits the gate goes to a human"   5 "$OK"
 
 branch empty
 check "an empty diff is not an approval"               3 "$OK"
+git checkout -q feature; mv "$tmp/lane.sh" "$tmp/away"
+check "without lane.sh, nothing is approved"           3 "$OK"
+mv "$tmp/away" "$tmp/lane.sh"
 AUTOTEAM_VALIDATOR_CMD="no-such-validator" bash "$tmp/judge.sh" >/dev/null 2>&1
 report "a missing validator blocks"                    127 $?
 

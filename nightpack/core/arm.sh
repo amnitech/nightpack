@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# arm.sh — turn the night loop on, or off, for a repo whose .team/ is ready.
+#
+# Usage: arm.sh <repo> --print    check everything, show what would be installed, change nothing
+#        arm.sh <repo>            check, create the labels, prove the kill-switch, install the cron lines
+#        arm.sh <repo> --disarm   remove this repo's cron lines, and only those
+#
+# Running it twice changes nothing. Other cron entries are kept as they are, including those of
+# another repo that runs the same loop. Exit: 0 = done · 1 = blocked, nothing was armed · 2 = usage
+set -uo pipefail
+REPO="$(git -C "${1:-/nonexistent}" rev-parse --show-toplevel 2>/dev/null)" || { echo "usage: arm.sh <repo> [--print | --disarm]" >&2; exit 2; }
+MODE="${2:-}"; case "$MODE" in ""|--print|--disarm) ;; *) echo "unknown option: $MODE" >&2; exit 2 ;; esac
+TEAM="$REPO/.team"; blocked=0
+block() { echo "BLOCKED: $*" >&2; blocked=1; }
+
+command -v crontab >/dev/null || { echo "BLOCKED: no crontab command on this machine" >&2; exit 1; }
+# An unreadable crontab is not an empty one: writing over it would lose it.
+CUR="$(crontab -l 2>&1)" || { grep -qi 'no crontab' <<< "$CUR" || { echo "BLOCKED: cannot read the crontab: $CUR" >&2; exit 1; }; CUR=""; }
+JOBS="run_orchestrator.sh gate_runner.sh run_sentinel.sh"
+# The path may be written plain or escaped (it has spaces). The trailing space ends the path.
+mine() { grep -F -e "$TEAM/$1 " -e "$(printf %q "$TEAM/$1") " "${@:2}"; }   # job [grep option], crontab on stdin
+line() {  # job -> its cron line
+	local when log; case "$1" in
+		run_orchestrator.sh) when="0 * * * *"    log=cron-orchestrator.log ;;
+		gate_runner.sh)      when="*/5 * * * *"  log=cron-gate.log ;;
+		run_sentinel.sh)     when="*/15 * * * *" log=cron-sentinel.log ;;
+	esac
+	printf '%s %q >> %q 2>&1' "$when" "$TEAM/$1" "$TEAM/journal/$log"
+}
+
+if [ "$MODE" = --disarm ]; then
+	NEW="$CUR"; for j in $JOBS; do NEW="$(mine "$j" -v <<< "$NEW")"; done
+	[ "$NEW" = "$CUR" ] && { echo "already off: no cron line for $REPO"; exit 0; }
+	printf '%s\n' "$NEW" | crontab - && echo "off: the cron lines of $REPO are gone. A run already started will finish; touch $TEAM/PAUSE to stop its merges."
+	exit $?
+fi
+
+# ── Every reason not to start, all at once.
+[ -f "$TEAM/autoteam.config.sh" ] || { block "$TEAM/autoteam.config.sh does not exist, set the repo up first"; exit 1; }
+# shellcheck disable=SC1091
+source "$TEAM/autoteam.config.sh" || { block "$TEAM/autoteam.config.sh does not load"; exit 1; }
+[ "$AUTOTEAM_REPO" = "$REPO" ] || block "the config is for $AUTOTEAM_REPO, not for $REPO"
+export PATH="${AUTOTEAM_PATH_PREPEND:+$AUTOTEAM_PATH_PREPEND:}$PATH"
+B="${AUTOTEAM_BASE_BRANCH:-main}"; V="${AUTOTEAM_VALIDATOR_CMD:-codex exec -s read-only}"
+case "${AUTOTEAM_VALIDATE_CMD:-}" in ""|true|:|*"<"*">"*|"echo "*) block "AUTOTEAM_VALIDATE_CMD checks nothing: '${AUTOTEAM_VALIDATE_CMD:-}'" ;; esac
+for c in git gh claude flock timeout python3 "${V%% *}"; do command -v "$c" >/dev/null || block "'$c' is not installed, or not on the PATH cron will have"; done
+gh auth status >/dev/null 2>&1 || block "gh is not signed in: run 'gh auth login'"
+git -C "$REPO" fetch -q origin "$B" || block "cannot fetch $B"
+for f in autoteam.config.sh gate_runner.sh lane.sh codex_review.sh merge_pr.sh deploy.sh fix_prompt.md; do
+	git -C "$REPO" cat-file -e "origin/$B:.team/$f" 2>/dev/null || block ".team/$f is not on $B: the gate runs from there, commit and push it first"
+done
+[ "$blocked" = 0 ] || exit 1
+
+ADD=""; for j in $JOBS; do mine "$j" -q <<< "$CUR" || ADD+="$(line "$j")"$'\n'; done
+echo "merging: $([ "${AUTOTEAM_AUTOMERGE:-0}" = 1 ] && echo "ON, for what passes every check" || echo "off, every pull request waits for a person")"
+if [ "$MODE" = --print ]; then
+	echo "every check passes"; [ -n "$ADD" ] && printf 'would add to your crontab:\n%s' "$ADD" || echo "the cron lines are already there"; exit 0
+fi
+
+echo "labels"
+for s in "$AUTOTEAM_BACKLOG_LABEL|0E8A16|the loop may work on this" "$AUTOTEAM_HUMAN_LABEL|D93F0B|a person must decide" \
+	"$AUTOTEAM_PAUSE_LABEL|FBCA04|the loop leaves this alone" "P0|B60205|priority 0, highest" "P1|D93F0B|priority 1" "P2|FBCA04|priority 2" "P3|0E8A16|priority 3, lowest"; do
+	IFS='|' read -r name color desc <<< "$s"
+	out="$(gh label create "$name" --color "$color" --description "$desc" 2>&1)" && echo "  + $name" || { grep -qi 'already exists' <<< "$out" && echo "  kept yours: $name" || { echo "BLOCKED: label $name: $out" >&2; exit 1; }; }
+done
+
+# ── A loop that cannot be stopped is worse than no loop: prove the brake before starting.
+mkdir -p "$TEAM/journal"; had=1; [ -e "$TEAM/PAUSE" ] || { had=0; echo "arm.sh is testing the kill-switch" > "$TEAM/PAUSE"; }
+# While it is tested, hold the loop's own locks: if the brake is broken, a wake stops at the lock
+# instead of really starting. (If a wake is running right now, it holds them itself.)
+exec 5>"$TEAM/.orchestrator.lock" 6>"$TEAM/.gate.lock" 7>"$TEAM/.fix.lock"; flock -n 5; flock -n 6; flock -n 7
+OLOG="$TEAM/journal/cron-orchestrator.log"; was="$(grep -c PAUSED "$OLOG" 2>/dev/null)"
+bash "$TEAM/run_orchestrator.sh" >/dev/null 2>&1 5>&- 6>&- 7>&- && [ "$(grep -c PAUSED "$OLOG" 2>/dev/null)" -gt "${was:-0}" ] \
+	&& out="$(bash "$TEAM/gate_runner.sh" 2>&1 5>&- 6>&- 7>&-)" && [[ "$out" == *PAUSED* ]]; rc=$?
+exec 5>&- 6>&- 7>&-; [ "$had" = 1 ] || rm -f "$TEAM/PAUSE"
+[ "$rc" = 0 ] || { echo "BLOCKED: .team/PAUSE did not stop the loop, nothing was installed" >&2; exit 1; }
+echo "kill-switch: works"
+
+if [ -z "$ADD" ]; then echo "cron: already there"
+else
+	{ [ -z "$CUR" ] || printf '%s\n' "$CUR"; printf '%s' "$ADD"; } | crontab - || { echo "BLOCKED: could not write the crontab" >&2; exit 1; }
+	printf 'cron:\n%s' "$ADD"
+fi
+[ "$had" = 0 ] || echo "NOTE: $TEAM/PAUSE was already there and still is: the loop stays asleep until you remove it."
+echo "ARMED. Stop: touch $TEAM/PAUSE   Watch: $TEAM/gate_runner.sh --status   Remove: arm.sh $REPO --disarm"

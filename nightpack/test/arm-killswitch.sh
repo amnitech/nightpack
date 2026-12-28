@@ -1,144 +1,62 @@
 #!/usr/bin/env bash
-# arm-killswitch.sh — the safe, hermetic gate for Phase 5 ARM.
-#
-# Two deterministic checks against scratch state ONLY — it NEVER touches the real crontab or a live
-# repo (mirror reference/arm-recipe.md §(b) cron + §(c) kill-switch):
-#   (a) PAUSE halt — a temp AUTOTEAM_REPO with a minimal .team/autoteam.config.sh + .team/PAUSE; run
-#       the REAL core/team/run_orchestrator.sh; assert it exits 0, logs PAUSED, and NEVER invokes
-#       `claude` (the PAUSE check precedes the `claude -p` dispatch).
-#       A stub `claude` on PATH would create a sentinel file if reached; the test asserts it never does.
-#   (b) cron append-if-absent idempotency — run the recipe against a fake crontab STRING twice; assert
-#       the two lines are added once, the second run is a no-op, and unrelated lines are preserved.
-# Exits nonzero on ANY failure. Hermetic: a temp dir + a string, no real crontab/claude/gh/repo.
-#
-# Usage: bash test/arm-killswitch.sh ; echo $?   # -> 0
+# arm-killswitch.sh — does arming refuse when it should, stop when asked, and leave the rest alone?
+# Hermetic: the real arm.sh, run_orchestrator.sh and gate_runner.sh, with a fake crontab, gh and claude.
+# Usage: bash nightpack/test/arm-killswitch.sh
 set -uo pipefail
-
-HERE="$(cd "$(dirname "$0")" && pwd)"
-KIT="$(cd "$HERE/.." && pwd)"
-ORCH_SRC="$KIT/core/team/run_orchestrator.sh"
-
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
-
-fail() { echo "ARM-KILLSWITCH FAIL: $*" >&2; exit 1; }
-
-[ -f "$ORCH_SRC" ] || fail "core run_orchestrator.sh not found at $ORCH_SRC"
-
-# ───────────────────────────────────────────────────────────────────────────
-echo "== Check (a): .team/PAUSE halts a wake (real run_orchestrator.sh) =="
-# ───────────────────────────────────────────────────────────────────────────
-REPO="$tmp/repo"
-mkdir -p "$REPO/.team/journal" "$tmp/bin"
-
-# Stub `claude` on the PATH the runner prepends (AUTOTEAM_PATH_PREPEND). If the PAUSE check fails and
-# the script falls through to dispatch, this stub fires and drops a sentinel — the test then fails.
-cat > "$tmp/bin/claude" <<EOF
+KIT="$(cd "$(dirname "$0")/.." && pwd)"
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t TEST_DIR="$tmp"
+export HOME="$tmp"   # the config puts ~/.local/bin first: never find the real claude there
+failed=0
+ok() { if [ "$2" = "$3" ]; then printf 'ok    %s\n' "$1"; else printf 'FAIL  %s: got %s, expected %s\n' "$1" "$2" "$3"; failed=1; sed 's/^/      | /' "$tmp/out"; fi; }
+mkdir "$tmp/bin"
+printf '#!/usr/bin/env bash\ntouch "$TEST_DIR/claude-ran"\n' > "$tmp/bin/claude"
+printf '#!/usr/bin/env bash\ncat >/dev/null; echo "VERDICT: PASS"\n' > "$tmp/bin/reviewer"
+cat > "$tmp/bin/gh" <<'S'
 #!/usr/bin/env bash
-touch "$tmp/claude-was-invoked"
-exit 0
-EOF
-chmod +x "$tmp/bin/claude"
-
-# Minimal config: every AUTOTEAM_* the runner references + no-op probe/deploy. AUTOTEAM_REPO points at
-# the scratch repo; AUTOTEAM_PATH_PREPEND puts the stub `claude` first. (unquoted heredoc -> $tmp expands)
-cat > "$REPO/.team/autoteam.config.sh" <<EOF
+case "$*" in "auth status") [ ! -e "$TEST_DIR/signed-out" ] ;; "label create P1 "*) echo "label already exists" >&2; exit 1 ;; "label create"*) echo "$3" >> "$TEST_DIR/labels" ;; esac
+S
+cat > "$tmp/bin/crontab" <<'S'
 #!/usr/bin/env bash
-AUTOTEAM_REPO="$REPO"
-AUTOTEAM_PATH_PREPEND="$tmp/bin"
-AUTOTEAM_MODEL="opus"
-AUTOTEAM_MAX_TURNS="1"
-AUTOTEAM_COOLDOWN_SECONDS="0"
-AUTOTEAM_BACKLOG_LABEL="team-auto"
-AUTOTEAM_HUMAN_LABEL="human-required"
-AUTOTEAM_PAUSE_LABEL="paused"
-AUTOTEAM_K="1"
-AUTOTEAM_WORKTREE_PREFIX="scratch-team"
-AUTOTEAM_DOERS="backend-engineer"
-AUTOTEAM_VALIDATE_CMD="true"
-AUTOTEAM_VALIDATOR_CMD=""
-AUTOTEAM_DEPLOY_HINT=""
-AUTOTEAM_PROTECTED_PATHS='.env*'
-AUTOTEAM_HUMAN_REQUIRED_CLASSES='auth'
-autoteam_probe() { echo ""; }
-autoteam_deploy() { return 0; }
-EOF
-bash -n "$REPO/.team/autoteam.config.sh" || fail "scratch config does not parse"
+if [ "$1" = -l ]; then
+	[ ! -e "$TEST_DIR/cron-broken" ] || { echo "permission denied" >&2; exit 1; }
+	[ -e "$TEST_DIR/cron" ] && cat "$TEST_DIR/cron" || { echo "no crontab for you" >&2; exit 1; }
+else cat > "$TEST_DIR/cron"; fi
+S
+chmod +x "$tmp/bin/"*; export PATH="$tmp/bin:$PATH"
+git init -q --bare "$tmp/o.git" 2>/dev/null; git init -q "$tmp/my repo" 2>/dev/null; cd "$tmp/my repo" || exit 1
+git checkout -q -b main; git remote add origin "$tmp/o.git"; git commit -q --allow-empty -m base; git push -q origin main
+mkdir -p .team; cp "$KIT"/core/team/*.sh "$KIT/core/team/fix_prompt.md" .team/
+sed -e "s|^AUTOTEAM_REPO=.*|AUTOTEAM_REPO='$PWD'|" -e "s|^AUTOTEAM_PATH_PREPEND=.*|AUTOTEAM_PATH_PREPEND='$tmp/bin'|" -e "s|^AUTOTEAM_VALIDATOR_CMD=.*|AUTOTEAM_VALIDATOR_CMD=reviewer|" "$KIT/core/team/autoteam.config.example.sh" > .team/autoteam.config.sh
+arm() { "$KIT/core/arm.sh" "$PWD" "$@" > "$tmp/out" 2>&1; }
+n() { grep -c "$1" "$tmp/cron" 2>/dev/null || true; }
 
-# Use the REAL runner, sourced next to the scratch config (mirrors a live .team/ layout).
-cp "$ORCH_SRC" "$REPO/.team/run_orchestrator.sh"
-chmod +x "$REPO/.team/run_orchestrator.sh"
+arm; ok "the example config is refused"                   "$?" 1
+grep -q 'checks nothing' "$tmp/out"; ok "because its validation is a placeholder" "$?" 0
+grep -q 'is not on main' "$tmp/out"; ok "and because the gate is not committed"   "$?" 0
+sed -i 's|^AUTOTEAM_VALIDATE_CMD=.*|AUTOTEAM_VALIDATE_CMD="make ci"|' .team/autoteam.config.sh
+git add .team; git commit -qm team; git push -q origin main
+touch "$tmp/signed-out"; arm; ok "signed out of GitHub: refused" "$?" 1; rm "$tmp/signed-out"
+sed -i 's|=reviewer|=missing-reviewer|' .team/autoteam.config.sh; arm; ok "no reviewer installed: refused" "$?" 1; git checkout -q .team
+ok "nothing was touched by a refusal"                     "$(ls "$tmp/cron" "$tmp/labels" 2>/dev/null | wc -l | tr -d ' ')" 0
 
-# Arm the kill-switch, then run one wake.
-touch "$REPO/.team/PAUSE"
-bash "$REPO/.team/run_orchestrator.sh"; rc=$?
+arm --print; ok "--print passes"                          "$?" 0
+ok "and changes nothing"                                  "$(ls "$tmp/cron" "$tmp/labels" 2>/dev/null | wc -l | tr -d ' ')" 0
+printf '# mine\n0 2 * * * /usr/bin/backup.sh\n0 * * * * /srv/other/.team/run_orchestrator.sh >> /x 2>&1\n' > "$tmp/cron"; cp "$tmp/cron" "$tmp/before"
+arm; ok "arming works"                                    "$?" 0
+ok "three lines, next to those of another repo"           "$(n my) $(n backup) $(n /srv/other/)" "3 1 1"
+ok "a path with a space survives"                         "$(bash -c "$(grep gate_runner "$tmp/cron" | cut -d' ' -f6- | sed 's/>>.*//') --nonsense" >/dev/null 2>&1; echo $?)" 2
+ok "an existing label is not an error"                    "$(wc -l < "$tmp/labels" | tr -d ' ')" 6
+ok "the brake was tested, and nothing ran"                "$(grep -c 'kill-switch: works' "$tmp/out") $([ -e "$tmp/claude-ran" ]; echo $?) $([ -e .team/PAUSE ]; echo $?)" "1 1 1"
+cp "$tmp/cron" "$tmp/once"; arm; cmp -s "$tmp/cron" "$tmp/once"; ok "arming twice changes nothing" "$?" 0
 
-LOG="$REPO/.team/journal/cron-orchestrator.log"
-[ "$rc" = 0 ] || fail "paused wake exited $rc (expected 0)"
-echo "  exit 0 on a paused wake"
-[ -f "$LOG" ] && grep -q 'PAUSED' "$LOG" || fail "no PAUSED line logged to $LOG"
-echo "  PAUSED logged to journal"
-[ -e "$tmp/claude-was-invoked" ] && fail "claude WAS invoked despite .team/PAUSE — kill-switch did not halt dispatch"
-echo "  claude never invoked (dispatch halted before the claude -p call)"
-
-# Sanity: with PAUSE removed the gate would proceed — assert the PAUSE was the cause, not a broken run.
-# (We do NOT actually run an unpaused wake here — that would invoke the stub/real tooling; the absence
-# of the sentinel above already proves the PAUSE branch short-circuited.)
-rm -f "$REPO/.team/PAUSE"
-echo "  PASS (a): kill-switch halts a wake deterministically"
-
-# ───────────────────────────────────────────────────────────────────────────
-echo "== Check (b): cron append-if-absent idempotency (fake crontab string) =="
-# ───────────────────────────────────────────────────────────────────────────
-# Mirror reference/arm-recipe.md §(b) — operate on a STRING, never the real crontab.
-FAKE_REPO="/srv/example-repo"
-ORCH_LINE="0 * * * * $FAKE_REPO/.team/run_orchestrator.sh >> $FAKE_REPO/.team/journal/cron-orchestrator.log 2>&1"
-SENT_LINE="*/15 * * * * $FAKE_REPO/.team/run_sentinel.sh >> $FAKE_REPO/.team/journal/cron-sentinel.log 2>&1"
-
-cron_append_if_absent() {   # $1 = current crontab text; echoes the new crontab text
-  local cur="$1" add=""
-  # Key on the repo-specific path, mirroring arm-recipe §(b) — NOT the bare basename (which would
-  # false-match another repo's autoteam loop already in cron — see Check (c)).
-  grep -qF "$FAKE_REPO/.team/run_orchestrator.sh" <<<"$cur" || add+="$ORCH_LINE"$'\n'
-  grep -qF "$FAKE_REPO/.team/run_sentinel.sh"     <<<"$cur" || add+="$SENT_LINE"$'\n'
-  if [ -z "$add" ]; then printf '%s' "$cur"; else printf '%s\n%s' "$cur" "$add"; fi
-}
-
-UNRELATED='0 2 * * * /usr/bin/backup.sh --nightly'
-FAKE=$'# m h  dom mon dow   command\n'"$UNRELATED"
-
-out1="$(cron_append_if_absent "$FAKE")"
-[ "$(grep -cF 'run_orchestrator.sh' <<<"$out1")" = 1 ] || fail "first install: orchestrator line not added exactly once"
-[ "$(grep -cF 'run_sentinel.sh'     <<<"$out1")" = 1 ] || fail "first install: sentinel line not added exactly once"
-grep -qF "$UNRELATED" <<<"$out1" || fail "first install: unrelated crontab line was lost"
-echo "  first install: both lines added once; unrelated line preserved"
-
-out2="$(cron_append_if_absent "$out1")"
-[ "$out2" = "$out1" ] || fail "second install was NOT a no-op (crontab changed)"
-[ "$(grep -cF 'run_orchestrator.sh' <<<"$out2")" = 1 ] || fail "second install: orchestrator line duplicated"
-[ "$(grep -cF 'run_sentinel.sh'     <<<"$out2")" = 1 ] || fail "second install: sentinel line duplicated"
-echo "  second install: no-op (idempotent), no duplicate lines"
-echo "  PASS (b): cron install is append-if-absent + idempotent"
-
-# ───────────────────────────────────────────────────────────────────────────
-echo "== Check (c): a 2nd repo installs alongside an existing autoteam loop =="
-# ───────────────────────────────────────────────────────────────────────────
-# Regression for the basename-collision defect (surfaced in Phase 6 second-repo validation): a host
-# already running ANOTHER repo's autoteam loop must NOT cause this repo's lines to be skipped. The
-# guard keys on the repo-specific path, so the example-repo lines are added even though
-# `run_orchestrator.sh`/`run_sentinel.sh` already appear (for a different $REPO).
-OTHER='/path/to/your-repo'
-OTHER_CRON=$'# other-repo autoteam loop\n'"0 * * * * $OTHER/.team/run_orchestrator.sh >> $OTHER/.team/journal/cron-orchestrator.log 2>&1"$'\n'"*/15 * * * * $OTHER/.team/run_sentinel.sh >> $OTHER/.team/journal/cron-sentinel.log 2>&1"
-
-out3="$(cron_append_if_absent "$OTHER_CRON")"
-grep -qF "$FAKE_REPO/.team/run_orchestrator.sh" <<<"$out3" || fail "second-repo: this repo's orchestrator line was NOT added despite another repo's loop present (basename-collision defect)"
-grep -qF "$FAKE_REPO/.team/run_sentinel.sh"     <<<"$out3" || fail "second-repo: this repo's sentinel line was NOT added"
-grep -qF "$OTHER/.team/run_orchestrator.sh"     <<<"$out3" || fail "second-repo: the other repo's loop was lost"
-[ "$(grep -cF '.team/run_orchestrator.sh' <<<"$out3")" = 2 ] || fail "second-repo: expected exactly 2 orchestrator lines (other repo + this repo)"
-echo "  second repo's lines added; other repo's loop preserved"
-out4="$(cron_append_if_absent "$out3")"   # re-arming the second repo is still a no-op
-[ "$out4" = "$out3" ] || fail "second-repo re-arm was not a no-op"
-echo "  PASS (c): per-repo idempotency — coexists with other autoteam loops"
-
-echo
+echo "on holiday" > .team/PAUSE; arm; ok "your own pause is kept" "$(cat .team/PAUSE)" "on holiday"
+arm --disarm; cmp -s "$tmp/cron" "$tmp/before"; ok "disarming gives your crontab back, the other repo included" "$?" 0
+arm --disarm; ok "disarming twice is fine"                "$?" 0
+touch "$tmp/cron-broken"; arm; ok "an unreadable crontab is not an empty one" "$?" 1; rm "$tmp/cron-broken"
+rm .team/PAUSE; sed -i 's|/PAUSE"|/NOPE"|' .team/run_orchestrator.sh; echo playbook > .team/orchestrator.md
+arm; ok "a brake that does not hold: refused" "$?" 1
+ok "without starting the agent it failed to stop"         "$([ -e "$tmp/claude-ran" ]; echo $?)" 1
+cmp -s "$tmp/cron" "$tmp/before"; ok "and nothing was installed" "$?" 0
+[ "$failed" = 0 ] || { echo "ARM-KILLSWITCH FAIL"; exit 1; }
 echo "ARM-KILLSWITCH PASS"

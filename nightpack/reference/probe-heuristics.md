@@ -56,8 +56,7 @@ across all stacks (monorepo → chain every stack's commands; one entry per non-
 `&&` so the gate fails fast on the first red lane. Drop `null` slots (and note them).
 
 **Composite-command shortcut.** If the repo already exposes a single command that runs the whole
-chain — a Make target (`make ci` / `make check`), a script, or a project slash-command (a
-`/validate`-style command that wraps lint + typecheck + test + build) — record **that** as
+chain — a Make target (`make ci` / `make check`) or a script — record **that** as
 `validate_cmd` and still populate per-stack slots in `stacks[]` for visibility. The composite is what
 the gate runs; the slots document what it covers.
 

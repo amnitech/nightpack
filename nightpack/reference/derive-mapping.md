@@ -21,6 +21,13 @@ Every `render.sh` KEY is covered (1:1, deterministic):
 | `AUTOTEAM_BASE_BRANCH` | `repo.default_branch` | verbatim |
 | `AUTOTEAM_RUN_TIMEOUT` | `run_timeout_seconds` (default `7200`) | as string |
 | `AUTOTEAM_AUTOMERGE` | `automerge` (default `false`) | `true` → `1`, else `0` |
+| `AUTOTEAM_PREPARE_CMD` | `prepare_cmd` (default empty) | verbatim |
+| `AUTOTEAM_VALIDATE_LIGHT_CMD` | `validate_light_cmd` (default empty) | verbatim |
+| `AUTOTEAM_VALIDATE_FULL_CMD` | `validate_full_cmd` (default empty) | verbatim |
+| `AUTOTEAM_GATE_TIMEOUT` | `gate_timeout_seconds` (default `3600`) | as string |
+| `AUTOTEAM_FIX_ROUNDS` | `fix_rounds` (default `3`) | as string |
+| `AUTOTEAM_LIGHT_PATHS` | `light_paths[]` (default empty) | space-joined |
+| `AUTOTEAM_LIGHT_MAX_LINES` | `light_max_lines` (default `150`) | as string |
 | `AUTOTEAM_MAX_DIFF_LINES` | `max_diff_lines` (default `400`) | as string |
 | `AUTOTEAM_SENSITIVE_PATHS` | `sensitive_paths` (default: the value in `autoteam.config.example.sh`) | verbatim, single-quoted |
 | `AUTOTEAM_GATE_PATHS` | `gate_paths[]` (default empty) | space-joined |

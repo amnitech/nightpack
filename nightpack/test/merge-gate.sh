@@ -10,13 +10,13 @@ git init -q --bare "$tmp/o.git" 2>/dev/null; git init -q "$tmp/r" 2>/dev/null; c
 # Not called main on purpose: the base branch comes from the config.
 git checkout -q -b trunk; git remote add origin "$tmp/o.git"
 seq 50 > app.py; echo x > old.py; git add .; git commit -qm base; git push -q origin trunk
-mkdir -p "$tmp/base" "$tmp/bin" .team/journal/approvals; cp "$KIT/core/team/merge_pr.sh" "$tmp/base/"
+mkdir -p "$tmp/base" "$tmp/bin" .team/journal/approvals .team/journal/tested; cp "$KIT"/core/team/{merge_pr,lane}.sh "$tmp/base/"
 cat > "$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
 echo "$*" >> "$LOG"
 case "$*" in
-	*statusCheckRollup*) [ "$CHECKS" != unreadable ] && echo "$CHECKS" ;;
-	*headRefOid*) echo "$SHA $TARGET OPEN" ;;
+	*statusCheckRollup*) [ "$CHECKS" != unreadable ] && jq -r "${@: -1}" <<< "{\"statusCheckRollup\": [$CHECKS]}" ;;
+	*headRefOid*) echo "$SHA $TARGET OPEN ,$LABELS," ;;
 	"pr view"*"--json state"*) echo "$STATE_AFTER" ;;
 	"pr merge"*) exit "$MERGE_RC" ;;
 esac
@@ -25,14 +25,16 @@ chmod +x "$tmp/bin/gh"; export PATH="$tmp/bin:$PATH"
 failed=0
 setup() {  # a new branch, every fact green
 	git checkout -q trunk; git checkout -q -B work
-	AUTO=1 APPROVED=1; export CHECKS="" TARGET=trunk STATE_AFTER=OPEN MERGE_RC=0
+	AUTO=1 APPROVED=1 TESTED="$(git rev-parse trunk)"; export LABELS=x CHECKS="" TARGET=trunk STATE_AFTER=OPEN MERGE_RC=0
 }
 check() {  # name, expected exit code
 	git add -A . ':!.team'; git commit -qm work; SHA="$(git rev-parse HEAD)"; export SHA
 	git push -q -f origin HEAD:refs/pull/7/head; : > "$LOG"
 	[ "$APPROVED" = 0 ] || : > ".team/journal/approvals/$SHA"
+	[ "$APPROVED" != light ] || echo "light lane" > ".team/journal/approvals/$SHA"
+	echo "$TESTED" > ".team/journal/tested/$SHA"
 	{ grep -E '^AUTOTEAM_(SENSITIVE_PATHS|MAX_DIFF_LINES)=' "$KIT/core/team/autoteam.config.example.sh"
-	  echo "AUTOTEAM_BASE_BRANCH=trunk; AUTOTEAM_HUMAN_LABEL=human; AUTOTEAM_AUTOMERGE=$AUTO"; } > "$tmp/base/autoteam.config.sh"
+	  echo "AUTOTEAM_BASE_BRANCH=trunk; AUTOTEAM_HUMAN_LABEL=human; AUTOTEAM_AUTOMERGE=$AUTO; AUTOTEAM_LIGHT_PATHS='docs/*'"; } > "$tmp/base/autoteam.config.sh"
 	bash "$tmp/base/merge_pr.sh" 7 >"$tmp/out" 2>&1; local rc=$? ok=ok tried=0
 	grep -q '^pr merge' "$LOG" && tried=1
 	[ "$rc" = "$2" ] || ok=FAIL
@@ -47,7 +49,17 @@ check() {  # name, expected exit code
 setup; echo a >> app.py;                             check "a small approved change merges" 0
 setup; echo b >> app.py; AUTO=0;                     check "automatic merging off: a person merges" 5
 setup; echo c >> app.py; APPROVED=0;                 check "a commit nobody approved does not merge" 3
-setup; echo d >> app.py; CHECKS=tests;               check "red or running CI does not merge" 3
+setup; echo d >> app.py; CHECKS='{"name":"ci","status":"COMPLETED","conclusion":"FAILURE"}'; check "red CI does not merge" 4
+setup; echo d1 >> app.py; CHECKS='{"context":"ci","state":"ERROR"}'; check "whatever kind of check it is" 4
+setup; echo d2 >> app.py; CHECKS='{"name":"ci","status":"IN_PROGRESS","conclusion":""}'; check "running CI does not merge yet" 7
+setup; echo d3 >> app.py; CHECKS='{"name":"a","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"b","status":"COMPLETED","conclusion":"SKIPPED"}'; check "green and skipped checks do" 0
+setup; echo d4 >> app.py; TESTED=0123;               check "tested on an older base: not enough" 8
+setup; echo d5 >> app.py; APPROVED=light;            check "code cannot pass as a light change" 3
+setup; mkdir -p docs; echo x > docs/a.md; APPROVED=light; check "a light change can" 0
+setup; mkdir -p docs; ln -s /etc/hosts docs/b.md; APPROVED=light; check "a symlink is not a document" 3
+setup; echo d6 >> app.py; LABELS=human;              check "the human label is obeyed" 5
+setup; echo d7 >> app.py; LABELS=paused;             check "so is the pause label" 6
+setup; mkdir -p .github; echo x > .github/ci.yml;    check "a change to the gate goes to a person" 5
 setup; echo e >> app.py; CHECKS=unreadable;          check "unreadable CI does not merge" 3
 setup; echo f >> app.py; TARGET=release;             check "a PR to another branch does not merge" 3
 setup; mkdir -p src/auth; echo x > src/auth/a.py;    check "auth code goes to a person" 5

@@ -39,8 +39,7 @@ LOCATE:
    *.csproj/*.sln, mix.exs. Note the project root of each (monorepo => several).
 2. For each: the actual test / lint / typecheck / build commands — read package.json "scripts",
    pyproject [tool.*] sections (ruff/mypy/pytest config), Makefile/Taskfile/justfile targets,
-   and any repo task-runner or composite command (a Makefile `check`/`ci` target, a `/validate`-style
-   slash-command or script).
+   and any repo task-runner or composite command (a Makefile `check`/`ci` target, or a script).
 3. CI workflow files (.github/workflows/*.yml, .gitlab-ci.yml, circleci, azure-pipelines) and the
    exact `run:`/script lines of their test/lint/build jobs — this is the authoritative command source.
 4. Health signal: any HTTP health route (grep for /health, /healthz, /readyz, /ping, actuator/health),
@@ -67,7 +66,7 @@ file's real contents or CI** — the marker only names the ecosystem. Honour pre
 ## Step 4 — Compose `validate_cmd`
 
 - If the repo exposes a single composite command that runs the whole gate (a `make ci`/`check`
-  target, a script, or a repo slash-command like `/validate`) → use it as `validate_cmd` and set
+  target or a script; never a slash-command: a script runs the gate, not a model) → use it as `validate_cmd` and set
   `validate_cmd_source` to `composite` (still fill `stacks[]` slots for visibility).
 - Else assemble the ordered chain `lint → typecheck → test → build` across all stacks, joined with
   `&&` (drop `null` slots), `validate_cmd_source` = `chain` (or `ci` if lifted from a workflow).
@@ -75,6 +74,12 @@ file's real contents or CI** — the marker only names the ecosystem. Honour pre
   marked placeholder, add a loud `notes[]` warning ("hollow validate gate — Phase 5 DRY-RUN will
   fail until a real command is set"), and surface it at the GATE. A hollow gate is a tracked risk,
   not a silent pass.
+
+- **`prepare_cmd`**: the gate runs in a fresh worktree, without anything gitignored. Name what must happen
+  there first: dependencies (`npm ci`, `uv sync`), a test config the tests read. `''` if nothing. DRY-RUN
+  proves it.
+- **`validate_full_cmd`**: if the repo has slower suites (integration, end-to-end) that `validate_cmd` leaves
+  out, propose them for risky changes only.
 
 ## Step 5 — Health signal
 
@@ -123,6 +128,7 @@ means a merge is live with no restart (static site / library / CI-publish) — r
    > **PROBE findings for `<repo.name>`:**
    > - **Stacks:** `<lang@root>` … (per-stack test/lint/typecheck/build, with `null`s called out)
    > - **Validate command:** `<validate_cmd>` (source: `<composite|chain|ci>`)
+   > - **Setup in a fresh worktree:** `<prepare_cmd or none>` · **heavier checks for risky changes:** `<validate_full_cmd or none>`
    > - **Health:** `<kind>` — `<probe_hint>` `<healthy_patterns>`
    > - **Deploy:** `<kind>` — `<cmd>`
    > - **Protected paths:** `<list>`
