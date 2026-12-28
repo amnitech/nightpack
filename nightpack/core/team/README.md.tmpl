@@ -7,10 +7,11 @@ the health sentinel is what protects `{{AUTOTEAM_BASE_BRANCH}}` — not manual P
 ## Members
 | Member | Role |
 |---|---|
-| **orchestrator** (driven by a `/schedule` or `cron` loop over `.team/run_orchestrator.sh`) | Pull backlog → worktree → dispatch → internal review → hand over to the gate → record |
+| **orchestrator** (`.team/run_orchestrator.sh`, cron, sleeps when no issue is waiting) | Pull backlog → worktree → dispatch → internal review → hand over to the gate → record |
 | **gate runner** (`.team/gate_runner.sh`, cron, no model) | Test → external review → fix, merge or escalate |
 | doers: `{{AUTOTEAM_DOERS}}` | One per repo domain; implement an issue in an isolated worktree, push, open a PR |
-| `health-sentinel` | 24/7 monitor + kill-switch + revert |
+| **watchdog** (`.team/run_sentinel.sh`, cron, no model) | Asks every 15 minutes whether the service is healthy; if not, pauses the loop and opens a `P0` issue |
+| `health-sentinel` (agent, on request) | Looks further: logs, recent merges, a revert pull request |
 | **external validator** (read-only) | Independent critic — critiques, never writes. `.team/codex_review.sh` (Codex default; pluggable via `AUTOTEAM_VALIDATOR_CMD`) |
 | reused advisory agents | code-reviewer · silent-failure-hunter · pr-test-analyzer · triage-agent (+ any domain verifier present) |
 
@@ -55,7 +56,7 @@ already changing the same files.
 
 Any pull request can use the gate, not only the loop's: add `gate:requested`. A new push after a verdict
 sends it back to the queue. `.team/gate_runner.sh --status` shows where everything stands, and
-`--once <pr>` judges one now. Every script runs from the copy on `{{AUTOTEAM_BASE_BRANCH}}`, so a branch cannot
+`--once <pr>` judges one now. The gate's scripts run from the copy on `{{AUTOTEAM_BASE_BRANCH}}`, so a branch cannot
 change its own judge.
 
 ## Human-required classes (NEVER auto-merge, even if the gate is green)
@@ -74,9 +75,9 @@ strategic service restart after merge if needed.
 touch .team/PAUSE     # no new work, no gate, no fix, no merge
 rm .team/PAUSE        # resume
 ```
-The orchestrator and the gate runner check it first thing, and `merge_pr.sh` again before a merge. `health-sentinel` trips it automatically on a detected post-merge regression (and opens a
-revert PR). Every pick / gate result / merge / escalation / revert is logged under
-`.team/journal/<YYYY-MM-DD>.md`.
+The orchestrator and the gate runner check it first thing, and `merge_pr.sh` again before a merge. The watchdog
+pulls it when the service goes down. What the orchestrator did is in `.team/journal/<YYYY-MM-DD>.md`, what the
+gate did in `.team/journal/gates/<pr>.tsv`.
 
 ## Backlog source
 GitHub issues labeled `{{AUTOTEAM_BACKLOG_LABEL}}`, ordered by priority (`P0`→`P3`) and unblocked state. Issues

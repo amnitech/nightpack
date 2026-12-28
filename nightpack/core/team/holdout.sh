@@ -18,7 +18,7 @@
 # builds exactly that. For more, point AUTOTEAM_HOLDOUT_DIR at a folder agents cannot read.
 set -uo pipefail
 # shellcheck disable=SC1091
-source "$(dirname "$0")/autoteam.config.sh" || exit 2
+HERE="$(cd "$(dirname "$0")" && pwd)"; source "$HERE/autoteam.config.sh" || exit 2
 export PATH="${AUTOTEAM_PATH_PREPEND:+$AUTOTEAM_PATH_PREPEND:}$PATH"
 CMD="${1:-}"; N="${2:-}"
 [[ "$N" =~ ^[0-9]+$ ]] || { echo "usage: holdout.sh write|path <issue> | issues <pr> | judge <issue> <commit> <when>" >&2; exit 64; }
@@ -33,8 +33,7 @@ lint() {  # scenario file -> number of scenarios, or fails
 	     END { if (n < 1 || n > 5 || k != 4 || bad) exit 1; print n }' "$1"
 }
 
-# GitHub fills closingIssuesReferences only for pull requests to its default branch: read the body too.
-CLOSES='([.closingIssuesReferences[]?.number] + [(.body // "") | scan("(?i)\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\\s+#([0-9]+)") | .[0] | tonumber] | unique)'
+CLOSES="$(grep -v '^#' "$HERE/closes.jq")" && [ -n "$CLOSES" ] || exit 2
 
 case "$CMD" in
 issues) gh pr view "$N" --json createdAt,body,closingIssuesReferences --jq ".createdAt + \" \" + ($CLOSES | map(tostring) | join(\" \"))" ;;

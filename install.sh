@@ -13,7 +13,7 @@ SRC="$HERE/nightpack"
 [ -d "$SRC" ] || { echo "ERROR: $SRC not found — run from the nightpack repo root." >&2; exit 1; }
 
 if [ "${1:-}" = --tools ]; then
-	shift; exec "$SRC/core/install_core.sh" "$@"
+	shift; exec python3 "$SRC/core/install.py" "${1:?usage: ./install.sh --tools <repo>}" knowledge skills agents
 fi
 
 if [ $# -ge 1 ]; then
@@ -30,5 +30,9 @@ if [ -e "$DEST" ] && [ ! -L "$DEST" ]; then
 	exit 1
 fi
 ln -sfn "$SRC" "$DEST"
+# The link only means something on this machine: keep it out of the repo's commits, without touching .gitignore.
+if [ $# -ge 1 ] && EXCLUDE="$(git -C "$1" rev-parse --path-format=absolute --git-path info/exclude 2>/dev/null)"; then
+	mkdir -p "$(dirname "$EXCLUDE")"; grep -qxF '/.claude/skills/nightpack' "$EXCLUDE" 2>/dev/null || echo '/.claude/skills/nightpack' >> "$EXCLUDE"
+fi
 echo "Linked: $DEST -> $SRC"
 echo "Invoke it inside a target repo with: /nightpack"

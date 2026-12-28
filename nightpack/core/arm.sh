@@ -41,6 +41,7 @@ fi
 source "$TEAM/autoteam.config.sh" || { block "$TEAM/autoteam.config.sh does not load"; exit 1; }
 [ "$AUTOTEAM_REPO" = "$REPO" ] || block "the config is for $AUTOTEAM_REPO, not for $REPO"
 export PATH="${AUTOTEAM_PATH_PREPEND:+$AUTOTEAM_PATH_PREPEND:}$PATH"
+case "${AUTOTEAM_VALIDATE_CMD:-}" in /*) [ -x "${AUTOTEAM_VALIDATE_CMD%% *}" ] || block "AUTOTEAM_VALIDATE_CMD must be a shell command, and '$AUTOTEAM_VALIDATE_CMD' is not one: no model runs the gate" ;; esac
 B="${AUTOTEAM_BASE_BRANCH:-main}"; V="${AUTOTEAM_VALIDATOR_CMD:-codex exec -s read-only}"
 case "${AUTOTEAM_VALIDATE_CMD:-}" in ""|true|:|*"<"*">"*|"echo "*) block "AUTOTEAM_VALIDATE_CMD checks nothing: '${AUTOTEAM_VALIDATE_CMD:-}'" ;; esac
 # Asked as cron will ask: your terminal has a longer PATH, an ssh agent, tokens, an unlocked keyring.
@@ -50,8 +51,8 @@ for c in git gh claude flock timeout python3 "${V%% *}"; do
 done
 as_cron gh auth status >/dev/null 2>&1 || block "gh is not signed in from cron: run 'gh auth login' (with --insecure-storage if your keyring is locked when you are away)"
 as_cron env GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes" git -C "$REPO" fetch -q origin "$B" || block "cannot fetch $B from cron: use an https remote with 'gh auth setup-git', or an ssh key that needs no agent"
-for f in autoteam.config.sh gate_runner.sh lane.sh codex_review.sh merge_pr.sh deploy.sh holdout.sh fix_prompt.md packet_prompt.md; do
-	git -C "$REPO" cat-file -e "origin/$B:.team/$f" 2>/dev/null || block ".team/$f is not on $B: the gate runs from there, commit and push it first"
+for f in autoteam.config.sh gate_runner.sh lane.sh codex_review.sh merge_pr.sh deploy.sh holdout.sh closes.jq fix_prompt.md packet_prompt.md; do
+	git -C "$REPO" show "origin/$B:.team/$f" 2>/dev/null | cmp -s - "$TEAM/$f" || block ".team/$f is not on $B as it is here: the gate runs from there, commit and push it first"
 done
 [ "$blocked" = 0 ] || exit 1
 

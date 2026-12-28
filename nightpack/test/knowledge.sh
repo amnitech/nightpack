@@ -15,30 +15,30 @@ newrepo() { git init -q -b trunk "$tmp/$1"; cd "$tmp/$1" || exit 1; mkdir -p "sr
 kb() { python3 scripts/knowledge/kb.py "$@"; }
 
 echo "== install"
-newrepo empty; out="$(bash "$KIT/core/install_core.sh" . 2>&1)"; is "installs into an empty repo" 0 $?
+newrepo empty; out="$(python3 "$KIT/core/install.py" . 2>&1)"; is "installs into an empty repo" 0 $?
 has "says dev-workflow was left out, and why" "left out: dev-workflow" "$out"
 is "leaves no unfilled blank" "" "$(grep -rlE '\{\{[A-Z_]+\}\}' knowledge scripts .claude)"
 before="$(find . -path ./.git -prune -o -type f -exec cksum {} + | sort)"
-bash "$KIT/core/install_core.sh" . >/dev/null 2>&1; is "running it twice succeeds" 0 $?
+python3 "$KIT/core/install.py" . >/dev/null 2>&1; is "running it twice succeeds" 0 $?
 is "and changes nothing" "$before" "$(find . -path ./.git -prune -o -type f -exec cksum {} + | sort)"
 git add .; git commit -qm install; bash scripts/knowledge/kb_gate.sh trunk >/dev/null 2>&1; is "the fresh bundle passes its own gate" 0 $?
 
 newrepo used; mkdir -p .claude/skills/knowledge .claude/agents
 echo mine > .claude/skills/knowledge/SKILL.md; echo mine > .claude/agents/code-reviewer.md
 echo '{"model":"x","hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[]}]}}' > .claude/settings.json
-bash "$KIT/core/install_core.sh" . >/dev/null 2>&1; is "installs into a repo that has its own setup" 0 $?
+python3 "$KIT/core/install.py" . >/dev/null 2>&1; is "installs into a repo that has its own setup" 0 $?
 is "keeps its skill" mine "$(cat .claude/skills/knowledge/SKILL.md)"
 is "keeps its agent" mine "$(cat .claude/agents/code-reviewer.md)"
 is "keeps its settings and adds the hook" "x 2" "$(python3 -c 'import json; d=json.load(open(".claude/settings.json")); print(d["model"], len(d["hooks"]["PostToolUse"]))')"
 
 newrepo other; mkdir knowledge .claude; echo hello > knowledge/notes.txt; echo '{ // comment' > .claude/settings.json
-out="$(bash "$KIT/core/install_core.sh" . knowledge 2>&1)"; is "refuses a knowledge/ that is something else" 1 $?
+out="$(python3 "$KIT/core/install.py" . knowledge 2>&1)"; is "refuses a knowledge/ that is something else" 1 $?
 is "and leaves it alone" "notes.txt" "$(ls knowledge)"
 newrepo broken; mkdir .claude; echo '{ // comment' > .claude/settings.json
-bash "$KIT/core/install_core.sh" . knowledge >/dev/null 2>&1; is "says so when settings.json cannot be read" 1 $?
+python3 "$KIT/core/install.py" . knowledge >/dev/null 2>&1; is "says so when settings.json cannot be read" 1 $?
 is "and leaves it as it was" '{ // comment' "$(cat .claude/settings.json)"
 newrepo full; mkdir -p .team/.bootstrap; cp "$KIT/test/fixtures/example-findings.json" .team/.bootstrap/findings.json
-bash "$KIT/core/install_core.sh" . skills >/dev/null 2>&1; is "with findings, dev-workflow is installed" 0 $?
+python3 "$KIT/core/install.py" . skills >/dev/null 2>&1; is "with findings, dev-workflow is installed" 0 $?
 is "and filled in" "" "$(grep -rlE '\{\{(PROJECT_MAP|VALIDATE_CMD)\}\}' .claude/skills/dev-workflow --include=*.md)"
 
 echo "== the loop: write, find, check"

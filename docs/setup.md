@@ -1,0 +1,106 @@
+# Install, update, remove
+
+## What you need
+
+| | For the tools | For the loop |
+|---|---|---|
+| Claude Code, `git`, `gh` signed in, Python 3.8 or later | yes | yes |
+| A second model for the reviews: [Codex CLI](https://github.com/openai/codex), or any command that reads a diff on stdin | | yes |
+| A machine that stays on, with `cron`, `flock` and `timeout` | | yes |
+| **Tests that fail when the code is wrong** | | yes |
+
+It is developed and tested on Linux. On macOS, install `flock` and `coreutils` with Homebrew, and add their
+folder to `AUTOTEAM_PATH_PREPEND`; it has been written for it, but not run there every day.
+
+The loop runs commands and agents **as your user**, without asking for permission. Give it a machine, or a user, where
+that is acceptable: not one that holds your production keys.
+
+## Install
+
+```bash
+git clone https://github.com/amnitech/nightpack.git && cd nightpack
+./install.sh /path/to/your-repo      # or ./install.sh alone, for all your repos
+cd /path/to/your-repo && claude
+> /nightpack
+```
+
+It has four steps and stops for you between each:
+
+1. **Read.** It finds your stacks, your test commands, how your service says it is healthy, and which files are
+   sensitive. You correct what is wrong.
+2. **Set up.** A script writes the files. You read the config, and commit.
+3. **Rehearse.** Your checks run in a clean worktree, as they will at night. It is where most problems show:
+   a missing `npm ci`, a `.env` that only exists on your side.
+4. **Arm.** You decide whether it may merge without you (say no the first week). A script checks everything,
+   proves that the brake works, and adds the cron lines.
+
+Only the skills, the agents and the knowledge bundle: `/nightpack tools`. Without Claude:
+`./install.sh --tools /path/to/your-repo`, which leaves out `/dev-workflow`, because it has to learn your
+commands first.
+
+## The first week
+
+1. Pick five small issues. Run `/issue-grooming` on them. Label them `team-auto`.
+2. In the morning, `.team/gate_runner.sh --status`. Read the gate's comments and merge yourself.
+3. Each time you disagree with it, change something: a sensitive path, a test, an issue that was too vague.
+4. When a week goes by without you catching something it missed, consider `AUTOTEAM_AUTOMERGE="1"`.
+
+Not ready for agents on your issues? Label nothing `team-auto`, and use only the gate: put `gate:requested` on
+your own pull requests.
+
+## What it costs
+
+Nothing calls a model unless there is something to do. The gate, the merge and the watchdog are scripts. These
+call one:
+
+| | When |
+|---|---|
+| Orchestrator, a doer and three reviewers per issue | each hour, if an issue is waiting |
+| External reviewer | once per commit that passes the tests; never for a light change |
+| Fixer | after a refusal, `AUTOTEAM_FIX_ROUNDS` times at most |
+| Decision page | once per risky commit; `AUTOTEAM_PACKET="0"` turns it off |
+| Hidden scenarios | twice per issue; off by default |
+
+When your plan's limit is reached, it sleeps and starts again later. To spend less: a smaller `AUTOTEAM_K`, or
+fewer labelled issues.
+
+## Settings
+
+One file, `.team/autoteam.config.sh`, where each setting is explained. After a change, run
+`python3 <nightpack>/nightpack/core/install.py .` again, because the agents' instructions quote some of them. Then
+**commit and push to the base branch**: the gate reads that version, not the one on your disk.
+
+## Update
+
+```bash
+cd nightpack && git pull
+python3 nightpack/core/install.py /path/to/your-repo --print    # what would change
+python3 nightpack/core/install.py /path/to/your-repo
+```
+
+Then commit, push to the base branch, and run `nightpack/core/arm.sh /path/to/your-repo`: it checks that everything is
+in place and adds a cron line if a new one is needed.
+
+Or `/nightpack update`. Files you never touched are updated. Files you edited are kept, and named. Your settings
+are kept; new ones are added with their defaults. Read the top of the [changelog](../CHANGELOG.md) first.
+
+## Remove
+
+```bash
+nightpack/core/arm.sh /path/to/your-repo --disarm
+```
+
+The loop is gone; other cron lines are untouched. To delete the files too: first the hook
+that names `hook_post_edit.sh` in `.claude/settings.json`, then the files listed in `.nightpack.json`, that file,
+and `.team/`. Keep `knowledge/`: you wrote it.
+
+## When nothing happens
+
+| What you see | Why | What to do |
+|---|---|---|
+| No pull request in the morning | No open issue has the label, or `IDLE` in `.team/journal/cron-orchestrator.log` | Label one |
+| `PAUSED` in the logs | Someone or the watchdog created `.team/PAUSE` | Read it, fix, delete it |
+| `SKIP: cooldown` | Your plan's limit was reached | Wait, or delete `.team/.cooldown` |
+| `gate:unavailable` | The gate could not run | Read the comment on the pull request, then the log it names |
+| "waiting for `main`" | Your base branch fails its own checks | Repair it; the rest follows |
+| Nothing in the logs at all | Cron does not run, or cannot find a command | `arm.sh <repo> --print` |

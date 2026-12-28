@@ -58,6 +58,7 @@ setup; echo d5 >> app.py; APPROVED=light;            check "code cannot pass as 
 setup; mkdir -p docs; echo x > docs/a.md; APPROVED=light; check "a light change can" 0
 setup; mkdir -p docs; ln -s /etc/hosts docs/b.md; APPROVED=light; check "a symlink is not a document" 3
 setup; echo d6 >> app.py; LABELS=human;              check "the human label is obeyed" 5
+setup; echo d8 >> app.py; LABELS=Human;             check "whatever its case" 5
 setup; echo d7 >> app.py; LABELS=paused;             check "so is the pause label" 6
 setup; mkdir -p .github; echo x > .github/ci.yml;    check "a change to the gate goes to a person" 5
 setup; echo e >> app.py; CHECKS=unreadable;          check "unreadable CI does not merge" 3

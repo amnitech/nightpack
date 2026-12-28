@@ -1,13 +1,13 @@
-# PROBE heuristics — stack marker → command chain
+# Which file reveals which command
 
-Lookup table the PROBE stage applies after `codebase-explorer` reports what's in the repo. Maps a
+Lookup table for step 1. Maps a
 **stack marker file** to candidate `test` / `lint` / `typecheck` / `build` commands. The output of
 each row feeds `stacks[]` in `findings.json`; the ordered union feeds `validate_cmd`.
 
 > **Read the file, don't assume.** A marker tells you the ecosystem; the *actual* command must be
 > confirmed from that file's contents (scripts, configured tools) or — stronger — from CI. Record
 > the source of every command (`manifest:line`, `Makefile:target`, `.github/workflows/x.yml:job`)
-> in the stack entry so the confirm-or-correct GATE is auditable. If a slot has no real command,
+> in the stack entry so the person can check it. If a slot has no real command,
 > record `null` and add a `notes[]` warning — never invent one.
 
 ## Precedence (strongest signal wins)
@@ -60,9 +60,9 @@ chain — a Make target (`make ci` / `make check`) or a script — record **that
 `validate_cmd` and still populate per-stack slots in `stacks[]` for visibility. The composite is what
 the gate runs; the slots document what it covers.
 
-### Example reference (the bundled dogfood fixture)
+### Example reference
 
-`test/fixtures/example-findings.json` captures a representative PROBE output for a fictional
+`test/fixtures/example-findings.json` is a complete example, for a fictional
 `example-service` (Python API + TypeScript web app + infra). It resolves:
 - `stacks[]`: a `python` entry (`api`, `pyproject.toml` → test `python -m pytest tests/ -q`, lint
   `ruff check .`, **no typecheck** — a null slot, on purpose) and a `typescript` entry (`web`,
@@ -72,7 +72,7 @@ the gate runs; the slots document what it covers.
   per-stack chain). Recording the expanded `ruff … && tsc --noEmit && pytest … && npm run build`
   chain is also acceptable.
 
-## Health & deploy hints (PROBE steps 5–6, summarized here for one-stop reference)
+## Health and deploy
 
 **Health signal** (`health.kind`), in priority order:
 1. `http` — an HTTP health route. Grep routers for `/health`, `/healthz`, `/readyz`, `/ping`,

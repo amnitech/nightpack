@@ -65,9 +65,10 @@ say() { echo "$(date -u +%FT%TZ) $*"; }
 prs() {  # label -> "number<TAB>,labels,<TAB>head" of its open pull requests, oldest first
 	gh pr list --state open --label "$1" --limit 100 --json number,isDraft,labels,headRefOid \
 		--jq 'sort_by(.number)[] | select(.isDraft | not) | [.number, "," + ([.labels[].name] | join(",")) + ",", .headRefOid] | @tsv' \
-		| awk -F'\t' -v l=",$1," 'index($2, l)'   # GitHub finds them with an index that can be late; the labels it returns are not
+		| awk -F'\t' -v l=",$1," 'index(tolower($2), tolower(l))'   # GitHub finds them with an index that can be late; the labels it returns are not
 }
-has() { case "$1" in *",$2,"*) return 0 ;; *) return 1 ;; esac; }   # ,labels, label
+low() { tr "[:upper:]" "[:lower:]" <<< "$1"; }   # GitHub label names ignore case
+has() { case "$(low "$1")" in *",$(low "$2"),"*) return 0 ;; *) return 1 ;; esac; }   # ,labels, label
 record() { printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$2" "$3" "$4" >> "$J/gates/$1.tsv"; }   # pr sha result note
 last() { tail -1 "$J/gates/$1.tsv" 2>/dev/null | cut -f"$2"; }     # pr, field: 1 time 2 sha 3 result 4 note
 count() { cat "$J/gates/$1.tsv" 2>/dev/null | awk -F'\t' -v s="$2" -v r="$3" '(s == "" || $2 == s) && $3 == r {n++} END {print n+0}'; }  # pr sha-or-"" result

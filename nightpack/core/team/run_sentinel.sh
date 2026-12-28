@@ -31,7 +31,6 @@ fi
 # attempts (trips), but a transient blip — e.g. the ~8s window of a deploy
 # restart (orchestrator ff-sync, or a manual restart) landing on a sentinel
 # tick — recovers within the retry window and does NOT trip the kill-switch.
-# This is the exact false positive that halted the loop on 2026-06-05 22:15Z.
 fail=""
 for attempt in 1 2 3; do
 	fail="$(autoteam_probe)"

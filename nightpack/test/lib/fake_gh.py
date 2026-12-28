@@ -51,7 +51,7 @@ if os.environ.get("GH_DOWN"):
 if cmd == ["pr", "list"]:
     label = opt("--label")
     # Like GitHub's index: "late" pull requests are still listed under a label they no longer have.
-    answer([view(n) for n, p in state["prs"].items() if p["state"] == "OPEN" and (label is None or label in p["labels"] or label in p.get("late", []))])
+    answer([view(n) for n, p in state["prs"].items() if opt("--state", "open").upper() in (p["state"], "ALL") and (label is None or label in p["labels"] or label in p.get("late", []))])
 elif cmd == ["pr", "view"]:
     answer(view(args[2]))
 elif cmd == ["pr", "edit"]:
@@ -72,6 +72,12 @@ elif cmd == ["pr", "merge"]:
     git("update-ref", base, git("-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", tree, "-p", base, "-m", "merge #" + args[2]))
     pr["headRefOid"] = git("rev-parse", head); "--delete-branch" in args and git("update-ref", "-d", head)
     pr["state"] = "MERGED"; save()
+elif cmd == ["issue", "list"]:
+    answer([{"number": int(n), "labels": [{"name": l} for l in i.get("labels", [])], "stateReason": i.get("stateReason", "")} for n, i in state.get("issues", {}).items() if opt("--label") in i.get("labels", []) and i.get("state") != "CLOSED"])
+elif cmd == ["issue", "close"]:
+    state["issues"][args[2]]["state"] = "CLOSED"; save()
+elif cmd == ["repo", "view"]:
+    answer({"defaultBranchRef": {"name": state.get("default", "trunk")}})
 elif cmd == ["issue", "view"]:
     answer(dict({"comments": []}, **state["issues"][args[2]]))
 elif cmd == ["label", "create"]:

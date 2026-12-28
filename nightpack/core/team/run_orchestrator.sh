@@ -43,10 +43,41 @@ if ! flock -n 9; then echo "$(ts) SKIP: previous iteration still running" >> "$L
 # NOTE: no worktree-count cap here — flock above already guarantees single-flight
 # (one batch at a time; the next hourly fire skips while this one holds the lock).
 # Counting `agent-*` worktrees was unreliable: prior-session worktrees inflate it.
-# The K=3 batch limit is enforced inside the playbook.
+# The K limit is enforced inside the playbook.
 
 # Without its playbook the agent would only get "do one iteration", with every permission.
 [ -s "$REPO/.team/orchestrator.md" ] || { echo "$(ts) ERROR: .team/orchestrator.md is missing, nothing started" >> "$LOG"; exit 1; }
+
+# Waking a model to hear that there is nothing to do is not free. An issue is waiting if it carries the
+# label, no person has taken it, and no pull request handed to the gate closes it.
+if [ -z "$FORCE_ISSUE" ]; then
+	export L_HUMAN="$AUTOTEAM_HUMAN_LABEL" L_PAUSE="$AUTOTEAM_PAUSE_LABEL"   # read by jq, whatever characters they hold
+	GONE='any(.labels[].name | ascii_downcase; . == (env.L_HUMAN | ascii_downcase) or . == (env.L_PAUSE | ascii_downcase))'
+	CLOSES="$(grep -v '^#' "$REPO/.team/closes.jq")"; B="${AUTOTEAM_BASE_BRANCH:-main}"
+	WANTED="$(gh issue list --label "$AUTOTEAM_BACKLOG_LABEL" --state open --limit 200 --json number,labels,stateReason \
+			--jq ".[] | select($GONE | not) | \"\\(.number) \\(.stateReason // \"\")\"")" \
+		&& TAKEN="$(gh pr list --state open --limit 200 --json labels,body,closingIssuesReferences \
+			--jq ".[] | select($GONE or any(.labels[].name; startswith(\"gate:\"))) | $CLOSES[]")" \
+		&& DEFAULT="$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name)" \
+		|| { echo "$(ts) SKIP: cannot read the issues and pull requests from GitHub" >> "$LOG"; exit 1; }
+	# GitHub closes an issue only when its pull request reaches the default branch. On another base it
+	# would stay open and be done again, so close it here, unless someone reopened it.
+	if [ -n "$WANTED" ] && [ "$DEFAULT" != "$B" ]; then
+		DONE="$(gh pr list --state merged --base "$B" --limit 200 --json body,closingIssuesReferences --jq ".[] | $CLOSES[]")" || exit 1
+		while read -r n why; do
+			[ "$why" != REOPENED ] && grep -qx "$n" <<< "$DONE" || continue
+			gh issue close "$n" --comment "Its pull request is merged into \`$B\`." >/dev/null && echo "$(ts) CLOSED #$n: merged into $B" >> "$LOG"
+			TAKEN="$TAKEN"$'\n'"$n"
+		done <<< "$WANTED"
+	fi
+	WANTED="$(cut -d' ' -f1 <<< "$WANTED")"
+	WAITING="$(grep -vxF -f <(printf '%s\n' "${TAKEN:-none}") <<< "$WANTED" | grep . | paste -sd' ' -)"
+	if [ -z "$WAITING" ]; then
+		echo "$(ts) IDLE: no issue labelled $AUTOTEAM_BACKLOG_LABEL is waiting" >> "$LOG"
+		"$REPO/.team/deploy.sh" 2>&1 | sed "s/^/$(ts) /" >> "$LOG"; exit 0
+	fi
+	echo "$(ts) WAITING: $WAITING" >> "$LOG"
+fi
 
 git fetch origin --quiet 2>/dev/null || true
 echo "$(ts) START engine=claude-p force_issue=${FORCE_ISSUE:-none}" >> "$LOG"
