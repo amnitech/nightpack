@@ -27,9 +27,10 @@ TEAM="$(dirname "$GITDIR")/.team"
 
 INFO="$(gh pr view "$PR" --json headRefOid,baseRefName,state,headRefName,labels --jq '[.headRefOid, .baseRefName, .state, .headRefName, "," + ([.labels[].name] | join(",")) + ","] | join(" ")')" || cannot "gh pr view failed"
 read -r SHA PR_BASE STATE HEAD_NAME LABELS <<< "$INFO"
+low() { tr "[:upper:]" "[:lower:]" <<< "$1"; }; LABELS="$(low "$LABELS")"; HOLD="$(low "${AUTOTEAM_PAUSE_LABEL:-paused}")"   # GitHub label names ignore case
 [ "$STATE" = OPEN ] || cannot "PR #$PR is ${STATE:-unknown}"
 [ "$PR_BASE" = "$BRANCH" ] || cannot "PR #$PR targets $PR_BASE, not $BRANCH"
-case "$LABELS" in *",${AUTOTEAM_PAUSE_LABEL:-paused},"*) stop 6 "PR #$PR carries the ${AUTOTEAM_PAUSE_LABEL:-paused} label" ;; esac
+case "$LABELS" in *",$HOLD,"*) stop 6 "PR #$PR carries the ${AUTOTEAM_PAUSE_LABEL:-paused} label" ;; esac
 git fetch -q origin "$BRANCH" "pull/$PR/head" || cannot "git fetch failed"
 
 # The lane is computed again here, not taken from whoever called.
@@ -55,7 +56,7 @@ grep -q '^running: ' <<< "$CHECKS" && stop 7 "CI is running: $(sed -n 's/^runnin
 
 why=()
 [ "${AUTOTEAM_AUTOMERGE:-0}" = 1 ] || why+=("automatic merging is off (AUTOTEAM_AUTOMERGE)")
-case "$LABELS" in *",$HUMAN,"*) why+=("it carries the $HUMAN label") ;; esac
+case "$LABELS" in *",$(low "$HUMAN"),"*) why+=("it carries the $HUMAN label") ;; esac
 if [ "$LANE" != 0 ] && [ "$LANE" != 1 ]; then
 	while IFS= read -r w; do why+=("$w"); done < <(sed -n 's/^WHY=//p' <<< "$LANE_OUT")
 	[ "${#why[@]}" -gt 0 ] || why+=("risk lane")

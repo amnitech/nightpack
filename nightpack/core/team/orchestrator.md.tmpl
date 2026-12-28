@@ -1,7 +1,6 @@
 # Orchestrator Playbook — Autoteam Loop
 
-This is the runnable spec the scheduled session (`/schedule` or `cron`) executes on every wake to
-emulate the continuous 24/7 loop. One wake = process the top backlog item(s) to a terminal state
+This is what the agent woken by `.team/run_orchestrator.sh` does, every hour if an issue is waiting. One wake = process the top backlog item(s) to a terminal state
 (handed to the gate, escalated to `{{AUTOTEAM_HUMAN_LABEL}}`, or {{AUTOTEAM_PAUSE_LABEL}}). Keep it tight; do not free-wheel.
 
 Contract, gate, classes, and protected paths: `.team/README.md`. Fix upstream, not downstream.
@@ -10,7 +9,7 @@ Contract, gate, classes, and protected paths: `.team/README.md`. Fix upstream, n
 
 ### 0. GUARD
 ```bash
-cd {{AUTOTEAM_REPO}}
+cd "{{AUTOTEAM_REPO}}"
 if [ -e .team/PAUSE ]; then echo "PAUSED: $(cat .team/PAUSE)"; exit 0; fi
 # Single-flight is enforced by the runner's flock — you won't be re-entered mid-batch.
 # Ignore unrelated prior-session worktrees in `git worktree list`; only the doers YOU

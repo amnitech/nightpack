@@ -1,46 +1,45 @@
-# Stage 6 — ARM
+# Step 4 — Start the loop
 
-**Goal:** turn the loop on. A script does it; your part is the two decisions only the operator can make.
+**Goal:** a loop that runs, and a person who knows how to stop it. It writes labels in the GitHub repo and
+three lines in their own crontab.
 
-**Reads:** `.team/autoteam.config.sh`, the DRY-RUN report (`.team/journal/dry-run-*.md`).
-**Writes:** labels in the GitHub repo, three lines in the operator's own crontab. Nothing in the repo.
+## 1. Before
 
-## Step 1 — Before the script
-
-1. **DRY-RUN is green.** No report, or a red one → run `stages/dry-run.md` first. The operator may
-   override; write the override and its reason into `.team/journal/`.
+1. **The rehearsal was green.** No trace of one in `.team/journal/` → do [step 3](rehearse.md) first.
 2. **`.team/` is committed and pushed** on the base branch. The gate runs from there, never from the
    branch it judges. Propose the commit and wait for a yes.
 3. **Claude Code works under cron.** The loop runs `claude -p` as this user, with cron's bare environment.
    Signed in with a subscription: nothing to do. With an API key: it must reach cron (a line in the
    crontab, or a file the shell sources). Detect and explain; never write a key anywhere yourself.
-4. **`health.kind` is `none`** → say it plainly: nothing will pull the brake after a bad deploy.
+4. **`autoteam_probe` is empty** → say it plainly: nothing will pull the brake after a bad deploy.
 
-## Step 2 — Three questions for the operator
+## 2. Three decisions
 
-Ask them; never assume.
+Ask them one at a time; never assume. A yes is a value in `.team/autoteam.config.sh`,
+committed and pushed to the base branch: the gate reads it there.
 
 1. **May it merge without you?** Suggest no for the first week: it opens tested, reviewed pull requests
-   and you merge. For yes: `automerge: true` in the findings, re-run DERIVE, commit the config.
+   and you merge. For yes: `AUTOTEAM_AUTOMERGE="1"`.
 2. **Is there anything so harmless that the second model can skip it?** Typically `docs/*`. Suggest none
-   to start with. For yes: `light_paths` in the findings, then the same.
+   to start with. For yes: `AUTOTEAM_LIGHT_PATHS`.
 3. **Hidden acceptance tests?** Before the work, scenarios are written from the issue alone; afterwards a
    model checks them on the product without seeing the diff. It catches the change that is correct, tested,
    approved, and not what was asked. Two more model calls per item, and it only helps if issues say what
-   they want. Suggest it once the first week looks good. For yes: `holdout: true`, then the same.
+   they want. Suggest it once the first week looks good. For yes:
+   `AUTOTEAM_HOLDOUT="1"`, then `install.py` again (the playbook has to know).
 
 Recommend branch protection on the base branch either way: it is the only thing that physically stops an
-agent holding `gh` credentials.
+agent holding their `gh` credentials.
 
-## Step 3 — Arm
+## 3. Start
 
 ```bash
 <skill>/core/arm.sh "$(git rev-parse --show-toplevel)" --print   # checks everything, changes nothing
-<skill>/core/arm.sh "$(git rev-parse --show-toplevel)"           # after the operator's yes
+<skill>/core/arm.sh "$(git rev-parse --show-toplevel)"           # after their yes
 ```
 
 `--print` lists every reason to refuse as `BLOCKED:` lines. Fix each at its source (a missing tool: install
-it; a wrong value: findings, then DERIVE); never edit around the check. The second command creates the
+it; a wrong value: correct the config, commit and push); never edit around the check. The second command creates the
 missing labels, proves that `.team/PAUSE` stops both the orchestrator and the gate, and only then
 adds the cron lines. Running it again changes nothing.
 
@@ -50,7 +49,7 @@ adds the cron lines. Running it again changes nothing.
 | `gate_runner.sh` | every 5 minutes | judges, fixes, merges |
 | `run_sentinel.sh` | every 15 minutes | checks the service's health, pulls the brake |
 
-## Step 4 — Hand over
+## 4. Hand over
 
 > **`<repo.name>` is armed.**
 > - **Give it work:** label an issue `<backlog label>` (and `P0`–`P3`). `/issue-grooming` makes it a spec first.
@@ -60,8 +59,5 @@ adds the cron lines. Running it again changes nothing.
 > - **Merging:** `<off: each pull request waits for you | on>`
 > - **Remove it:** `<skill>/core/arm.sh <repo> --disarm`
 
-### Acceptance
-
-- `arm.sh` exited 0 and printed `ARMED`. Any `BLOCKED:` line means the loop is not armed; say so.
-- `test/arm-killswitch.sh` proves what this page promises: refusals change nothing, a second run changes
-  nothing, the rest of the crontab survives, and a brake that does not hold is never armed.
+`arm.sh` exited 0 and printed `ARMED`, or the loop is not running: say which. Offer to stay for the first
+wake (`.team/run_orchestrator.sh`, up to two hours), so that they see one before they go to bed.

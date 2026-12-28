@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+**To upgrade a repo set up earlier:** `touch .team/PAUSE`, commit what you have, then run `python3 nightpack/core/install.py <repo> loop --theirs`. Your config is kept and gets the new settings; the scripts are replaced (git has yours). Look at `git diff`, and check two settings: `AUTOTEAM_BASE_BRANCH` is new, and `AUTOTEAM_VALIDATE_CMD` must be a shell command, no longer a slash command like `/validate`. Commit and push to the base branch, run `nightpack/core/arm.sh <repo>` to add the new cron line, and remove the pause. You can delete `.team/render.sh` and the two `.tmpl` files. Later updates are the same command without `--theirs`.
+
+### Setup is a program, and so is updating
+
+- New `core/install.py`. Before, an agent followed a list of files to copy and rules to translate. Now it reads the repo and talks with you; the script writes. Running it again is how you update: files you never touched are updated, files you edited are kept and named, new settings are appended to your config.
+- `.nightpack.json` remembers what was installed, so that an update can tell your edits from its own files.
+- The setup has four steps instead of six: read, set up, rehearse, arm. The rehearsal runs your checks in a clean worktree, and makes sure they can fail.
+- `/nightpack update` and `/nightpack status`.
+- `autoteam.config.sh` keeps its explanations. It is yours: edit it directly.
+- The loop no longer wakes a model when no issue is waiting.
+- New [concepts](docs/concepts.md) and [setup](docs/setup.md) pages.
+
 ### Did it do what was asked?
 
 - Optional hidden acceptance test (`AUTOTEAM_HOLDOUT=1`, `.team/holdout.sh`). Scenarios are written from the issue before the work and kept outside the repo. A model checks them on the product, without the diff. It catches a change that is correct, tested, approved, and not what was asked.
@@ -39,7 +51,7 @@
 - A hung run is stopped after two hours. Before, it kept the lock and every later run skipped.
 - The base branch comes from the config (`AUTOTEAM_BASE_BRANCH`). Before, only `main` worked.
 
-**To upgrade a deployed repo:** pause it, copy everything in `nightpack/core/team/` except `autoteam.config.example.sh` into `.team/`, add the new keys of `autoteam.config.example.sh` to your config, render the two templates again with `.team/render.sh`, commit to the base branch, run `nightpack/core/arm.sh <repo>` to add the new cron line, unpause.
+**To upgrade a deployed repo:** see the top of this page.
 
 ### Security: the reviewer's refusal could be read as an approval
 
@@ -61,7 +73,7 @@ What changed:
 **To upgrade a deployed repo:**
 
 1. `touch .team/PAUSE`
-2. Upgrade as described above.
+2. Upgrade as described at the top of this page.
 3. Look again at the pull requests the loop merged on its own: compare each merge with its review in `.team/journal/`.
 
 ### Renamed

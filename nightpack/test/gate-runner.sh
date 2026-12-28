@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # gate-runner.sh — does a pull request get the verdict it deserves, and only that one?
 # Hermetic: a scratch repo, a fake `gh` with real state, stub reviewer and stub fixer. Needs jq.
-# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden]   (default: all, in parallel)
+# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake]   (default: all, in parallel)
 set -uo pipefail
-GROUPS_="verdicts limits waits config packet hidden"
+GROUPS_="verdicts limits waits config packet hidden wake"
 if [ $# = 0 ]; then
 	out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT; rc=0
 	for g in $GROUPS_; do bash "$0" "$g" > "$out/$g" 2>&1 & eval "pid_$g=$!"; done
@@ -22,7 +22,7 @@ ok() { if [ "$2" = "$3" ]; then printf 'ok    %s\n' "$1"; else printf 'FAIL  %s\
 # ── The repo: `make`-less on purpose. "The tests pass" means app.txt does not contain BUG.
 git init -q --bare "$ORIGIN" 2>/dev/null; git init -q "$tmp/repo" 2>/dev/null; cd "$tmp/repo" || exit 1
 git checkout -q -b trunk; git remote add origin "$ORIGIN"
-mkdir -p .team bin src docs scripts; cp "$KIT"/core/team/*.sh "$KIT"/core/team/*_prompt.md .team/
+mkdir -p .team bin src docs scripts; cp "$KIT"/core/team/*.sh "$KIT"/core/team/*_prompt.md "$KIT/core/team/closes.jq" .team/
 printf 'one\ntwo\nthree\n' > app.txt; echo doc > docs/a.md
 echo '! grep -rq BUG app.txt src 2>/dev/null' > scripts/check.sh
 mkdir "$tmp/bin"; cp "$KIT/test/lib/fake_gh.py" "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
@@ -38,7 +38,7 @@ echo x >> "$T/fixes"; cat "$T/fixer" > "$T/fixer.run"; bash "$T/fixer.run"
 S
 chmod +x "$tmp/bin/"*
 config() {  # extra lines override the defaults
-	{ grep -E '^AUTOTEAM_(SENSITIVE_PATHS|MAX_DIFF_LINES|LIGHT_MAX_LINES|FIX_ROUNDS|GATE_TIMEOUT|MODEL|MAX_TURNS|COOLDOWN_SECONDS|HUMAN_LABEL|PAUSE_LABEL|GATE_PATHS)=' "$KIT/core/team/autoteam.config.example.sh"
+	{ grep -E '^AUTOTEAM_(SENSITIVE_PATHS|MAX_DIFF_LINES|LIGHT_MAX_LINES|FIX_ROUNDS|GATE_TIMEOUT|MODEL|MAX_TURNS|COOLDOWN_SECONDS|HUMAN_LABEL|PAUSE_LABEL|GATE_PATHS|K|BACKLOG_LABEL|RUN_TIMEOUT)=' "$KIT/core/team/autoteam.config.example.sh"
 	  cat <<C
 AUTOTEAM_REPO="$tmp/repo"; AUTOTEAM_BASE_BRANCH=trunk; AUTOTEAM_PATH_PREPEND="$tmp/bin"; AUTOTEAM_WORKTREE_PREFIX=wt
 AUTOTEAM_VALIDATE_CMD="bash scripts/check.sh"; AUTOTEAM_VALIDATOR_CMD="$tmp/bin/reviewer"; AUTOTEAM_AUTOMERGE=1
@@ -226,6 +226,27 @@ ok "hidden: scenarios written after the work are ignored" "$(got 45)" "MERGED ga
 rm "$(.team/holdout.sh path 100)"
 ok "hidden: and cannot be written once it started"    "$(hold write 100)" 3
 }
+wake() {
+echo playbook > .team/orchestrator.md; echo true > "$tmp/fixer"
+wakes() { rm -f "$tmp/fixes"; bash .team/run_orchestrator.sh "$@"; tail -4 .team/journal/cron-orchestrator.log > "$tmp/out"; lines "$tmp/fixes"; }
+issues() { jq ".issues = $1" "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; }
+ok "wake: an empty backlog costs nothing"             "$(wakes) $(grep -c IDLE "$tmp/out")" "0 1"
+issues '{"200": {labels: ["team-auto", "P1"]}, "201": {labels: ["team-auto", "paused"]}}'
+ok "wake: an issue is waiting"                        "$(wakes) $(grep -c 'WAITING: 200$' "$tmp/out")" "1 1"
+pr 50 src/w1.txt x '.body = "Closes #200" | .labels = []'
+ok "wake: its pull request was never handed over"     "$(wakes)" 1
+edit 50 '.labels = ["gate:green", "human-required"]'
+ok "wake: handed over: nothing left to do"            "$(wakes)" 0
+ok "wake: unless someone names an issue"              "$(wakes 200)" 1
+issues '{"20": {labels: ["team-auto"]}}'
+ok "wake: 20 is not 200"                              "$(wakes)" 1
+issues '{"60": {labels: ["team-auto", "Human-Required"]}}'
+ok "wake: label names ignore case"                    "$(wakes)" 0
+issues '{"61": {labels: ["team-auto"]}, "62": {labels: ["team-auto"], stateReason: "REOPENED"}}'
+edit 50 '.state = "MERGED" | .body = "Closes #61, closes #62"'; jq '.default = "main"' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"
+ok "wake: merged elsewhere than the default branch: closed, not redone" "$(wakes) $(grep -c 'WAITING: 62$' "$tmp/out") $(jq -r '.issues["61"].state' "$GH_STATE")" "1 1 CLOSED"
+ok "wake: GitHub down is not an empty backlog"        "$(GH_DOWN=1 wakes) $(grep -c 'cannot read' "$tmp/out")" "0 1"
+}
 configs() {
 git fetch -q; git merge -q --ff-only origin/trunk; mkdir -p src; echo BUG > src/base.txt; git add -f src; git commit -qm "break trunk"; git push -q origin trunk
 pr 17 src/m.txt x; run
@@ -264,5 +285,5 @@ ok "checks that never end: unavailable"               "$(got 23)" "OPEN gate:una
 config 'AUTOTEAM_PREPARE_CMD="echo ready > prepared"' 'AUTOTEAM_VALIDATE_CMD="test -f prepared"' 'AUTOTEAM_VALIDATE_FULL_CMD="false"'; pr 24 src/t.txt x; run
 ok "the setup command runs before the checks"         "$(got 24)" "MERGED gate:green"
 }
-case "$1" in verdicts|limits|waits|packet|hidden) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
+case "$1" in verdicts|limits|waits|packet|hidden|wake) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
 exit "$failed"

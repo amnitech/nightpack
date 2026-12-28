@@ -1,7 +1,6 @@
 {
   "schema_version": 1,
   "generated_at": "2026-01-01T00:00:00Z",
-  "stage_completed": "inventory",
   "repo": {
     "root": "/path/to/example-service",
     "name": "acme/example-service",
@@ -18,7 +17,10 @@
       "lint": "ruff check .",
       "typecheck": null,
       "build": null,
-      "sources": { "test": "ci:.github/workflows/ci.yml", "lint": "pyproject.toml" }
+      "sources": {
+        "test": "ci:.github/workflows/ci.yml",
+        "lint": "pyproject.toml"
+      }
     },
     {
       "lang": "typescript",
@@ -28,7 +30,10 @@
       "lint": "npm run lint",
       "typecheck": "npx tsc --noEmit",
       "build": "npm run build",
-      "sources": { "test": "package.json", "typecheck": "package.json" }
+      "sources": {
+        "test": "package.json",
+        "typecheck": "package.json"
+      }
     }
   ],
   "validate_cmd": "make ci",
@@ -36,7 +41,10 @@
   "health": {
     "kind": "http",
     "probe_hint": "http://localhost:8080/healthz",
-    "healthy_patterns": ["\"status\":\"ok\"", "\"db\":true"]
+    "healthy_patterns": [
+      "\"status\":\"ok\"",
+      "\"db\":true"
+    ]
   },
   "deploy": {
     "kind": "systemd",
@@ -57,31 +65,26 @@
   "k": 3,
   "labels": {
     "collision": false,
-    "existing": ["bug", "enhancement"],
+    "existing": [
+      "bug",
+      "enhancement"
+    ],
     "namespace": null,
     "backlog": "team-auto",
     "human": "human-required",
     "pause": "paused"
   },
-  "domains": ["backend", "frontend", "infra"],
+  "domains": [
+    "backend",
+    "frontend",
+    "infra"
+  ],
   "inventory": {
-    "agents_present": [
-      "code-reviewer",
-      "silent-failure-hunter",
-      "pr-test-analyzer",
-      "triage-agent",
-      "codebase-explorer",
-      "codebase-analyst",
-      "health-sentinel"
-    ],
-    "agents_missing": [],
-    "verifiers_present": [],
     "validator": {
       "binary": "codex",
       "available": true,
       "resolved_cmd": "codex exec -s read-only"
-    },
-    "reusable_skills": []
+    }
   },
   "human_required_classes": "auth / login · payments / money / billing · destructive SQL (DROP/ALTER/rename columns) · secrets / .env · public API contract changes · file deletions · diff > ~400 lines",
   "notes": []

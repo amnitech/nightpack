@@ -2,180 +2,405 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://example.com/autoteam/findings.schema.json",
   "title": "nightpack bootstrap findings",
-  "description": "The Phase 3 -> Phase 4 contract. PROBE + INVENTORY write/extend a single .team/.bootstrap/findings.json in the target repo that conforms to this schema. Phase 4 (DERIVE+SCAFFOLD) reads it to generate autoteam.config.sh + doer adapters and to copy the portable core. Every field maps either to a render.sh config KEY or to an INVENTORY reuse decision. Stages MUST validate their output against this file (python3 -c json-load is the minimum; jsonschema if available).",
+  "description": "What step 1 of /nightpack reads in a repo, and what core/install.py writes the configuration from. Check a file against it with: install.py --check-findings <file>.",
   "type": "object",
-  "required": ["schema_version", "repo", "stacks", "validate_cmd", "health", "deploy", "protected_paths", "worktree_prefix", "inventory", "human_required_classes"],
+  "required": [
+    "schema_version",
+    "repo",
+    "stacks",
+    "validate_cmd",
+    "health",
+    "deploy",
+    "protected_paths",
+    "worktree_prefix",
+    "inventory",
+    "human_required_classes"
+  ],
   "additionalProperties": false,
   "properties": {
     "schema_version": {
-      "description": "Bumped when this schema changes shape. Phase 4 checks it. v1 for the Phase 3 build.",
+      "description": "Bumped when this schema changes shape. install.py checks it.",
       "type": "integer",
       "const": 1
     },
     "generated_at": {
       "description": "UTC ISO-8601 timestamp the findings were last written. Informational; the writer stamps it (e.g. date -u +%FT%TZ).",
-      "type": ["string", "null"]
+      "type": [
+        "string",
+        "null"
+      ]
     },
-    "stage_completed": {
-      "description": "Which bootstrap stage last wrote this file. PROBE sets 'probe'; INVENTORY sets 'inventory'. Lets a stage know what is already populated.",
-      "type": "string",
-      "enum": ["probe", "inventory"]
-    },
-
     "repo": {
-      "description": "Repo identity + git host. From the GUARD + `git`/`gh` (PROBE step 1).",
+      "description": "Repo identity + git host. From the GUARD + `git`/`gh` ().",
       "type": "object",
-      "required": ["root", "name", "default_branch", "git_host", "gh_auth"],
+      "required": [
+        "root",
+        "name",
+        "default_branch",
+        "git_host",
+        "gh_auth"
+      ],
       "additionalProperties": false,
       "properties": {
-        "root": { "description": "Absolute path of the repo root (git rev-parse --show-toplevel). -> AUTOTEAM_REPO.", "type": "string" },
-        "name": { "description": "owner/repo slug (gh repo view --json nameWithOwner) or the dir name if no remote.", "type": "string" },
-        "default_branch": { "description": "The base branch the loop targets (origin/HEAD). Usually 'main'.", "type": "string" },
-        "git_host": { "description": "Forge. v1 supports 'github' only; others are recorded but not wired.", "type": "string", "enum": ["github", "gitlab", "bitbucket", "other"] },
-        "gh_auth": { "description": "Was `gh auth status` OK at probe time. MUST be true to proceed past the GUARD.", "type": "boolean" }
-      }
-    },
-
-    "stacks": {
-      "description": "One entry per detected language stack (monorepo -> multiple). PROBE step 2-3 via codebase-explorer + reference/probe-heuristics.md. A null command slot means none was found; pair it with a notes[] warning.",
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": ["lang", "root", "manifest"],
-        "additionalProperties": false,
-        "properties": {
-          "lang": { "description": "Ecosystem id: python | node | typescript | go | rust | ruby | java | php | dotnet | elixir | other.", "type": "string" },
-          "root": { "description": "Path (relative to repo root) of this stack's project root, e.g. 'src/backend'.", "type": "string" },
-          "manifest": { "description": "The marker file that identified the stack, e.g. 'pyproject.toml', 'package.json'.", "type": "string" },
-          "test": { "description": "Unit-test command (fast / not-live subset). null if none found.", "type": ["string", "null"] },
-          "lint": { "description": "Lint command. null if none.", "type": ["string", "null"] },
-          "typecheck": { "description": "Type-check command (e.g. tsc --noEmit, mypy). null if none/N-A.", "type": ["string", "null"] },
-          "build": { "description": "Build command. null if none.", "type": ["string", "null"] },
-          "sources": { "description": "Where each command came from (precedence audit): map of slot -> 'file:line' | CI job | 'stack-default'.", "type": "object" }
+        "root": {
+          "description": "Absolute path of the repo root (git rev-parse --show-toplevel). -> AUTOTEAM_REPO.",
+          "type": "string"
+        },
+        "name": {
+          "description": "owner/repo slug (gh repo view --json nameWithOwner) or the dir name if no remote.",
+          "type": "string"
+        },
+        "default_branch": {
+          "description": "The base branch the loop targets (origin/HEAD). Usually 'main'.",
+          "type": "string"
+        },
+        "git_host": {
+          "description": "Forge. v1 supports 'github' only; others are recorded but not wired.",
+          "type": "string",
+          "enum": [
+            "github",
+            "gitlab",
+            "bitbucket",
+            "other"
+          ]
+        },
+        "gh_auth": {
+          "description": "Was `gh auth status` OK at probe time. MUST be true to proceed past the GUARD.",
+          "type": "boolean"
         }
       }
     },
-
+    "stacks": {
+      "description": "One entry per detected language stack (monorepo -> multiple). via codebase-explorer + reference/probe-heuristics.md. A null command slot means none was found; pair it with a notes[] warning.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "lang",
+          "root",
+          "manifest"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "lang": {
+            "description": "Ecosystem id: python | node | typescript | go | rust | ruby | java | php | dotnet | elixir | other.",
+            "type": "string"
+          },
+          "root": {
+            "description": "Path (relative to repo root) of this stack's project root, e.g. 'src/backend'.",
+            "type": "string"
+          },
+          "manifest": {
+            "description": "The marker file that identified the stack, e.g. 'pyproject.toml', 'package.json'.",
+            "type": "string"
+          },
+          "test": {
+            "description": "Unit-test command (fast / not-live subset). null if none found.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lint": {
+            "description": "Lint command. null if none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "typecheck": {
+            "description": "Type-check command (e.g. tsc --noEmit, mypy). null if none/N-A.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "build": {
+            "description": "Build command. null if none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sources": {
+            "description": "Where each command came from (precedence audit): map of slot -> 'file:line' | CI job | 'stack-default'.",
+            "type": "object"
+          }
+        }
+      }
+    },
     "validate_cmd": {
       "description": "The composite merge-gate command, runnable by bash in a fresh worktree: ordered chain (lint -> typecheck -> test -> build) across all stacks joined with &&, OR a single repo composite (a Make target / script; never a slash-command, no model runs the gate). -> AUTOTEAM_VALIDATE_CMD. Empty string is INVALID; if no real command exists, record a placeholder AND a loud notes[] warning + a hollow_validate flag.",
       "type": "string"
     },
     "validate_cmd_source": {
       "description": "How validate_cmd was chosen: 'composite' (a single repo command) | 'chain' (assembled from stacks) | 'ci' (lifted from a CI workflow).",
-      "type": ["string", "null"],
-      "enum": ["composite", "chain", "ci", null]
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "composite",
+        "chain",
+        "ci",
+        null
+      ]
     },
-
-    "prepare_cmd": { "type": "string", "description": "What a fresh worktree needs before validate_cmd can run (npm ci, a venv, a copied test config). -> AUTOTEAM_PREPARE_CMD. Default '' (nothing)." },
-    "validate_light_cmd": { "type": "string", "description": "Quicker checks for lane 0. -> AUTOTEAM_VALIDATE_LIGHT_CMD. Default '' (same as validate_cmd)." },
-    "validate_full_cmd": { "type": "string", "description": "Heavier checks for lane 2, e.g. integration tests. -> AUTOTEAM_VALIDATE_FULL_CMD. Default '' (same as validate_cmd)." },
-    "gate_timeout_seconds": { "type": "integer", "description": "Checks slower than this are stopped: gate:unavailable, not a failure. -> AUTOTEAM_GATE_TIMEOUT. Default 3600; at least three times what validate_cmd takes." },
-    "fix_rounds": { "type": "integer", "description": "Automatic fixes of a red pull request before a person. -> AUTOTEAM_FIX_ROUNDS. Default 3, 0 = never." },
-    "review_packet": { "type": "boolean", "description": "Write a one-screen page for the person who decides on a risky change. -> AUTOTEAM_PACKET (1/0). Default true." },
-    "holdout": { "type": "boolean", "description": "Hidden acceptance scenarios, written from the issue before the work. Operator decision. -> AUTOTEAM_HOLDOUT (1/0). Default false." },
-    "holdout_cmd": { "type": "string", "description": "Read-only judge of the scenarios (stdin: scenarios, last argument: prompt). -> AUTOTEAM_HOLDOUT_CMD. Default '' (the external reviewer)." },
-    "light_paths": { "type": "array", "items": { "type": "string" }, "description": "Shell patterns (no spaces) of files so harmless that a small change to them needs no external reviewer, e.g. docs/*. Operator decision. -> AUTOTEAM_LIGHT_PATHS. Default empty." },
-    "light_max_lines": { "type": "integer", "description": "Above this, never lane 0. -> AUTOTEAM_LIGHT_MAX_LINES. Default 150." },
-
-    "health": {
-      "description": "Service health signal for the sentinel. PROBE step 5. kind:none is valid (recorded, not fabricated).",
-      "type": "object",
-      "required": ["kind"],
-      "additionalProperties": false,
-      "properties": {
-        "kind": { "description": "http (a health route) | systemd (unit active check) | docker (HEALTHCHECK) | ci (post-merge main CI green) | none.", "type": "string", "enum": ["http", "systemd", "docker", "ci", "none"] },
-        "probe_hint": { "description": "Human-readable probe basis: the URL, the unit name, or the CI query. Renders into autoteam_probe(). Empty when kind:none.", "type": "string" },
-        "healthy_patterns": { "description": "Substrings that prove health in the probe output (e.g. '\"status\":\"ok\"', '\"db\":true'). Empty for non-http kinds.", "type": "array", "items": { "type": "string" } }
-      }
+    "prepare_cmd": {
+      "type": "string",
+      "description": "What a fresh worktree needs before validate_cmd can run (npm ci, a venv, a copied test config). -> AUTOTEAM_PREPARE_CMD. Default '' (nothing)."
     },
-
-    "deploy": {
-      "description": "How a merged change is made live. PROBE step 6. -> AUTOTEAM_DEPLOY_HINT + autoteam_deploy().",
-      "type": "object",
-      "required": ["kind", "cmd"],
-      "additionalProperties": false,
-      "properties": {
-        "kind": { "description": "systemd | compose | procfile | none (a merge is live with no restart: static/lib/CI-publish).", "type": "string", "enum": ["systemd", "compose", "procfile", "none"] },
-        "cmd": { "description": "The restart/deploy command string. Empty when kind:none.", "type": "string" }
-      }
+    "validate_light_cmd": {
+      "type": "string",
+      "description": "Quicker checks for lane 0. -> AUTOTEAM_VALIDATE_LIGHT_CMD. Default '' (same as validate_cmd)."
     },
-
-    "protected_paths": {
-      "description": "Paths doers must never modify. PROBE step 8 (defaults + repo signals). -> AUTOTEAM_PROTECTED_PATHS (joined ' · '). Includes .env*, secrets, vendored/reference dirs, the repo's CLAUDE.md-equivalent, system crontab.",
+    "validate_full_cmd": {
+      "type": "string",
+      "description": "Heavier checks for lane 2, e.g. integration tests. -> AUTOTEAM_VALIDATE_FULL_CMD. Default '' (same as validate_cmd)."
+    },
+    "gate_timeout_seconds": {
+      "type": "integer",
+      "description": "Checks slower than this are stopped: gate:unavailable, not a failure. -> AUTOTEAM_GATE_TIMEOUT. Default 3600; at least three times what validate_cmd takes."
+    },
+    "fix_rounds": {
+      "type": "integer",
+      "description": "Automatic fixes of a red pull request before a person. -> AUTOTEAM_FIX_ROUNDS. Default 3, 0 = never."
+    },
+    "review_packet": {
+      "type": "boolean",
+      "description": "Write a one-screen page for the person who decides on a risky change. -> AUTOTEAM_PACKET (1/0). Default true."
+    },
+    "holdout": {
+      "type": "boolean",
+      "description": "Hidden acceptance scenarios, written from the issue before the work. Operator decision. -> AUTOTEAM_HOLDOUT (1/0). Default false."
+    },
+    "holdout_cmd": {
+      "type": "string",
+      "description": "Read-only judge of the scenarios (stdin: scenarios, last argument: prompt). -> AUTOTEAM_HOLDOUT_CMD. Default '' (the external reviewer)."
+    },
+    "light_paths": {
       "type": "array",
-      "items": { "type": "string" }
+      "items": {
+        "type": "string"
+      },
+      "description": "Shell patterns (no spaces) of files so harmless that a small change to them needs no external reviewer, e.g. docs/*. Operator decision. -> AUTOTEAM_LIGHT_PATHS. Default empty."
     },
-
+    "light_max_lines": {
+      "type": "integer",
+      "description": "Above this, never lane 0. -> AUTOTEAM_LIGHT_MAX_LINES. Default 150."
+    },
+    "health": {
+      "description": "Service health signal for the sentinel. kind:none is valid (recorded, not fabricated).",
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "description": "http (a health route) | systemd (unit active check) | docker (HEALTHCHECK) | ci (post-merge main CI green) | none.",
+          "type": "string",
+          "enum": [
+            "http",
+            "systemd",
+            "docker",
+            "ci",
+            "none"
+          ]
+        },
+        "probe_hint": {
+          "description": "Human-readable probe basis: the URL, the unit name, or the CI query. Renders into autoteam_probe(). Empty when kind:none.",
+          "type": "string"
+        },
+        "healthy_patterns": {
+          "description": "Substrings that prove health in the probe output (e.g. '\"status\":\"ok\"', '\"db\":true'). Empty for non-http kinds.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "deploy": {
+      "description": "How a merged change is made live. -> AUTOTEAM_DEPLOY_HINT + autoteam_deploy().",
+      "type": "object",
+      "required": [
+        "kind",
+        "cmd"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "description": "systemd | compose | procfile | none (a merge is live with no restart: static/lib/CI-publish).",
+          "type": "string",
+          "enum": [
+            "systemd",
+            "compose",
+            "procfile",
+            "none"
+          ]
+        },
+        "cmd": {
+          "description": "The restart/deploy command string. Empty when kind:none.",
+          "type": "string"
+        }
+      }
+    },
+    "protected_paths": {
+      "description": "Paths doers must never modify. (defaults + repo signals). -> AUTOTEAM_PROTECTED_PATHS (joined ' · '). Includes .env*, secrets, vendored/reference dirs, the repo's CLAUDE.md-equivalent, system crontab.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "worktree_prefix": {
       "description": "Prefix for per-task worktrees (../<prefix>-<n>-<slug>). Derived from the repo dir name + '-team'. -> AUTOTEAM_WORKTREE_PREFIX.",
       "type": "string"
     },
-
-    "model": { "description": "LLM for the loop. -> AUTOTEAM_MODEL. Default 'opus'.", "type": "string" },
-    "max_turns": { "description": "Per-iteration turn cap. -> AUTOTEAM_MAX_TURNS. Default 400.", "type": "integer" },
-    "cooldown_seconds": { "description": "Back-off after a genuine usage-limit BLOCK. -> AUTOTEAM_COOLDOWN_SECONDS. Default 18000 (5h).", "type": "integer" },
-    "run_timeout_seconds": { "type": "integer", "description": "One wake is stopped after this long. -> AUTOTEAM_RUN_TIMEOUT. Default 7200." },
-    "automerge": { "type": "boolean", "description": "May merge_pr.sh merge without a person? Operator decision, asked at ARM. -> AUTOTEAM_AUTOMERGE (1/0). Default false." },
-    "max_diff_lines": { "type": "integer", "description": "Larger diffs wait for a person. -> AUTOTEAM_MAX_DIFF_LINES. Default 400." },
-    "sensitive_paths": { "type": "string", "description": "Case-insensitive extended regex on changed paths that always wait for a person. -> AUTOTEAM_SENSITIVE_PATHS. Default: the one in autoteam.config.example.sh." },
-    "gate_paths": { "type": "array", "items": { "type": "string" }, "description": "Extra shell patterns (no spaces) for files that are part of the gate, e.g. a test config the validate command reads. -> AUTOTEAM_GATE_PATHS." },
-    "path_prepend": { "description": "Dir prepended to PATH under cron so local tools (codex) resolve. -> AUTOTEAM_PATH_PREPEND. Default '~/.local/bin' expanded. May be '' if none needed.", "type": "string" },
-    "k": { "description": "Max non-conflicting items dispatched per iteration. -> AUTOTEAM_K. Default 3.", "type": "integer" },
-
-    "labels": {
-      "description": "Backlog label scheme + collision analysis. INVENTORY step 4. -> AUTOTEAM_BACKLOG_LABEL / HUMAN_LABEL / PAUSE_LABEL (possibly namespaced).",
-      "type": "object",
-      "required": ["collision", "existing"],
-      "additionalProperties": false,
-      "properties": {
-        "collision": { "description": "true if the repo already uses team-auto / human-required / paused / P0-P3 with a different meaning, so a namespace is proposed.", "type": "boolean" },
-        "existing": { "description": "Labels already present in the repo (gh label list) relevant to the scheme.", "type": "array", "items": { "type": "string" } },
-        "namespace": { "description": "Proposed prefix if collision (e.g. 'autoteam:'), else null = use the defaults verbatim.", "type": ["string", "null"] },
-        "backlog": { "description": "Resolved backlog label (default 'team-auto', namespaced if collision).", "type": ["string", "null"] },
-        "human": { "description": "Resolved human-required label.", "type": ["string", "null"] },
-        "pause": { "description": "Resolved pause label.", "type": ["string", "null"] }
-      }
+    "model": {
+      "description": "LLM for the loop. -> AUTOTEAM_MODEL. Default 'opus'.",
+      "type": "string"
     },
-
-    "domains": {
-      "description": "Candidate doer domains inferred from stacks (backend | frontend | infra | docs | data). INVENTORY step 5 -> Phase 4 generates one doer adapter per domain from an archetype + stack facts.",
+    "max_turns": {
+      "description": "Per-iteration turn cap. -> AUTOTEAM_MAX_TURNS. Default 400.",
+      "type": "integer"
+    },
+    "cooldown_seconds": {
+      "description": "Back-off after a genuine usage-limit BLOCK. -> AUTOTEAM_COOLDOWN_SECONDS. Default 18000 (5h).",
+      "type": "integer"
+    },
+    "run_timeout_seconds": {
+      "type": "integer",
+      "description": "One wake is stopped after this long. -> AUTOTEAM_RUN_TIMEOUT. Default 7200."
+    },
+    "automerge": {
+      "type": "boolean",
+      "description": "May merge_pr.sh merge without a person? Operator decision, asked at ARM. -> AUTOTEAM_AUTOMERGE (1/0). Default false."
+    },
+    "max_diff_lines": {
+      "type": "integer",
+      "description": "Larger diffs wait for a person. -> AUTOTEAM_MAX_DIFF_LINES. Default 400."
+    },
+    "sensitive_paths": {
+      "type": "string",
+      "description": "Case-insensitive extended regex on changed paths that always wait for a person. -> AUTOTEAM_SENSITIVE_PATHS. Default: the one in autoteam.config.example.sh."
+    },
+    "gate_paths": {
       "type": "array",
-      "items": { "type": "string" }
+      "items": {
+        "type": "string"
+      },
+      "description": "Extra shell patterns (no spaces) for files that are part of the gate, e.g. a test config the validate command reads. -> AUTOTEAM_GATE_PATHS."
     },
-
-    "inventory": {
-      "description": "Reuse-vs-generate manifest. INVENTORY steps 1-3, compared against core/MANIFEST.md.",
+    "path_prepend": {
+      "description": "Dir prepended to PATH under cron so local tools (codex) resolve. -> AUTOTEAM_PATH_PREPEND. Default '~/.local/bin' expanded. May be '' if none needed.",
+      "type": "string"
+    },
+    "k": {
+      "description": "Max non-conflicting items dispatched per iteration. -> AUTOTEAM_K. Default 3.",
+      "type": "integer"
+    },
+    "labels": {
+      "description": "Backlog label scheme + collision analysis. -> AUTOTEAM_BACKLOG_LABEL / HUMAN_LABEL / PAUSE_LABEL (possibly namespaced).",
       "type": "object",
-      "required": ["agents_present", "agents_missing", "validator"],
+      "required": [
+        "collision",
+        "existing"
+      ],
       "additionalProperties": false,
       "properties": {
-        "agents_present": { "description": "Generic advisory agents from the manifest already in target .claude/agents/ -> reused as-is, NOT overwritten.", "type": "array", "items": { "type": "string" } },
-        "agents_missing": { "description": "Manifest generic agents absent in the target -> Phase 4 installs them from core/agents/.", "type": "array", "items": { "type": "string" } },
-        "verifiers_present": { "description": "Domain/framework-specific verifier agents already in the repo  (e.g. a framework-specific verifier) -> reused conditionally; not generated.", "type": "array", "items": { "type": "string" } },
-        "validator": {
-          "description": "The external read-only validator lane (required: per Phase 2, ARM blocks without one).",
-          "type": "object",
-          "required": ["binary", "available", "resolved_cmd"],
-          "additionalProperties": false,
-          "properties": {
-            "binary": { "description": "Validator binary, default 'codex'.", "type": "string" },
-            "available": { "description": "`command -v <binary>` succeeded. false -> a notes[] entry guides the operator (NOT a silent pass).", "type": "boolean" },
-            "resolved_cmd": { "description": "Full diff-in/VERDICT-out invocation. Default 'codex exec -s read-only'. -> AUTOTEAM_VALIDATOR_CMD.", "type": "string" }
+        "collision": {
+          "description": "true if the repo already uses team-auto / human-required / paused / P0-P3 with a different meaning, so a namespace is proposed.",
+          "type": "boolean"
+        },
+        "existing": {
+          "description": "Labels already present in the repo (gh label list) relevant to the scheme.",
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         },
-        "reusable_skills": { "description": "Existing repo skills/commands worth reusing (e.g. a composite '/validate', a '/verify'). Names or paths.", "type": "array", "items": { "type": "string" } }
+        "namespace": {
+          "description": "Proposed prefix if collision (e.g. 'autoteam:'), else null = use the defaults verbatim.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "backlog": {
+          "description": "Resolved backlog label (default 'team-auto', namespaced if collision).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "human": {
+          "description": "Resolved human-required label.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pause": {
+          "description": "Resolved pause label.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
       }
     },
-
+    "domains": {
+      "description": "Candidate doer domains inferred from stacks (backend | frontend | infra | docs | data). -> install.py generates one doer adapter per domain from an archetype + stack facts.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "inventory": {
+      "description": "What the machine and the repo already have.",
+      "type": "object",
+      "required": [
+        "validator"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "validator": {
+          "description": "The external reviewer. arm.sh refuses to start without one.",
+          "type": "object",
+          "required": [
+            "binary",
+            "available",
+            "resolved_cmd"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "binary": {
+              "description": "Validator binary, default 'codex'.",
+              "type": "string"
+            },
+            "available": {
+              "description": "`command -v <binary>` succeeded. false -> a notes[] entry guides the operator (NOT a silent pass).",
+              "type": "boolean"
+            },
+            "resolved_cmd": {
+              "description": "Full diff-in/VERDICT-out invocation. Default 'codex exec -s read-only'. -> AUTOTEAM_VALIDATOR_CMD.",
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
     "human_required_classes": {
       "description": "Change classes that NEVER auto-merge even on a green gate. -> AUTOTEAM_HUMAN_REQUIRED_CLASSES (joined ' · '). Generic default (auth / money / destructive-SQL / secrets / upstream-contract / deletions / >~400 lines) tuned by repo signals (payments dir? migrations dir?).",
       "type": "string"
     },
-
     "notes": {
       "description": "Loud, human-readable warnings + decisions surfaced during probing: null command slots, health:none, validator unavailable, label collisions, gh-auth caveats. Anything the operator must see at the confirm GATE. Never let a gap be silent.",
       "type": "array",
-      "items": { "type": "string" }
+      "items": {
+        "type": "string"
+      }
     }
   }
 }
