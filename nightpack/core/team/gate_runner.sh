@@ -318,6 +318,7 @@ merge_one() {  # pr sha
 		   else say "$(tail -1 <<< "$out")"; comment "$pr" "### Merged, but not deployed
 
 $(tail -1 <<< "$out")"; fi ;;
+		5) record "$pr" "$sha" human "approved, and a person must merge it" ;;
 		4) conclude "$pr" "$sha" red "$(sed 's/^NOT MERGED: //' <<< "$out" | tail -1)" "" ;;
 		8) set_state "$pr" gate:requested ;;
 		3|7) [ $(( $(date +%s) - $(last "$pr" 1) )) -lt 86400 ] || conclude "$pr" "$sha" human "green for a day and still not mergeable: $(tail -1 <<< "$out")" "" ;;
