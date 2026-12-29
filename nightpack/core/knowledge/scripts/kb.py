@@ -12,6 +12,7 @@ Subcommands
   drift     which concepts are older than the code they describe
   reindex   regenerate area index.md link lists + knowledge/ROUTING.md
   validate  is the bundle well-formed, and does every path and link in it resolve
+  privacy   flag likely personal data in Markdown before sharing
   stats     coverage / staleness / link topology
 
 The files follow the Open Knowledge Format conventions (one concept per markdown
@@ -1048,6 +1049,66 @@ def cmd_validate(args):
     return 0
 
 
+# Scan the raw Markdown before parsing, including log entries and generated indexes.
+PRIVACY_RULES = (
+    # git@host:owner/repo is a clone address, not a person.
+    ("email address", re.compile(r"(?<![\w.+%-])(?!git@[\w.-]+[:/][\w~])[\w.+%-]+@[\w.-]+\.[^\W\d_]{2,}")),
+    # Absolute paths only: src/home/index.ts and /users/{id} are code. Windows paths may be escaped, as in JSON.
+    ("home directory", re.compile(r"(?<![\w.~-])/(?:home|Users)/[^/\\\s]+|(?i:\b[A-Z]:[\\/]{1,2}Users[\\/]{1,2}[^/\\\s]+)")),
+)
+
+
+def cmd_privacy(args):
+    """Report locations and categories without copying matches into logs."""
+    def incomplete(_error):
+        raise KBError("privacy scan incomplete: cannot read the bundle or terms file")
+
+    terms = set()
+    findings = 0
+
+    def check(text, terms):
+        for label, pattern in PRIVACY_RULES:
+            if pattern.search(text):
+                yield label
+        if terms:
+            folded = text.casefold()
+            if any(term in folded for term in terms):
+                yield "private term"
+
+    try:
+        if args.terms:
+            with open(args.terms, encoding="utf-8-sig") as fh:
+                terms = {line.strip().casefold() for line in fh if line.strip()}
+        if os.path.islink(BUNDLE):
+            raise KBError("privacy scan incomplete: linked bundle")
+        for root, dirs, names in os.walk(BUNDLE, onerror=incomplete):
+            if any(os.path.islink(os.path.join(root, d)) for d in dirs):
+                raise KBError("privacy scan incomplete: linked directory")
+            for name in sorted(names):
+                if not name.lower().endswith(".md"):
+                    continue
+                path = os.path.join(root, name)
+                if os.path.islink(path) or not os.path.isfile(path):
+                    raise KBError("privacy scan incomplete: linked or nonregular Markdown file")
+                rel = os.path.relpath(path, BUNDLE)
+                if list(check(rel, terms)):
+                    findings += 1
+                    rel = "[redacted path]"
+                    warn("possible personal data in a Markdown path")
+                with open(path, encoding="utf-8") as fh:
+                    text = fh.read()
+                folded = text.casefold()
+                present = {term for term in terms if term in folded}   # a long list is read once per file, not per line
+                for number, line in enumerate(text.split("\n"), 1):
+                    for label in check(line, present):
+                        findings += 1
+                        warn("%s:%d: possible %s" % (rel, number, label))
+    except (OSError, UnicodeError) as exc:
+        incomplete(exc)
+    print("privacy: %d possible matches. Review personal details manually." % findings)
+    return int(bool(findings))
+
+
 # --------------------------------------------------------------------------
 # stats
 # --------------------------------------------------------------------------
@@ -1231,6 +1292,11 @@ and --fail-on-drift exits non-zero.""")
     v.add_argument("--strict", action="store_true",
                    help="treat warnings as findings")
     v.set_defaults(func=cmd_validate)
+
+    privacy = sub.add_parser("privacy", help="check Markdown for emails and home paths")
+    privacy.add_argument("--terms", metavar="FILE",
+                         help="also match private terms from a local file, one per line")
+    privacy.set_defaults(func=cmd_privacy)
 
     st = sub.add_parser("stats", help="coverage, staleness, link topology")
     st.add_argument("--json", action="store_true")
