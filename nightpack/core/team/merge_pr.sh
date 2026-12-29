@@ -86,12 +86,15 @@ flock -w "${AUTOTEAM_LOCK_WAIT:-60}" 6 || cannot "a deploy is running"
 [ -e "$MARK" ] || { echo "$PR" > "$MARK" && mine=1; } || cannot "$MARK is not writable"
 gh pr merge "$PR" --squash --match-head-commit "$SHA"; rc=$?
 # Ask GitHub, not the exit code: with a merge queue, gh succeeds and nothing is merged yet.
-AFTER="$(gh pr view "$PR" --json state,mergeCommit --jq '.state + " " + (.mergeCommit.oid // "")')"
+after() { gh pr view "$PR" --json state,mergeCommit --jq '.state + " " + (.mergeCommit.oid // "")'; }
+AFTER="$(after)"
+# A request that timed out here may still be carried out there: ask once more before believing it was not.
+[ "$rc" = 0 ] || [ "${AFTER%% *}" != OPEN ] || { sleep "${AUTOTEAM_RECHECK_WAIT:-10}"; AFTER="$(after)"; }
 [ "${AFTER%% *}" != OPEN ] || [ "$mine" = 0 ] || rm -f "$MARK"   # no answer: it may be merged, the mark stays
 [ "${AFTER%% *}" = MERGED ] || cannot "$([ "$rc" = 0 ] && echo "GitHub accepted the merge but has not done it (a merge queue?)" || echo "gh pr merge failed")"
 # Not gh's --delete-branch: it also deletes the branch, and moves the checkout, on this machine.
-git push -q --force-with-lease="refs/heads/$HEAD_NAME:$SHA" origin ":refs/heads/$HEAD_NAME" 2>/dev/null || true
-git fetch -q origin "$BRANCH"; UNDER="$(git rev-parse -q --verify "${AFTER#* }^1" 2>/dev/null)"
+git push -q --force-with-lease="refs/heads/$HEAD_NAME:$SHA" origin ":refs/heads/$HEAD_NAME" 2>/dev/null 6>&- 8>&- || true   # your hooks run here: they must not keep our locks
+git fetch -q origin "$BRANCH" 6>&- 8>&-; UNDER="$(git rev-parse -q --verify "${AFTER#* }^1" 2>/dev/null)"
 if [ "$UNDER" != "$ON" ]; then
 	echo "$PR" > "$MARK"
 	echo "MERGED PR #$PR at $SHA, but on ${UNDER:-an unknown commit}, and it was tested on $ON"; exit 9
