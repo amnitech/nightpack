@@ -13,6 +13,7 @@
 # GitHub can refuse a merge if the pull request moved, not if the base did. So the merge is checked
 # afterwards. While .team/journal/unproven exists nothing is deployed, and gate_runner.sh tests the
 # base itself. The mark is written before the merge: a crash in between leaves it there.
+# With a GitHub merge queue, the merge comes later and GitHub tests the result itself: no mark.
 #
 # What it cannot do: stop an agent that holds your gh credentials from calling `gh pr merge` by
 # itself. Turn on branch protection for that.
@@ -80,6 +81,8 @@ fi
 
 gh pr ready "$PR" >/dev/null 2>&1 || true   # fails when it is not a draft
 MARK="$TEAM/journal/unproven"; mine=0
+exec 6>"$TEAM/.deploy.lock"   # until this script ends: nobody deploys between the merge and the check
+flock -w "${AUTOTEAM_LOCK_WAIT:-60}" 6 || cannot "a deploy is running"
 [ -e "$MARK" ] || { echo "$PR" > "$MARK" && mine=1; } || cannot "$MARK is not writable"
 gh pr merge "$PR" --squash --match-head-commit "$SHA"; rc=$?
 # Ask GitHub, not the exit code: with a merge queue, gh succeeds and nothing is merged yet.

@@ -290,15 +290,27 @@ ok "$T0 exactly what was tested"                      "$(git rev-parse HEAD)" "$
 
 pr 81 src/r2.txt x; moves src/o2.txt BUG; run; run
 ok "$T0 the result is broken: said on the pull request, not deployed" "$(has_mark) $(lines "$tmp/deploys") $(said 81 'fails its checks since')" "unproven 1 1"
-run; ok "$T0 once, until the base moves"              "$(said 81 'fails its checks since') $(grep -c 'testing it' "$tmp/out")" "1 0"
+run; ok "$T0 not again at once"                       "$(grep -c 'testing it' "$tmp/out")" 0
+later() { sed -i -E "s/[0-9]+\$/1/" .team/journal/unproven.tried; }
+later; run; ok "$T0 later, in case it was the setup, and said once" "$(grep -c 'testing it' "$tmp/out") $(said 81 'fails its checks since')" "1 1"
 git fetch -q; git checkout -q -B b82 origin/trunk; git rm -q src/o2.txt; git commit -qm repair; git push -q origin b82; git checkout -q trunk; git -C "$ORIGIN" symbolic-ref refs/pull/82/head refs/heads/b82
 git push -q origin b82:trunk; run
 ok "$T0 repaired: tested again and deployed"          "$(has_mark) $(lines "$tmp/deploys")" "proven 2"
 
+config "AUTOTEAM_VALIDATE_CMD='. $tmp/during'"; pr 83 src/r3.txt x; echo true > "$tmp/during"; moves src/o3.txt fine; run --once 83
+ok "$T0 --once finishes the job"                      "$(got 83) $(has_mark) $(lines "$tmp/deploys")" "MERGED gate:green proven 3"
+proven="$(git -C "$ORIGIN" rev-parse trunk)"; moves src/o4.txt untested; echo "git -C $ORIGIN update-ref refs/heads/trunk refs/heads/other" > "$tmp/during"; echo 83 > .team/journal/unproven; git reset -q --hard HEAD~1; run
+ok "$T0 a push during the test is not deployed with it" "$(git rev-parse HEAD) $(has_mark)" "$proven proven"
+echo "echo stop > $tmp/repo/.team/PAUSE" > "$tmp/during"; echo 83 > .team/journal/unproven; run
+ok "$T0 paused during the test: not deployed"         "$(git rev-parse HEAD) $(has_mark)" "$proven unproven"
+rm .team/PAUSE; echo false > "$tmp/during"; pr 84 src/r4.txt x '.labels = []'; echo 84 > .team/journal/unproven; run
+ok "$T0 a pull request that never merged is not accused" "$(has_mark) $(said 84 'fails')" "unproven 0"
+jq 'del(.race)' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; rm .team/journal/unproven*; git pull -q --ff-only origin trunk; close 84
+
 config 'AUTOTEAM_GATE_TIMEOUT=1' 'AUTOTEAM_VALIDATE_CMD="sleep 5"'; echo 80 > .team/journal/unproven; run
 ok "$T0 no answer in time is not a pass, and blames nobody" "$(has_mark) $(cut -d' ' -f2 .team/journal/unproven.tried) $(said 80 'fails its checks since')" "unproven unavailable 0"
 run; ok "$T0 it does not try again at once"           "$(grep -c 'testing it' "$tmp/out")" 0
-sed -i -E "s/[0-9]+\$/1/" .team/journal/unproven.tried; run; ok "$T0 but an hour later" "$(grep -c 'testing it' "$tmp/out")" 1
+later; run; ok "$T0 but later it does" "$(grep -c 'testing it' "$tmp/out")" 1
 ok "$T0 and its worktree is gone"                     "$(git worktree list | wc -l | tr -d ' ')" 1
 }
 configs() {

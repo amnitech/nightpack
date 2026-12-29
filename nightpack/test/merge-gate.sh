@@ -22,7 +22,7 @@ case "$*" in
 esac
 GH
 chmod +x "$tmp/bin/gh"; export PATH="$tmp/bin:$PATH"
-failed=0 MARK=.team/journal/unproven
+export AUTOTEAM_LOCK_WAIT=1; failed=0 MARK=.team/journal/unproven
 setup() {  # a new branch, every fact green
 	git checkout -q trunk; git checkout -q -B work
 	AUTO=1 MAY_TRY=0 APPROVED=1 TESTED="$(git rev-parse trunk)"; export LABELS=x CHECKS="" TARGET=trunk STATE_AFTER=MERGED MERGE_RC=0 MERGED_ON="$TESTED" MARKED=0; rm -f "$MARK"
@@ -60,6 +60,11 @@ setup; echo d5 >> app.py; APPROVED=light;            check "code cannot pass as 
 setup; mkdir -p docs; echo x > docs/a.md; APPROVED=light; check "a light change can" 0
 setup; mkdir -p docs; ln -s /etc/hosts docs/b.md; APPROVED=light; check "a symlink is not a document" 3
 setup; echo d6 >> app.py; LABELS=human;              check "the human label is obeyed" 5
+setup; echo j1 >> app.py; git commit -q --allow-empty -m moved; MERGED_ON="$(git rev-parse HEAD)" MAY_TRY=1 MARKED=1; check "the base moved during the merge: said, and marked" 9
+setup; echo j2 >> app.py; MERGED_ON="" MAY_TRY=1 MARKED=1; check "GitHub does not say on what it merged: the same" 9
+setup; echo j3 >> app.py; STATE_AFTER="" MAY_TRY=1 MARKED=1; check "GitHub does not say if it merged: marked" 3
+setup; echo j4 >> app.py; echo 6 > "$MARK"; MARKED=1; check "an earlier mark survives a good merge" 0
+setup; echo j5 >> app.py; exec 5>.team/.deploy.lock; flock 5; check "not while a deploy is running" 3; exec 5>&-
 setup; echo d8 >> app.py; LABELS=Human;             check "whatever its case" 5
 setup; echo d7 >> app.py; LABELS=paused;             check "so is the pause label" 6
 setup; mkdir -p .github; echo x > .github/ci.yml;    check "a change to the gate goes to a person" 5
@@ -76,10 +81,6 @@ setup; echo '*.py -diff' > .gitattributes; seq 500 > big.py; check "even if .git
 setup; echo g >> app.py; MERGE_RC=1 STATE_AFTER=OPEN; check "a failed merge is not reported as merged" 3
 setup; echo h >> app.py; MERGE_RC=1; check "merged, whatever gh says: merged" 0
 setup; echo h2 >> app.py; STATE_AFTER=OPEN; MAY_TRY=1; check "accepted by a merge queue: not merged yet" 3
-setup; echo j1 >> app.py; git commit -q --allow-empty -m moved; MERGED_ON="$(git rev-parse HEAD)" MAY_TRY=1 MARKED=1; check "the base moved during the merge: said, and marked" 9
-setup; echo j2 >> app.py; MERGED_ON="" MAY_TRY=1 MARKED=1; check "GitHub does not say on what it merged: the same" 9
-setup; echo j3 >> app.py; STATE_AFTER="" MAY_TRY=1 MARKED=1; check "GitHub does not say if it merged: marked" 3
-setup; echo j4 >> app.py; echo 6 > "$MARK"; MARKED=1; check "an earlier mark survives a good merge" 0
 for f in AGENTS.override.md docs/CLAUDE.local.md .codex/config.toml .mcp.json; do
 setup; mkdir -p docs .codex; echo x > "$f";          check "what instructs an agent goes to a person: $f" 5
 done

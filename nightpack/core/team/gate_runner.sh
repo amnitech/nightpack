@@ -57,7 +57,7 @@ case "${1:-}" in
 	--once) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "usage: gate_runner.sh --once <pr>" >&2; exit 2; }
 	        ensure_labels
 	        exec 8>"$TEAM/.gate.lock"; flock -n 8 || { say "a gate is already running, try again later"; exit 1; }
-	        gate_one "$2" ;;
+	        gate_one "$2"; rc=$?; prove_base; exit "$rc" ;;
 	*)      echo "usage: gate_runner.sh [--once <pr> | --status | --times]" >&2; exit 2 ;;
 esac
 }
@@ -179,13 +179,13 @@ gate_pass() {
 
 # ── A pull request was merged on a base that had just moved: is the result any good? ────────────
 prove_base() {
-	local mark="$J/unproven" pr round=0 sha base_sha tree_sha cmd rc=unavailable was result when out LOG="$J/gates/base-proof.log"
+	local mark="$J/unproven" pr round=0 sha base_sha tree_sha cmd rc=unavailable was result when out said=0 LOG="$J/gates/base-proof.log"
 	[ -e "$mark" ] || return 0
 	pr="$(cat "$mark")"; git fetch -q origin "$B" && base_sha="$(git rev-parse "origin/$B")" || return 0
 	read -r was result when < <(cat "$mark.tried" 2>/dev/null)
-	if [ "${was:-}" = "$base_sha" ]; then   # red: only a new commit can change that. Could not run: once an hour
-		[ "$result" != red ] && [ $(( $(now) - when )) -ge 3600 ] || return 0
-	fi
+	# Red is asked again too: the setup command may have failed on a registry that was down.
+	[ "${was:-}" != "$base_sha" ] || [ $(( $(now) - when )) -ge 7200 ] || return 0
+	[ "${was:-} ${result:-}" != "$base_sha red" ] || said=1
 	sha="$base_sha"; tree_sha="$(git rev-parse "$base_sha^{tree}")"; cmd="${AUTOTEAM_VALIDATE_FULL_CMD:-$AUTOTEAM_VALIDATE_CMD}"
 	say "$B is unproven since #$pr merged, testing it at ${base_sha:0:12}"; : > "$LOG"
 	if new_tree "$TREES-gate-base" "$base_sha" >>"$LOG"; then checks "$TREES-gate-base" "$cmd" proof; rc=$?; fi
@@ -193,14 +193,17 @@ prove_base() {
 	case "$rc" in 0) result=green ;; unavailable|124|137) result=unavailable ;; *) result=red ;; esac
 	say "$B at ${base_sha:0:12}: $result"
 	if [ "$result" = green ]; then
-		rm -f "$mark" "$mark.tried"
-		out="$("$HERE/deploy.sh" 2>&1 8>&-)" || comment "$pr" "### Merged, but not deployed
+		# It lifts the hold itself, under its own lock. Still held: paused, or a deploy is running. Next pass.
+		out="$("$HERE/deploy.sh" "$base_sha" 2>&1 8>&-)" || [ -e "$mark" ] || comment "$pr" "### Merged, but not deployed
 
 $(tail -1 <<< "$out")"
 		say "$(tail -1 <<< "$out")"; return
 	fi
 	echo "$base_sha $result $(now)" > "$mark.tried"
-	[ "$result" != red ] || comment "$pr" "### \`$B\` fails its checks since this was merged
+	[ "$result" = red ] && [ "$said" = 0 ] || return 0
+	# The mark is older than the merge: after a crash, there may have been none to talk about.
+	[ "$(gh pr view "$pr" --json state --jq .state)" = MERGED ] || return 0
+	comment "$pr" "### \`$B\` fails its checks since this was merged
 
 \`$B\` moved between the test and the merge, so this exact result had never been tested. It has been now, at \`${base_sha:0:12}\`, and \`$cmd\` fails. This change may not be the one at fault.
 Next: a person repairs \`$B\`. Nothing is deployed until it passes.
