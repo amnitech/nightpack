@@ -67,11 +67,12 @@ elif cmd == ["pr", "comment"]:
 elif cmd == ["pr", "merge"]:
     pr = state["prs"][args[2]]
     if opt("--match-head-commit") != view(args[2])["headRefOid"]: sys.exit(1)
+    if state.get("race"): git("update-ref", "refs/heads/" + pr["baseRefName"], "refs/heads/" + state.pop("race"))   # someone pushes just before
     base, head = "refs/heads/" + pr["baseRefName"], "refs/heads/" + pr["headRefName"]
     tree = git("merge-tree", "--write-tree", base, head).split("\n")[0]
     git("update-ref", base, git("-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", tree, "-p", base, "-m", "merge #" + args[2]))
     pr["headRefOid"] = git("rev-parse", head); "--delete-branch" in args and git("update-ref", "-d", head)
-    pr["state"] = "MERGED"; save()
+    pr["mergeCommit"] = {"oid": git("rev-parse", base)}; pr["state"] = "MERGED"; save()
 elif cmd == ["issue", "list"]:
     answer([{"number": int(n), "labels": [{"name": l} for l in i.get("labels", [])], "stateReason": i.get("stateReason", "")} for n, i in state.get("issues", {}).items() if opt("--label") in i.get("labels", []) and i.get("state") != "CLOSED"])
 elif cmd == ["issue", "close"]:

@@ -11,6 +11,7 @@ cd "$AUTOTEAM_REPO" || exit 1
 B="${AUTOTEAM_BASE_BRANCH:-main}"
 exec 6>"$AUTOTEAM_REPO/.team/.deploy.lock"
 flock -w 600 6 || { echo "DEPLOY SKIPPED: another deploy is still running"; exit 1; }
+[ ! -e "$AUTOTEAM_REPO/.team/journal/unproven" ] || { echo "DEPLOY HELD: $B holds a merge that was never tested as it is now. The gate tests it, then deploys"; exit 1; }
 git fetch origin --quiet || { echo "DEPLOY SKIPPED: git fetch failed"; exit 1; }
 git merge-base --is-ancestor "origin/$B" "$B" 2>/dev/null && exit 0
 git merge-base --is-ancestor "$B" "origin/$B" 2>/dev/null || { echo "DEPLOY SKIPPED: local $B cannot fast-forward to origin/$B, reconcile it by hand"; exit 1; }
