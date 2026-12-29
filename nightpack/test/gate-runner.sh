@@ -282,6 +282,12 @@ config 'AUTOTEAM_FIX_ROUNDS=0'; pr 22 src/r.txt BUG; run
 ok "fixing off: red goes straight to a person"        "$(got 22) $(lines "$tmp/fixes")" "OPEN gate:changes-required,human-required 0"
 config 'AUTOTEAM_GATE_TIMEOUT=1' 'AUTOTEAM_PREPARE_CMD="sleep 5"'; pr 23 src/s.txt x; run
 ok "checks that never end: unavailable"               "$(got 23)" "OPEN gate:unavailable"
+config 'AUTOTEAM_GATE_TIMEOUT=1' 'AUTOTEAM_VALIDATE_CMD="test ! -e src/fast-red.txt && sleep 5"'; pr 29 src/fast-red.txt x; run
+ok "red here, endless on the base: nobody is blamed"  "$(got 29) $(lines "$tmp/fixes") $(cut -f3 .team/journal/gates/29.tsv) $(said 29 'did not finish')" "OPEN gate:unavailable 0 unavailable 1"
+ok "and its worktree is gone"                         "$(git worktree list | wc -l | tr -d ' ')" 1
+for _ in 1 2 3; do age 29 8000; run; done
+ok "three retries, then a person"                     "$(got 29) $(cut -f3 .team/journal/gates/29.tsv | sort | uniq -c | tr -s ' ')" "OPEN gate:unavailable,human-required  4 unavailable"
+close 29
 config 'AUTOTEAM_PREPARE_CMD="echo ready > prepared"' 'AUTOTEAM_VALIDATE_CMD="test -f prepared"' 'AUTOTEAM_VALIDATE_FULL_CMD="false"'; pr 24 src/t.txt x; run
 ok "the setup command runs before the checks"         "$(got 24)" "MERGED gate:green"
 }
