@@ -80,6 +80,10 @@ elif cmd == ["repo", "view"]:
     answer({"defaultBranchRef": {"name": state.get("default", "trunk")}})
 elif cmd == ["issue", "view"]:
     answer(dict({"comments": []}, **state["issues"][args[2]]))
+elif cmd[0] == "api":
+    n = [a for a in args if a.startswith("repos/")][0].split("/issues/")[1].split("/")[0]
+    if state["prs"][n].get("no_events"): sys.exit(1)
+    answer([{"event": "unlabeled" if l[0] == "-" else "labeled", "label": {"name": l.lstrip("-")}, "created_at": t} for l, t in state["prs"][n].get("events", [])] + [{"event": "renamed"}])
 elif cmd == ["label", "create"]:
     state["no_label"] = [l for l in state.get("no_label", []) if l != args[2]]; save()
 elif cmd == ["pr", "ready"]:

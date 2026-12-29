@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # gate-runner.sh — does a pull request get the verdict it deserves, and only that one?
 # Hermetic: a scratch repo, a fake `gh` with real state, stub reviewer and stub fixer. Needs jq.
-# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake]   (default: all, in parallel)
+# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times]   (default: all, in parallel)
 set -uo pipefail
-GROUPS_="verdicts limits waits config packet hidden wake"
+GROUPS_="verdicts limits waits config packet hidden wake times"
 if [ $# = 0 ]; then
 	out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT; rc=0
 	for g in $GROUPS_; do bash "$0" "$g" > "$out/$g" 2>&1 & eval "pid_$g=$!"; done
@@ -247,6 +247,33 @@ edit 50 '.state = "MERGED" | .body = "Closes #61, closes #62"'; jq '.default = "
 ok "wake: merged elsewhere than the default branch: closed, not redone" "$(wakes) $(grep -c 'WAITING: 62$' "$tmp/out") $(jq -r '.issues["61"].state' "$GH_STATE")" "1 1 CLOSED"
 ok "wake: GitHub down is not an empty backlog"        "$(GH_DOWN=1 wakes) $(grep -c 'cannot read' "$tmp/out")" "0 1"
 }
+times() {
+stages() { awk -F'\t' -v p="$1" '$2 == p {print $7 ":" $9}' .team/journal/stages.tsv | paste -sd' ' -; }
+field() { awk -F'\t' -v p="$1" -v s="$2" -v f="$3" '$2 == p && $7 == s {print $f}' .team/journal/stages.tsv | tail -1; }
+ok "times: nothing yet"                               "$(bash .team/gate_runner.sh --times)" "nothing measured yet"
+base="$(git -C "$ORIGIN" rev-parse trunk)"; long="$(date -u -d '-100 minutes' +%FT%TZ)"; short="$(date -u -d '-10 minutes' +%FT%TZ)"
+pr 70 src/t1.txt x ".statusCheckRollup = [{context: \"ci\", state: \"PENDING\"}] | .events = [[\"gate:requested\", \"$long\"], [\"gate:running\", \"$long\"], [\"Gate:requested\", \"$short\"], [\"other\", \"$long\"]]"; run
+ok "times: every stage once, with how it ended"       "$(stages 70)" "wait:0 merge:0 tests:0 review:0 round:green"
+w="$(field 70 wait 8)"; ok "times: waiting counts from the last request" "$([ "$w" -ge 599 ] && [ "$w" -lt 700 ]; echo $?)" 0
+ok "times: which base, and which exact files were tested" "$(field 70 tests 5) $(field 70 tests 6)" "$base $(git -C "$ORIGIN" rev-parse "$(git -C "$ORIGIN" merge-tree --write-tree trunk b70)")"
+git fetch -q; git merge -q --ff-only origin/trunk; git commit -q --allow-empty -m elsewhere; git push -q origin trunk; edit 70 '.statusCheckRollup = [] | .no_events = true'; run
+ok "times: the base moved: a second test, no second review" "$(got 70) $(stages 70 | cut -d' ' -f6-)" "MERGED gate:green merge:0 tests:0 round:green"
+ok "times: GitHub does not say when: no wait is invented" "$(stages 70 | grep -o wait | wc -l | tr -d ' ')" 1
+awk -F'\t' -v OFS='\t' '$7 == "tests" {$8 = ++n * 10} 1' .team/journal/stages.tsv > "$tmp/s" && mv "$tmp/s" .team/journal/stages.tsv
+bash .team/gate_runner.sh --times > "$tmp/out"
+ok "times: the summary"                               "$(grep '^tests  ' "$tmp/out" | tr -s ' ') $(grep -c 'the base moved: 66%' "$tmp/out")" "tests 2 10s 20s 30s 1"
+ok "times: a review read the change alone, not the merge" "$(field 70 review 6)" "$(git rev-parse "$(field 70 review 4)^{tree}")"
+config 'AUTOTEAM_PREPARE_CMD="false | cat"' 'AUTOTEAM_VALIDATE_CMD="[ \${PIPESTATUS[0]} = 0 ] && [ ! -e src/t2.txt ]"'; pr 71 src/t2.txt x; run
+ok "times: the checks still see how the setup ended"  "$(stages 71)" "merge:0 tests:1 base-tests:1 round:base-red"
+ok "times: the base's own files are named"            "$(field 71 base-tests 6)" "$(git -C "$ORIGIN" rev-parse 'trunk^{tree}')"
+close 71; config
+pr 72 app.txt mine ".events = [[\"gate:requested\", \"$long\"], [\"-gate:requested\", \"$short\"]]"; git fetch -q; git merge -q --ff-only origin/trunk; echo theirs >> app.txt; git commit -qam theirs; git push -q origin trunk; echo true > "$tmp/fixer"; run --once 72
+ok "times: an old request is not a wait, a conflict is timed" "$(stages 72)" "merge:1 round:red"
+printf '1\t80\t1\ts\tA\tt\ttests\t10\t124\n1\t80\t1\ts\t-\t-\tround\t10\tunavailable\n1\t80\t2\ts\tB\tt\ttests\t10\t0\n1\t80\t2\ts\t-\t-\tround\t10\tgreen\n1\t81\t1\ts\tC\tt\ttests\t10\t0\n' > .team/journal/stages.tsv
+ok "times: a retry after a timeout is not the base's fault" "$(bash .team/gate_runner.sh --times | grep -c 'moved: 0%')" 1
+close 72; config; rm .team/journal/stages.tsv; mkdir .team/journal/stages.tsv; pr 73 src/t4.txt x; run
+ok "times: a clock that cannot write changes no verdict" "$(got 73)" "MERGED gate:green"
+}
 configs() {
 git fetch -q; git merge -q --ff-only origin/trunk; mkdir -p src; echo BUG > src/base.txt; git add -f src; git commit -qm "break trunk"; git push -q origin trunk
 pr 17 src/m.txt x; run
@@ -291,5 +318,5 @@ close 29
 config 'AUTOTEAM_PREPARE_CMD="echo ready > prepared"' 'AUTOTEAM_VALIDATE_CMD="test -f prepared"' 'AUTOTEAM_VALIDATE_FULL_CMD="false"'; pr 24 src/t.txt x; run
 ok "the setup command runs before the checks"         "$(got 24)" "MERGED gate:green"
 }
-case "$1" in verdicts|limits|waits|packet|hidden|wake) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
+case "$1" in verdicts|limits|waits|packet|hidden|wake|times) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
 exit "$failed"
