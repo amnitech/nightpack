@@ -84,6 +84,10 @@ in place and adds a cron line if a new one is needed.
 Or `/nightpack update`. Files you never touched are updated. Files you edited are kept, and named. Your settings
 are kept; new ones are added with their defaults. Read the top of the [changelog](../CHANGELOG.md) first.
 
+**No reminder after an edit?** Older versions could skip the hook when a permission in `.claude/settings.json`
+named its script, and still record it as installed. An update now says so. To add the hook, delete the
+top-level `"hook"` entry from `.nightpack.json` and run `install.py` again. A hook you removed on purpose stays removed.
+
 ## Remove
 
 ```bash

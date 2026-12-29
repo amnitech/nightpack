@@ -206,6 +206,35 @@ def project_map(f):
 
 # ── Writing ─────────────────────────────────────────────────────────────────────────────────────────
 
+EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+HOOK = 'bash "$CLAUDE_PROJECT_DIR/scripts/knowledge/hook_post_edit.sh"'
+
+
+def has_edit_hook(groups):
+    """Is our command already run after every kind of edit? Raises on settings that Claude Code would not accept."""
+    def plain(command):
+        return command.replace("${CLAUDE_PROJECT_DIR}", "$CLAUDE_PROJECT_DIR").replace('"', "")
+
+    def covers(matcher):
+        if matcher in ("", "*"):
+            return True
+        try:
+            return all(re.fullmatch(matcher, tool) for tool in EDIT_TOOLS)
+        except re.error:
+            return False
+
+    if not isinstance(groups, list):
+        raise ValueError("PostToolUse is not a list")
+    found = False
+    for group in groups:
+        if not isinstance(group, dict) or not isinstance(group.get("hooks"), list) \
+                or not all(isinstance(hook, dict) for hook in group["hooks"]):
+            raise ValueError("PostToolUse holds an entry without a list of hooks")
+        found = found or covers(group.get("matcher", "")) and any(
+            hook.get("type") == "command" and plain(hook.get("command", "")) == plain(HOOK) for hook in group["hooks"])
+    return found
+
+
 class Installer:
     def __init__(self, repo, dry, theirs):
         self.repo, self.dry, self.theirs, self.rc = repo, dry, theirs, 0
@@ -402,20 +431,22 @@ class Installer:
         self.put_tree(os.path.join(CORE, "knowledge", "scripts"), "scripts/knowledge")
         if fresh and not self.lock.get("bundle"):   # removed since: it stays removed
             self.new_bundle()
-        if self.lock.get("hook"):
-            return   # if it is gone, you removed it
         rel = ".claude/settings.json"
         try:
             data = json.loads(read(self.at(rel))) if os.path.exists(self.at(rel)) else {}
-            if "hook_post_edit.sh" in json.dumps(data):
-                self.lock["hook"] = True
-                return
-            data.setdefault("hooks", {}).setdefault("PostToolUse", []).append({
-                "matcher": "Edit|Write|MultiEdit|NotebookEdit",
-                "hooks": [{"type": "command", "timeout": 15, "command": 'bash "$CLAUDE_PROJECT_DIR/scripts/knowledge/hook_post_edit.sh"'}]})
-        except (ValueError, AttributeError, OSError) as exc:
-            self.problem("%s was left as it is (%s). Add the hook by hand: scripts/knowledge/hook_post_edit.sh, PostToolUse, Edit|Write|MultiEdit|NotebookEdit" % (rel, exc))
+            groups = data.setdefault("hooks", {}).setdefault("PostToolUse", [])
+            present = has_edit_hook(groups)
+        except (ValueError, AttributeError, TypeError, OSError) as exc:
+            if not self.lock.get("hook"):
+                self.problem("%s was left as it is (%s). Add the hook by hand: scripts/knowledge/hook_post_edit.sh, PostToolUse, %s" % (rel, exc, "|".join(EDIT_TOOLS)))
             return
+        if present:
+            self.lock["hook"] = True
+            return
+        if self.lock.get("hook"):   # it is gone, so you removed it, or an older version never added it
+            print('  left out: the hook that shows what is written about an edited file. To add it, delete "hook" from %s and run this again' % LOCK)
+            return
+        groups.append({"matcher": "|".join(EDIT_TOOLS), "hooks": [{"type": "command", "timeout": 15, "command": HOOK}]})
         if self.write(rel, (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")):
             self.did("~", rel + " (one hook)")
             self.lock["hook"] = True
