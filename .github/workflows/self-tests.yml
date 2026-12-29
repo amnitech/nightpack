@@ -16,3 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash nightpack/test/${{ matrix.script }}.sh
+  tools:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash nightpack/test/campaign-preview.sh
