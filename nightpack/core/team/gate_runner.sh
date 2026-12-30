@@ -325,7 +325,7 @@ gate_one() {  # pr
 }
 
 judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
-	local pr="$1" sha="$2" review="$3" out rc tree="$TREES-gate-$1" base_sha tree_sha t0 cmd merged own="" f HOLDOUT=""
+	local pr="$1" sha="$2" review="$3" out rc tree="$TREES-gate-$1" base_sha tree_sha t0 cmd merged own="" read f HOLDOUT=""
 	result=unavailable note=""; t0="$(now)"
 	git fetch -q origin "$B" "pull/$pr/head" || { note="git fetch failed"; return; }
 	base_sha="$(git rev-parse "origin/$B")"
@@ -376,7 +376,7 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 			if git cat-file -e "$base_sha:$f" 2>/dev/null; then git -C "$tree" checkout -q "$base_sha" -- "$f"; else rm -rf "${tree:?}/$f"; fi || { note="could not restore $f"; return; }
 		done <<< "$own"
 		checks "$tree" "$cmd" old-checks; rc=$?
-		[ "$rc" != 0 ] || [ ! -f "$tree/scripts/knowledge/kb_gate.sh" ] || { checks "$tree" "bash scripts/knowledge/kb_gate.sh $base_sha" old-checks; rc=$?; }
+		[ "$rc" != 0 ] || [ ! -f "$tree/scripts/knowledge/kb_gate.sh" ] || { kb_check "$tree" "$base_sha"; rc=$?; }
 		new_tree "$tree" "$merged" >>"$LOG" || { note="could not create a worktree"; return; }
 		case "$rc" in
 			0) ;;
@@ -386,7 +386,7 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 	fi
 	if [ -f "$tree/scripts/knowledge/kb_gate.sh" ]; then
 		t0="$(now)"
-		( cd "$tree" && env -u GH_TOKEN -u GITHUB_TOKEN timeout -k 10 300 bash scripts/knowledge/kb_gate.sh "origin/$B" ) >>"$LOG" 2>&1 </dev/null 8>&-; rc=$?
+		kb_check "$tree" "origin/$B"; rc=$?
 		timed knowledge "$t0" "$rc"
 		case "$rc" in
 			0) ;;
@@ -395,17 +395,19 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 		esac
 	fi
 
+	# What the reviewer reads: the change as it lands on this base, wherever a rename there has carried it.
+	read="$(git diff --no-ext-diff --no-textconv --text "$base_sha" "$merged" | git patch-id --stable | cut -d' ' -f1) $(paste -sd' ' - <<< "$own")"
 	if [ "$LANE" = 0 ]; then
 		echo "light lane" > "$J/approvals/$sha"
 	elif [ -e "$J/tested/$sha" ] && [ -e "$J/approvals/$sha" ] && ! grep -qx "light lane" "$J/approvals/$sha" \
-		&& [ "$own" = "$(cat "$J/approvals/$sha.own" 2>/dev/null)" ]; then   # the reviewer was asked about these very checks
+		&& [ "$read" = "$(cat "$J/approvals/$sha.read" 2>/dev/null)" ]; then   # the same change, and the same question asked about it
 		echo "=== already approved at this commit, only the base moved" >> "$LOG"
 	else
 		git -C "$tree" checkout -q -f --detach "$sha" >>"$LOG" 2>&1 || { note="git checkout failed"; return; }
 		t0="$(now)"
 		( cd "$tree" && timeout -k 60 "${AUTOTEAM_REVIEW_TIMEOUT:-1800}" "$HERE/codex_review.sh" --base "origin/$B" --result "$merged" --out "$review" ) >>"$LOG" 2>&1 8>&-; rc=$?
 		tree_sha="$(git rev-parse "$sha^{tree}")" timed review "$t0" "$rc"
-		if [ "$rc" = 0 ]; then if [ -n "$own" ]; then echo "$own" > "$J/approvals/$sha.own"; else rm -f "$J/approvals/$sha.own"; fi; fi
+		[ "$rc" != 0 ] || echo "$read" > "$J/approvals/$sha.read"
 		case "$rc" in
 			0) ;;
 			1) result=red note="the external reviewer asks for changes"; return ;;
@@ -433,6 +435,10 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 	fi
 	echo "$merged" > "$J/tested/$sha.merged" && echo "$base_sha" > "$J/tested/$sha" || { note="cannot write to $J"; return; }
 	result=green note="tested on top of \`$B\` at ${base_sha:0:12}$HOLDOUT"
+}
+
+kb_check() {  # worktree, base
+	( cd "$1" && env -u GH_TOKEN -u GITHUB_TOKEN timeout -k 10 300 bash scripts/knowledge/kb_gate.sh "$2" ) >>"$LOG" 2>&1 </dev/null 8>&-
 }
 
 holdout() {  # pr sha merged-commit -> 0 to go on; else sets result and note. Its report never reaches the log a fixer reads.

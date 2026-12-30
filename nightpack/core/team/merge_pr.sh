@@ -101,6 +101,10 @@ git fetch -q origin "$BRANCH" 6>&- 8>&-; UNDER="$(git rev-parse -q --verify "${A
 # The same base is not enough: somebody may have pushed, then merged by hand, while GitHub refused ours.
 if [ "$UNDER" != "$ON" ] || [ "$(git rev-parse -q --verify "${AFTER#* }^{tree}")" != "$(git rev-parse "$RESULT^{tree}")" ]; then
 	echo "$PR" > "$MARK"
+	# Tests can prove the code again. They cannot stand in for the person who should have seen this one.
+	if git -c core.quotePath=false diff --name-only --no-renames "${AFTER#* }^1" "${AFTER#* }" 2>/dev/null | grep -qiE '^"|^\.team/' && [ "$LANE_OUT" = "${LANE_OUT/.team\//}" ]; then
+		echo "#$PR changed .team/ because $BRANCH moved during its merge. Read that change, then delete this file" > "$TEAM/PAUSE"
+	fi
 	echo "MERGED PR #$PR at $SHA, but the result is not the one that was tested (on ${UNDER:-an unknown commit}, tested on $ON)"; exit 9
 fi
 [ "$mine" = 0 ] || rm -f "$MARK"

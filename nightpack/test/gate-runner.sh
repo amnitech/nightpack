@@ -424,7 +424,7 @@ ok "$T0 and its worktree is gone"                     "$(git worktree list | wc 
 alone() {
 T0='all:'
 all() { config 'AUTOTEAM_AUTOMERGE=all' 'AUTOTEAM_MORNING=1' 'AUTOTEAM_NIGHTLY_CMD="! grep -rq LEAK src 2>/dev/null"' 'AUTOTEAM_NIGHT_AT=00:00' "$@"; }
-cp "$tmp/bin/reviewer" "$tmp/reviewer"; sed -i 's/^echo x/printf "%s" "${@: -1}" > "$T\/prompt"; echo x/' "$tmp/bin/reviewer"
+cp "$tmp/bin/reviewer" "$tmp/reviewer"; sed -i 's/^echo x/printf "%s" "${@: -1}" > "$T\/prompt"; cat > "$T\/diff"; echo x/; s/SMELL.;/& <<< "$(cat "$T\/diff")";/; s/;; *<<</ <<</; s/SMELL.; <<</SMELL'"'"' <<</' "$tmp/bin/reviewer"
 all; pr 101 src/auth/a.txt x; run
 ok "$T0 a sensitive change is reviewed, then merges"  "$(got 101) $(lines "$tmp/reviews")" "MERGED gate:green 1"
 ok "$T0 the reviewer is not asked about checks it does not touch" "$(grep -c 'edits what checks' "$tmp/prompt")" 0
@@ -450,6 +450,15 @@ seq 40 > src/helper.sh; git add -f src/helper.sh; git commit -qm helper; git pus
 git mv src/helper.sh .team/helper.sh 2>/dev/null || { cp src/helper.sh .team/; git rm -qf src/helper.sh; git add -f .team/helper.sh; }; git commit -qm "move it"; git push -q origin trunk; run
 ok "$T0 an edit that git carries into .team/: a person" "$(got 109)" "OPEN human-required"
 close 109
+all 'AUTOTEAM_PREPARE_CMD="mkdir build"'; seq 40 > src/h2.sh; git add -f src/h2.sh; git commit -qm h2; git push -q origin trunk; pr 113 src/h2.sh "carried"
+git fetch -q; git checkout -q -B race origin/trunk; mv src/h2.sh .team/h2.sh; git add -f -A src/h2.sh .team/h2.sh; git commit -qm "move it"; git push -q -f origin race; git checkout -q trunk; jq '.race = "race"' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; run
+ok "$T0 carried into .team/ in the last second: everything stops" "$(got 113) $(grep -c 'changed .team/' .team/PAUSE)" "MERGED gate:green 1"
+rm -f .team/PAUSE; run; git pull -q --ff-only origin trunk
+mkdir -p notes scripts/knowledge; seq 40 > notes/ex.txt; echo 'true' > scripts/knowledge/kb_gate.sh; git add -f notes scripts; git commit -qm notes; git push -q origin trunk; pr 114 notes/ex.txt "carried" '.statusCheckRollup = [{context: "ci", state: "PENDING"}]'; run
+git mv notes/ex.txt src/ex.txt; git commit -qm "now code"; git push -q origin trunk; edit 114 '.statusCheckRollup = []'; run
+ok "$T0 approved as a note, now code: read again, where it lands" "$(got 114) $(lines "$tmp/reviews") $(grep -c '^+++ b/src/ex.txt' "$tmp/diff")" "MERGED gate:green 1 1"
+pr 115 scripts/check.sh "[ \$? = 0 ]"; run
+ok "$T0 the setup command runs once in each worktree" "$(got 115)" "MERGED gate:green"
 config 'AUTOTEAM_VALIDATE_CMD="exec bash scripts/check.sh"' 'AUTOTEAM_GATE_PATHS=""'; pr 110 tools/t.sh "x" '.statusCheckRollup = [{context: "ci", state: "PENDING"}]'; run
 all 'AUTOTEAM_VALIDATE_CMD="exec bash scripts/check.sh"' 'AUTOTEAM_GATE_PATHS="tools/*"'; edit 110 '.statusCheckRollup = []'; run
 ok "$T0 approved before its file became a check: reviewed again" "$(got 110) $(lines "$tmp/reviews") $(grep -c '^tools/t.sh' "$tmp/prompt")" "MERGED gate:green 1 1"

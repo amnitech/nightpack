@@ -18,7 +18,7 @@
 #
 # Usage:
 #   .team/codex_review.sh [--base <branch>] [--out <file>] [--result <commit>]
-#   --result: the merge of the branch and the base. Which gate files it changes is read there.
+#   --result: the merge of the branch and the base. That is what the reviewer reads.
 #
 # stdout IS the review; stderr is only a log. Codex prints its answer on stdout
 # and its transcript, our prompt included, on stderr. The two are never mixed.
@@ -106,7 +106,7 @@ fi
 # Read the diff with no attributes at all (the empty tree), so no .gitattributes can turn a text
 # file into "Binary files differ" and hide it. Before git 2.41 that option does not exist: --text
 # shows everything, real binaries included.
-git_diff() { git "$@" --no-ext-diff --no-textconv "${BASE}...${HEAD_SHA}"; }
+git_diff() { git "$@" --no-ext-diff --no-textconv "${BASE}...${RESULT:-$HEAD_SHA}"; }
 NO_ATTRS="$(git hash-object -w -t tree /dev/null)"
 if git --attr-source="$NO_ATTRS" rev-parse HEAD >/dev/null 2>&1; then
 	DIFF="$(git_diff --attr-source="$NO_ATTRS" diff)"
