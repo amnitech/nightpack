@@ -29,6 +29,10 @@ AUTOTEAM_PREPARE_CMD=""                           # what a fresh worktree lacks,
 AUTOTEAM_VALIDATE_CMD="<validate cmd>"            # lint, types, tests, build: whatever must pass before a merge
 AUTOTEAM_VALIDATE_LIGHT_CMD=""                    # for light changes; "" = the same
 AUTOTEAM_VALIDATE_FULL_CMD=""                     # for risky changes, e.g. with integration tests; "" = the same
+AUTOTEAM_NIGHTLY_CMD=""                           # once a night, on what is merged: the tests too slow for every change. "" = no night run.
+                                                  # If it fails, only its repair is merged and nothing is deployed until it passes
+AUTOTEAM_NIGHT_AT="02:00"                         # when, in this machine's time
+AUTOTEAM_NIGHT_TIMEOUT="14400"                    # seconds; the gate waits while it runs
 AUTOTEAM_GATE_TIMEOUT="3600"                      # seconds; slower checks are stopped, which is not a failure
 AUTOTEAM_VALIDATOR_CMD=""                         # the external reviewer: diff on stdin, prompt as last argument, read-only.
                                                   # "" = codex exec -s read-only

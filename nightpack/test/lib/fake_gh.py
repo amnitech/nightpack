@@ -72,11 +72,18 @@ elif cmd == ["pr", "merge"]:
     tree = git("merge-tree", "--write-tree", base, head).split("\n")[0]
     git("update-ref", base, git("-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", tree, "-p", base, "-m", "merge #" + args[2]))
     pr["headRefOid"] = git("rev-parse", head); "--delete-branch" in args and git("update-ref", "-d", head)
-    pr["mergeCommit"] = {"oid": git("rev-parse", base)}; pr["state"] = "MERGED"; save()
+    pr["mergeCommit"] = {"oid": git("rev-parse", base)}; pr["state"] = "MERGED"
+    for i in view(args[2])["closingIssuesReferences"]: state["issues"][str(i["number"])]["state"] = "CLOSED"
+    save()
 elif cmd == ["issue", "list"]:
-    answer([{"number": int(n), "labels": [{"name": l} for l in i.get("labels", [])], "stateReason": i.get("stateReason", "")} for n, i in state.get("issues", {}).items() if opt("--label") in i.get("labels", []) and i.get("state") != "CLOSED"])
-elif cmd == ["issue", "close"]:
-    state["issues"][args[2]]["state"] = "CLOSED"; save()
+    answer([{"number": int(n), "title": i.get("title", ""), "labels": [{"name": l} for l in i.get("labels", [])], "stateReason": i.get("stateReason", "")} for n, i in state.get("issues", {}).items() if opt("--label") in i.get("labels", []) and i.get("state") != "CLOSED"])
+elif cmd in (["issue", "close"], ["issue", "reopen"]):
+    state["issues"][args[2]]["state"] = "CLOSED" if args[1] == "close" else "OPEN"; save()
+elif cmd == ["issue", "create"]:
+    if state.get("no_issues"): sys.exit(1)
+    n = str(state.get("next", 900)); state["next"] = int(n) + 1
+    state.setdefault("issues", {})[n] = {"state": "OPEN", "title": opt("--title"), "body": sys.stdin.read(), "labels": [args[i + 1] for i, a in enumerate(args) if a == "--label"]}
+    save(); print("https://github.com/o/r/issues/" + n)
 elif cmd == ["repo", "view"]:
     answer({"defaultBranchRef": {"name": state.get("default", "trunk")}})
 elif cmd == ["issue", "view"]:

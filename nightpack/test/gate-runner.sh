@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # gate-runner.sh — does a pull request get the verdict it deserves, and only that one?
 # Hermetic: a scratch repo, a fake `gh` with real state, stub reviewer and stub fixer. Needs jq.
-# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times | race]   (default: all, in parallel)
+# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times | race | night]   (default: all, in parallel)
 set -uo pipefail
-GROUPS_="verdicts limits waits config packet hidden wake times race"
+GROUPS_="verdicts limits waits config packet hidden wake times race night"
 if [ $# = 0 ]; then
 	out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT; rc=0
 	for g in $GROUPS_; do bash "$0" "$g" > "$out/$g" 2>&1 & eval "pid_$g=$!"; done
@@ -314,6 +314,83 @@ run; ok "$T0 it does not try again at once"           "$(grep -c 'testing it' "$
 later; run; ok "$T0 but later it does" "$(grep -c 'testing it' "$tmp/out")" 1
 ok "$T0 and its worktree is gone"                     "$(git worktree list | wc -l | tr -d ' ')" 1
 }
+night() {
+T0='night:'
+# The night's test is slow and stricter: no file may say LEAK. $tmp/night-says replaces its answer.
+nc="AUTOTEAM_NIGHTLY_CMD='echo x >> $tmp/nights; [ ! -e $tmp/night-says ] || exit \$(cat $tmp/night-says); ! grep -rq LEAK src 2>/dev/null'"
+today="AUTOTEAM_NIGHT_AT=00:00"; J=.team/journal
+runs() { lines "$tmp/nights"; }; result() { tail -1 $J/nights.tsv | cut -f3; }; held() { [ -e $J/night-red ] && echo held || echo free; }
+back() { awk -F'\t' -v s="$1" 'BEGIN {OFS = FS} {$1 -= s; print}' $J/nights.tsv > "$tmp/n" && cat "$tmp/n" > $J/nights.tsv; }
+issue() { jq -r '.issues["900"].state // "none"' "$GH_STATE"; }
+push() { git fetch -q; git checkout -q -B p origin/trunk; mkdir -p src; echo "$2" > "$1"; git add -f src; git commit -qm "$3"; git push -q origin p:trunk; git checkout -q trunk; }
+
+config; run; ok "$T0 off unless a command is given"  "$(held) $(ls $J | grep -c nights)" "free 0"
+config "$nc" "$today"; run
+ok "$T0 the first one runs at once, and passes"      "$(result) $(runs) $(held)" "green 1 free"
+ok "$T0 on the exact commit of the base, then cleans up" "$(tail -1 $J/nights.tsv | cut -f2) $(git worktree list | wc -l | tr -d ' ')" "$(git -C "$ORIGIN" rev-parse trunk) 1"
+run; ok "$T0 once a night"                           "$(runs)" 1
+back 90000; run; ok "$T0 and again the next one"     "$(result) $(runs)" "green 2"
+
+push src/leak.txt LEAK "a leak for @someone"; back 90000; echo 1 > "$tmp/night-says"; run
+ok "$T0 red once: merges stop, nobody is called yet" "$(result) $(held) $(issue)" "red held none"
+rm "$tmp/night-says"; git -C "$ORIGIN" rev-parse trunk > "$tmp/bad"; git fetch -q; git checkout -q -B p origin/trunk; git revert --no-edit HEAD >/dev/null; git push -q origin p:trunk; git checkout -q trunk; run
+ok "$T0 it passes the second time: free, no issue"   "$(result) $(held) $(issue)" "green free none"
+
+push src/leak.txt LEAK "a leak for @someone"; push src/other.txt fine "another change"; back 90000; : > "$tmp/deploys"; run; run
+ok "$T0 red twice: one issue, for the loop, urgent"  "$(result) $(held) $(issue) $(jq -r '.issues["900"].labels | join(",")' "$GH_STATE")" "red held OPEN team-auto,P0"
+ok "$T0 it lists what was merged since the last good night, and names nobody" "$(jq -r '.issues["900"].body' "$GH_STATE" | grep -c -e '^- .* a leak for' -e '^- .* another change') $(jq -r '.issues["900"].body' "$GH_STATE" | grep -c '@someone')" "2 0"
+n="$(runs)"; run; ok "$T0 the same commit is not run a third time" "$(runs)" "$n"
+pr 91 src/n1.txt x; run
+ok "$T0 another change waits, untested"              "$(got 91) $(ls $J/gates | grep -c '^91-')" "OPEN gate:requested 0"
+run --once 91; ok "$T0 even judged by hand and green, it does not merge" "$(got 91) $(grep -c 'last night run failed' "$tmp/out")" "OPEN gate:green 1"
+ok "$T0 nothing is deployed"                         "$(bash .team/deploy.sh > "$tmp/out" 2>&1; echo $?) $(grep -c 'DEPLOY HELD' "$tmp/out") $(lines "$tmp/deploys")" "1 1 0"
+bash .team/gate_runner.sh --status > "$tmp/out"; ok "$T0 the status says so" "$(grep -c 'issue #900' "$tmp/out")" 1
+
+echo true > "$tmp/fixer"
+pr 92 src/n2.txt "not a repair" '.closingIssuesReferences = [{number: 900}]'; run
+ok "$T0 saying it repairs is not enough"             "$(got 92) $(said 92 'still fails with it') $(held)" "OPEN gate:changes-required,human-required 1 held"
+close 92
+pr 93 src/n3.txt x '.closingIssuesReferences = [{number: 900}]'; git checkout -q b93; echo clean > src/leak.txt; git commit -qam repair; git push -q origin b93; git checkout -q trunk; run
+ok "$T0 the real repair is reviewed, tested, merged. Still held" "$(got 93) $(held) $(lines "$tmp/deploys")" "MERGED gate:green held 0"
+run
+ok "$T0 the merged result passes: free, deployed"    "$(result) $(held) $(lines "$tmp/deploys")" "green free 2"
+ok "$T0 and the one that waited is merged"           "$(run; got 91)" "MERGED gate:green"
+
+push src/leak.txt LEAK again; back 90000; run; run; jq '.issues["901"].state = "CLOSED"' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; run
+ok "$T0 closed while it still fails: opened again"   "$(jq -r '.issues["901"].state' "$GH_STATE") $(held)" "OPEN held"
+push src/leak.txt fine "repaired by hand"; run
+ok "$T0 repaired by a person: free, the issue is closed" "$(held) $(jq -r '.issues["901"].state' "$GH_STATE")" "free CLOSED"
+
+back 90000; echo 137 > "$tmp/night-says"; run
+ok "$T0 stopped halfway: not a pass, not a failure"  "$(result) $(held)" "unavailable free"
+n="$(runs)"; run; ok "$T0 not again at once"         "$(runs)" "$n"
+rm "$tmp/night-says"; back 8000; run; ok "$T0 two hours later it is" "$(result) $(runs)" "green $((n + 1))"
+printf '%s\tabc\trunning\t0\n' "$(( $(date +%s) - 8000 ))" >> $J/nights.tsv; run
+ok "$T0 the machine stopped during a night: it is run again" "$(result) $(runs)" "green $((n + 2))"
+config "$nc" "$today" 'AUTOTEAM_NIGHT_TIMEOUT=1' 'AUTOTEAM_NIGHTLY_CMD="sleep 5"'; back 90000; run
+ok "$T0 no answer in time is not a pass"             "$(result) $(held)" "unavailable free"
+config "$nc" "$today"; back 90000; run; back 90000; echo 1 > "$tmp/night-says"; run; rm "$tmp/night-says"; run; back 90000; echo 1 > "$tmp/night-says"; run
+ok "$T0 yesterday's failure is not counted today"    "$(result) $(grep -c 'night run of.*red' "$tmp/out") $(jq -r '.next' "$GH_STATE")" "red 1 902"
+rm "$tmp/night-says"; run
+config "AUTOTEAM_NIGHTLY_CMD='sleep 20'" "$today"; back 90000
+setsid bash .team/gate_runner.sh > "$tmp/out" 2>&1 & w=$!
+for _ in $(seq 50); do [ "$(result)" = running ] && break; sleep .1; done; pkill -9 -s "$w"; wait "$w" 2>/dev/null   # everything it started, itself first
+config "$nc" "$today"; pr 94 src/n4.txt x; run
+ok "$T0 killed in the middle: nothing merges on its silence" "$(result) $(held) $(got 94)" "running held OPEN gate:requested"
+back 8000; run; ok "$T0 it runs again, then merges"  "$(result) $(held) $(got 94)" "green free MERGED gate:green"
+git fetch -q; git checkout -q -B late origin/trunk; echo LEAK > src/late.txt; git add -f src/late.txt; git commit -qm late; git push -q -f origin late; git checkout -q trunk
+config "AUTOTEAM_NIGHTLY_CMD='git -C $ORIGIN update-ref refs/heads/trunk refs/heads/late'" "$today"; git fetch -q; git checkout -q -B late origin/trunk; echo LEAK > src/late.txt; git add -f src/late.txt; git commit -qm late; git push -q -f origin late; git checkout -q trunk
+back 90000; : > "$tmp/deploys"; run
+ok "$T0 the base moved while it ran: still held, not deployed" "$(result) $(held) $(lines "$tmp/deploys")" "green held 0"
+git pull -q --ff-only origin trunk; git rm -qf src/late.txt; config "$nc" "$today"; run
+config "$nc" "$today"; push src/leak.txt LEAK again; back 90000; jq '.no_issues = true' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; run; run
+ok "$T0 GitHub refuses the issue: still held"        "$(held)" held
+jq 'del(.no_issues)' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; run
+ok "$T0 and the issue is opened at the next pass"    "$(jq -r '.issues["902"].state' "$GH_STATE")" OPEN
+cut -d' ' -f1 $J/night-red > "$tmp/n"; cat "$tmp/n" > $J/night-red; run
+ok "$T0 opened, but its number was lost: found again, not opened twice" "$(cut -d' ' -f2 $J/night-red) $(jq -r .next "$GH_STATE")" "902 903"
+git pull -q --ff-only origin trunk; config; run; ok "$T0 turned off: the hold goes with it" "$(held)" free
+}
 configs() {
 git fetch -q; git merge -q --ff-only origin/trunk; mkdir -p src; echo BUG > src/base.txt; git add -f src; git commit -qm "break trunk"; git push -q origin trunk
 pr 17 src/m.txt x; run
@@ -358,5 +435,5 @@ close 29
 config 'AUTOTEAM_PREPARE_CMD="echo ready > prepared"' 'AUTOTEAM_VALIDATE_CMD="test -f prepared"' 'AUTOTEAM_VALIDATE_FULL_CMD="false"'; pr 24 src/t.txt x; run
 ok "the setup command runs before the checks"         "$(got 24)" "MERGED gate:green"
 }
-case "$1" in verdicts|limits|waits|packet|hidden|wake|times|race) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
+case "$1" in verdicts|limits|waits|packet|hidden|wake|times|race|night) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
 exit "$failed"

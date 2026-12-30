@@ -13,7 +13,7 @@ three lines in their own crontab.
    crontab, or a file the shell sources). Detect and explain; never write a key anywhere yourself.
 4. **`autoteam_probe` is empty** → say it plainly: nothing will pull the brake after a bad deploy.
 
-## 2. Three decisions
+## 2. Four decisions
 
 Ask them one at a time; never assume. A yes is a value in `.team/autoteam.config.sh`,
 committed and pushed to the base branch: the gate reads it there.
@@ -27,6 +27,9 @@ committed and pushed to the base branch: the gate reads it there.
    approved, and not what was asked. Two more model calls per item, and it only helps if issues say what
    they want. Suggest it once the first week looks good. For yes:
    `AUTOTEAM_HOLDOUT="1"`, then `install.py` again (the playbook has to know).
+4. **Slow tests, once a night?** `AUTOTEAM_NIGHTLY_CMD` runs on what is merged, at `AUTOTEAM_NIGHT_AT`. A failure stops
+   merges and deploys until it is repaired. The gate waits while it runs. Suggest it whenever a suite exists that
+   `AUTOTEAM_VALIDATE_CMD` leaves out, and before automatic merging is turned on.
 
 Recommend branch protection on the base branch either way: it is the only thing that physically stops an
 agent holding their `gh` credentials.

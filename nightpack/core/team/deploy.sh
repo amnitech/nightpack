@@ -17,6 +17,7 @@ flock -w 600 6 || { echo "DEPLOY SKIPPED: another deploy is still running"; exit
 MARK="$AUTOTEAM_REPO/.team/journal/unproven"
 [ -z "${1:-}" ] || rm -f "$MARK" "$MARK.tried"
 [ ! -e "$MARK" ] || { echo "DEPLOY HELD: $B holds a merge that was never tested as it is now. The gate tests it, then deploys"; exit 1; }
+[ ! -e "$AUTOTEAM_REPO/.team/journal/night-red" ] || { echo "DEPLOY HELD: the last night run failed, or is not finished. It is deployed once one passes"; exit 1; }
 git fetch origin --quiet || { echo "DEPLOY SKIPPED: git fetch failed"; exit 1; }
 NEW="$(git rev-parse --verify -q "${1:-origin/$B}^{commit}")" || { echo "DEPLOY SKIPPED: no commit ${1:-origin/$B}"; exit 1; }
 git merge-base --is-ancestor "$NEW" "$B" 2>/dev/null && exit 0

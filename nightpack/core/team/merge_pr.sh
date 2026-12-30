@@ -8,7 +8,8 @@
 # Exit:  0 = merged · 2 = usage · 3 = could not check, nothing merged · 4 = CI is red ·
 #        5 = a person must merge (the PR gets the human label and a comment) · 6 = paused ·
 #        7 = CI is still running, ask again later · 8 = never tested against the current base ·
-#        9 = merged, but the base moved in the last second: what is there now was never tested
+#        9 = merged, but the base moved in the last second: what is there now was never tested ·
+#        10 = the last night run failed, and this commit has not passed the night's tests
 #
 # GitHub can refuse a merge if the pull request moved, not if the base did. So the merge is checked
 # afterwards. While .team/journal/unproven exists nothing is deployed, and gate_runner.sh tests the
@@ -50,6 +51,7 @@ fi
 TESTED="$TEAM/journal/tested/$SHA"
 ON="$(cat "$TESTED" 2>/dev/null)"
 [ -n "$ON" ] && [ "$ON" = "$(git rev-parse "$BASE")" ] || stop 8 "commit $SHA was not tested on top of the current $BRANCH"
+[ ! -e "$TEAM/journal/night-red" ] || [ "$(cat "$TESTED.night" 2>/dev/null)" = "$ON" ] || stop 10 "the last night run failed or is not finished, only what repairs it merges"
 
 CHECKS="$(gh pr view "$PR" --json statusCheckRollup --jq '
 	[.statusCheckRollup[]? | {n: (.name // .context), s: (if (.conclusion // "") != "" then .conclusion else (.state // .status // "") end)}

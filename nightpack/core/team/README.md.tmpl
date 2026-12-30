@@ -42,6 +42,10 @@ The script merges only when `AUTOTEAM_AUTOMERGE=1`; until then every lane waits 
 | `gate:fixing` | that agent is at work | back to `gate:requested` |
 | `gate:unavailable` | the gate could not run | asked again on its own; it says nothing about the change |
 
+**Night run** (`AUTOTEAM_NIGHTLY_CMD`, off when empty). Once a night the slow tests run on what is merged. If they
+fail twice, the gate opens an issue; until a pull request that closes it has passed those tests, nothing else
+is judged or merged on its own, and nothing is deployed.
+
 **Hidden scenarios** (`AUTOTEAM_HOLDOUT=1`, off by default). Everything above starts from the diff, so it can
 approve a correct answer to the wrong question. When on, `.team/holdout.sh` writes scenarios from the
 issue before the work, keeps them outside the repo, and a model checks them on the product without

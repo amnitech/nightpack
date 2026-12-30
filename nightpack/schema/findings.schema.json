@@ -158,6 +158,14 @@
       "type": "string",
       "description": "Heavier checks for lane 2, e.g. integration tests. -> AUTOTEAM_VALIDATE_FULL_CMD. Default '' (same as validate_cmd)."
     },
+    "nightly_cmd": {
+      "type": "string",
+      "description": "Tests too slow for every pull request, run once a night on the base branch. A failure stops merges and deploys until it is repaired. -> AUTOTEAM_NIGHTLY_CMD. Default '' (no night run)."
+    },
+    "night_at": {
+      "type": "string",
+      "description": "When the night run starts, HH:MM in the machine's time. -> AUTOTEAM_NIGHT_AT. Default 02:00."
+    },
     "gate_timeout_seconds": {
       "type": "integer",
       "description": "Checks slower than this are stopped: gate:unavailable, not a failure. -> AUTOTEAM_GATE_TIMEOUT. Default 3600; at least three times what validate_cmd takes."
