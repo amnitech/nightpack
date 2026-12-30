@@ -53,10 +53,16 @@ if [ "${GATE_FROM_BASE:-}" != "$HERE" ]; then
 		git archive "origin/$B" .team | tar -x -C "$G" && [ -f "$G/.team/gate_runner.sh" ] \
 			|| { say "the gate is not committed on $B, nothing done"; rm -rf "$G"; exit 1; }
 		GATE_WAKE="$G" GATE_TEAM="$(git rev-parse "origin/$B:.team")" GATE_FROM_BASE="$G/.team" bash "$G/.team/gate_runner.sh" "$@"; rc=$?
+		[ ! -e "$G/did" ] || moved=1
 		[ $# = 0 ] && [ "$rc" = 0 ] && [ -e "$G/did" ] || break
 		git fetch -q origin "$B" || { say "cannot fetch $B, the rest waits for the next wake"; rc=1; break; }
 	done
-	rm -rf "$G"; exit "$rc"
+	rm -rf "$G"
+	# A campaign may have been waiting for just that. No lock is held here: the next wakes run the gate meanwhile.
+	# It may be busy: the mark stays until it has looked, and each wake asks again.
+	[ "${moved:-0}" = 0 ] || [ ! -e "$J/campaign/state.json" ] || : > "$J/campaign/wake"
+	[ $# != 0 ] || [ ! -e "$J/campaign/wake" ] || "$TEAM/run_orchestrator.sh" --campaign >/dev/null 2>&1
+	exit "$rc"
 fi
 WAKE="${GATE_WAKE:-}"; unset GATE_FROM_BASE GATE_WAKE   # what the project's tests run must not see them
 
@@ -238,7 +244,7 @@ prove_base() {
 		out="$("$HERE/deploy.sh" "$base_sha" 2>&1 8>&-)" || [ -e "$mark" ] || comment "$pr" "### Merged, but not deployed
 
 $(tail -1 <<< "$out")"
-		say "$(tail -1 <<< "$out")"; return
+		say "$(tail -1 <<< "$out")"; [ -e "$mark" ] || did; return
 	fi
 	echo "$base_sha $result $(now)" > "$mark.tried"
 	[ "$result" = red ] && [ "$said" = 0 ] || return 0
@@ -269,7 +275,9 @@ night_due() {
 	local t due at="${AUTOTEAM_NIGHT_AT:-02:00}"; t="$(night 1)"
 	[ -n "$t" ] || return 0
 	case "$(night 3)" in
-		green) [ ! -e "$NIGHT" ] || return 0 ;;   # the base moved while it ran
+		green) [ ! -e "$NIGHT" ] || return 0   # the base moved while it ran
+		       # wave.py asks: a wave is over, does the whole pass? Not if it just did.
+		       [ ! -e "$J/night-wanted" ] || [ "$(night 2)" = "$(git rev-parse "origin/$B")" ] || return 0 ;;
 		red) git fetch -q origin "$B" && [ "$(night 2)" = "$(git rev-parse "origin/$B")" ] || return 0
 		     [ "$(night_reds)" -ge 2 ] || return 0 ;;   # once more on the same commit: some tests fail one time in ten
 		*)   [ $(( $(now) - t )) -ge 7200 ]; return ;;   # no answer, or the machine stopped halfway
@@ -293,10 +301,10 @@ night_run() {
 	# Under the deploy's lock: one that has already looked for the hold must finish before the tests start.
 	[ -e "$NIGHT" ] || { held=0; ( flock -w 600 6 && echo "$base_sha" > "$NIGHT" ) 6>"$TEAM/.deploy.lock"; } && night_record running || { say "cannot write to $J, nothing done"; return 1; }
 	if new_tree "$TREES-gate-night" "$base_sha" >>"$LOG"; then night_checks "$TREES-gate-night"; rc=$?; fi
-	drop_tree "$TREES-gate-night"
+	drop_tree "$TREES-gate-night"; rm -f "$J/night-wanted"
 	case "$rc" in 0) result=green ;; unavailable|124|137|143) result=unavailable ;; *) result=red ;; esac
 	night_record "$result" || { say "cannot write to $J, nothing done"; return 1; }
-	say "night run of $B at ${base_sha:0:12}: $result"
+	say "night run of $B at ${base_sha:0:12}: $result"; did
 	case "$result" in
 		green) if git fetch -q origin "$B" && [ "$(git rev-parse "origin/$B")" = "$base_sha" ]; then night_over "$base_sha"
 		       else say "$B moved during the night run, it is run again"; fi ;;
@@ -559,6 +567,7 @@ merge_one() {  # pr sha
 	local pr="$1" sha="$2" out rc LANE="" LANE_WHY=""
 	out="$("$HERE/merge_pr.sh" "$pr" 2>&1)"; rc=$?
 	say "#$pr merge_pr.sh ($rc): $(tail -1 <<< "$out")"
+	case "$rc" in 0|9) did ;; esac
 	case "$rc" in
 		9) record "$pr" "$sha" merged "on a base that had just moved, tested again before any deploy" ;;
 		0) record "$pr" "$sha" merged ""

@@ -94,9 +94,9 @@ with tempfile.TemporaryDirectory() as root:
     effective = journal / "effective"
     start = commit("start")
     from dashboard import morning, review
-    assert morning(team) == {"state": "not-started"}
+    assert morning(team) == {"state": "not-started", "campaign": None}
     (journal / "reviewed").write_text(start + "\n")
-    assert morning(team) == {"state": "not-started"}, "the gate has not said what it goes by"
+    assert morning(team) == {"state": "not-started", "campaign": None}, "the gate has not said what it goes by"
     effective.write_text("base=trunk\nnights=on\n")
     one = commit("Lower the limit (#7)")
     git("checkout", "-q", "-b", "side"); git("commit", "-q", "--allow-empty", "-m", "a step"); git("checkout", "-q", "-")
@@ -141,6 +141,6 @@ with tempfile.TemporaryDirectory() as root:
     git("commit", "-q", "--allow-empty", "--allow-empty-message", "-m", ""); git("update-ref", "refs/remotes/origin/trunk", "HEAD")
     assert [i["subject"] for i in morning(team)["items"]] == [""], "a commit without a message"
     (journal / "reviewed").write_text("--all")
-    assert morning(team) == {"state": "not-started"}
+    assert morning(team) == {"state": "not-started", "campaign": None}
 print("DASHBOARD PASS")
 PY

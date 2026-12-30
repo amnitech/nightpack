@@ -71,6 +71,7 @@ touch .team/PAUSE
 | **4. Automatic merging** | `AUTOTEAM_AUTOMERGE="1"` | Ordinary changes that pass everything merge. Risky ones still wait for you |
 | **5. Review the next morning** | `AUTOTEAM_AUTOMERGE="all"`, with a night run and the morning page | Everything that passes merges. A failed night stops it all until it is repaired. You read one page in the morning |
 | **6. Hidden tests** | `AUTOTEAM_HOLDOUT="1"` | Scenarios written from the issue before the work check that it does what was *asked*, not only that it is well made |
+| **7. Campaigns** | A plan, and `.team/wave.py start` | A backlog done wave after wave. Each wave is tested and read again as a whole before the next one starts |
 
 ## The skills
 

@@ -9,7 +9,7 @@ python3 - "$KIT" "$tmp" <<'PYTHON'
 import copy, hashlib, json, pathlib, random, subprocess, sys
 
 kit, tmp = map(pathlib.Path, sys.argv[1:])
-tool, fixtures = kit / "tools/campaign_preview.py", kit / "test/fixtures/campaign"
+tool, fixtures = kit / "core/team/campaign_preview.py", kit / "test/fixtures/campaign"
 source = (fixtures / "example.json").read_bytes()
 example, plan, failed = json.loads(source), tmp / "plan.json", 0
 

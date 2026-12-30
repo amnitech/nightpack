@@ -22,6 +22,9 @@ h3{font-size:18px;line-height:1.35;margin:0 0 8px}
 article p{margin:6px 0;white-space:pre-line;overflow-wrap:anywhere}
 article p b{font-weight:600}
 .careful{color:#983b17}
+#campaign section{margin:0 0 32px;padding:20px 28px;border-radius:14px;border:1px solid #d5d6cd;background:#fff}
+#campaign section.bad{border-color:#d8531c}
+#campaign h2{margin:0 0 4px}#campaign p,#campaign ul{margin:8px 0;overflow-wrap:anywhere;color:inherit}
 details{margin-top:10px}summary{cursor:pointer;padding:6px 0;font-size:15px;color:#4d5148}
 button{font:inherit;font-weight:600;border:0;border-radius:10px;background:#d8531c;color:#fff;padding:13px 22px;min-height:44px;cursor:pointer}
 button:disabled{opacity:.5}
@@ -34,6 +37,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #22
 <strong>nightpack</strong><a href="/gate">Gate monitor</a>
 </header>
 <div id="verdict" role="status"><h1>Loading…</h1></div>
+<div id="campaign"></div>
 <div id="changes"></div>
 <div id="done" hidden><button id="read">I have read this</button><p id="note"></p></div>
 </main>
@@ -104,6 +108,30 @@ function group(title,text,items){
   $('#changes').append(node('h2',title),node('p',text),
     ...[...items].sort((a,b)=>(b.careful.length>0)-(a.careful.length>0)).map(change));
 }
+const steps={working:'Work is going on.',testing:'All of it is merged. The full tests run on it next.',reviewing:'All of it is merged and tested. It is being read as a whole.',
+  blocked:'It has stopped, and needs you.',finished:'Every wave is done.'};
+function list(items){
+  const ul=node('ul','');
+  ul.append(...items.map(text=>node('li',text)));
+  return ul;
+}
+function campaign(c){
+  $('#campaign').replaceChildren();
+  if(!c) return;
+  const box=node('section','',c.status==='blocked'?'bad':'');
+  box.append(node('h2',c.name+(c.status==='finished'?'':', wave '+c.number+' of '+c.total)),node('p',steps[c.status]||c.status));
+  if(c.why.length) box.append(list(c.why));
+  if(c.status==='blocked') box.append(node('p','Once you have dealt with it: .team/wave.py retry. To go on as it is: .team/wave.py accept.'));
+  for(const w of c.done){
+    const more=node('details','');
+    more.append(node('summary','Wave '+w.id+': '+(w.criteria?w.met+' of '+count(w.criteria,'criterion','criteria')+' met':'not reviewed')+(w.accepted?', accepted by you':'')));
+    if(w.open.length) more.append(list(w.open.map(a=>(a.answer==='NOT MET'?'Not met: ':'Could not tell: ')+(a.issue?'#'+a.issue+' ':'')+a.text+' — '+a.reason)));
+    more.append(node('p','Merged: '+w.merged.map(n=>'#'+n).join(', ')+(w.corrections?'. '+count(w.corrections,'correction','corrections')+' needed.':'.')));
+    more.open=w.open.length>0;
+    box.append(more);
+  }
+  $('#campaign').append(box);
+}
 let through=null;
 async function load(){
   try{
@@ -111,6 +139,7 @@ async function load(){
     if(!response.ok) throw Error();
     const page=await response.json();
     $('#changes').replaceChildren(); $('#done').hidden=true;
+    campaign(page.campaign);
     if(page.state!=='ok') return verdict('','The morning page is not started','Set AUTOTEAM_MORNING to 1. The first day starts at the next pass of the gate.');
     const passed=page.nights?page.items.filter(i=>i.passed):[];
     const waiting=page.nights?page.items.filter(i=>!i.passed):page.items;

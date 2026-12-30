@@ -110,6 +110,22 @@ and `.team/`. Keep `knowledge/`: you wrote it.
 | `DEPLOY HELD` | Someone pushed to your base branch in the seconds before a merge, so the result was never tested | Nothing: the gate tests it and deploys. If it fails, the pull request says so |
 | Nothing in the logs at all | Cron does not run, or cannot find a command | `arm.sh <repo> --print` |
 
+## Run a campaign
+
+To have the loop work through a list you chose, instead of whatever carries the label:
+
+1. Ask your agent for a plan: group these issues into waves and batches, one batch per pull request, with the acceptance
+   criteria of each issue. The format is checked by `python3 .team/campaign_preview.py plan.json --format text`, and there
+   is an example in `nightpack/test/fixtures/campaign/`.
+2. Read it. This is where you decide: afterwards it runs without asking.
+3. `.team/wave.py start plan.json`. It needs `AUTOTEAM_AUTOMERGE`, `AUTOTEAM_NIGHTLY_CMD` and `AUTOTEAM_MORNING`.
+
+The morning page says where it is. `.team/wave.py status` too. If it stopped: `retry` once you have removed the obstacle,
+`accept` to go on as it is, `stop` to end it. `.team/PAUSE` stops it like everything else.
+
+The plan is copied when you start it: the criteria checked at the end of a wave are the ones in that copy. The agents,
+and the hidden scenarios, still read the issues as they are on GitHub.
+
 ## Local dashboard
 
 From a repository with the loop installed, run `python3 .team/dashboard.py` and open

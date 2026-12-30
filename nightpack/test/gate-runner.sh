@@ -22,7 +22,7 @@ ok() { if [ "$2" = "$3" ]; then printf 'ok    %s\n' "$1"; else printf 'FAIL  %s\
 # ── The repo: `make`-less on purpose. "The tests pass" means app.txt does not contain BUG.
 git init -q --bare "$ORIGIN" 2>/dev/null; git init -q "$tmp/repo" 2>/dev/null; cd "$tmp/repo" || exit 1
 git checkout -q -b trunk; git remote add origin "$ORIGIN"
-mkdir -p .team bin src docs scripts; cp "$KIT"/core/team/*.sh "$KIT"/core/team/*_prompt.md "$KIT/core/team/closes.jq" .team/
+mkdir -p .team bin src docs scripts; cp "$KIT"/core/team/*.sh "$KIT"/core/team/*.py "$KIT"/core/team/*_prompt.md "$KIT/core/team/closes.jq" .team/
 printf 'one\ntwo\nthree\n' > app.txt; echo doc > docs/a.md
 echo '! grep -rq BUG app.txt src 2>/dev/null' > scripts/check.sh
 mkdir "$tmp/bin"; cp "$KIT/test/lib/fake_gh.py" "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
