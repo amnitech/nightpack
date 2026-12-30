@@ -19,6 +19,13 @@
 - Optional hidden acceptance test (`AUTOTEAM_HOLDOUT=1`, `.team/holdout.sh`). Scenarios are written from the issue before the work and kept outside the repo. A model checks them on the product, without the diff. It catches a change that is correct, tested, approved, and not what was asked.
 - `/dev-workflow spike`: settle a question by building something you throw away. The conditions for "no" are written first.
 
+### The queue does not wait for the clock
+
+- `gate_runner.sh` goes on to the next pull request as soon as one is done, with the rules on the base branch at that moment. Cron only starts it. Before, it judged one pull request every five minutes at best.
+- First asked, first judged. A pull request that is approved and only needs testing on a newer base goes first.
+- A pull request that waits for CI is not tested again until CI has finished.
+- `gate_runner.sh --step` does one step and stops, to watch it work.
+
 ### A night run, and a brake that repairs itself
 
 - `AUTOTEAM_NIGHTLY_CMD` runs once a night on the base branch. A failure stops merges and deploys; after a second one, an issue is opened for the loop. Only a pull request that closes it and passes the night's tests may merge. A run that did not finish is tried again and never counts as passed. Off by default.

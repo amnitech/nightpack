@@ -53,7 +53,7 @@ adds the cron lines. Running it again changes nothing.
 | Job | When | What |
 |---|---|---|
 | `run_orchestrator.sh` | every hour | picks issues, opens pull requests |
-| `gate_runner.sh` | every 5 minutes | judges, fixes, merges |
+| `gate_runner.sh` | every 5 minutes, then until nothing is waiting | judges, fixes, merges |
 | `run_sentinel.sh` | every 15 minutes | checks the service's health, pulls the brake |
 
 ## 4. Hand over
