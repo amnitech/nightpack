@@ -369,6 +369,20 @@ printf '%s\tabc\trunning\t0\n' "$(( $(date +%s) - 8000 ))" >> $J/nights.tsv; run
 ok "$T0 the machine stopped during a night: it is run again" "$(result) $(runs)" "green $((n + 2))"
 config "$nc" "$today" 'AUTOTEAM_NIGHT_TIMEOUT=1' 'AUTOTEAM_NIGHTLY_CMD="sleep 5"'; back 90000; run
 ok "$T0 no answer in time is not a pass"             "$(result) $(held)" "unavailable free"
+config "$nc" "$today"; back 90000; run; back 90000; echo 1 > "$tmp/night-says"; run; rm "$tmp/night-says"; run; back 90000; echo 1 > "$tmp/night-says"; run
+ok "$T0 yesterday's failure is not counted today"    "$(result) $(grep -c 'night run of.*red' "$tmp/out") $(jq -r '.next' "$GH_STATE")" "red 1 902"
+rm "$tmp/night-says"; run
+config "AUTOTEAM_NIGHTLY_CMD='sleep 20'" "$today"; back 90000
+setsid bash .team/gate_runner.sh > "$tmp/out" 2>&1 & w=$!
+for _ in $(seq 50); do [ "$(result)" = running ] && break; sleep .1; done; pkill -9 -s "$w"; wait "$w" 2>/dev/null   # everything it started, itself first
+config "$nc" "$today"; pr 94 src/n4.txt x; run
+ok "$T0 killed in the middle: nothing merges on its silence" "$(result) $(held) $(got 94)" "running held OPEN gate:requested"
+back 8000; run; ok "$T0 it runs again, then merges"  "$(result) $(held) $(got 94)" "green free MERGED gate:green"
+git fetch -q; git checkout -q -B late origin/trunk; echo LEAK > src/late.txt; git add -f src/late.txt; git commit -qm late; git push -q -f origin late; git checkout -q trunk
+config "AUTOTEAM_NIGHTLY_CMD='git -C $ORIGIN update-ref refs/heads/trunk refs/heads/late'" "$today"; git fetch -q; git checkout -q -B late origin/trunk; echo LEAK > src/late.txt; git add -f src/late.txt; git commit -qm late; git push -q -f origin late; git checkout -q trunk
+back 90000; : > "$tmp/deploys"; run
+ok "$T0 the base moved while it ran: still held, not deployed" "$(result) $(held) $(lines "$tmp/deploys")" "green held 0"
+git pull -q --ff-only origin trunk; git rm -qf src/late.txt; config "$nc" "$today"; run
 config "$nc" "$today"; push src/leak.txt LEAK again; back 90000; jq '.no_issues = true' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; run; run
 ok "$T0 GitHub refuses the issue: still held"        "$(held)" held
 jq 'del(.no_issues)' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; run

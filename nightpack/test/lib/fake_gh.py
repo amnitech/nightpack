@@ -76,7 +76,7 @@ elif cmd == ["pr", "merge"]:
     for i in view(args[2])["closingIssuesReferences"]: state["issues"][str(i["number"])]["state"] = "CLOSED"
     save()
 elif cmd == ["issue", "list"]:
-    answer([{"number": int(n), "labels": [{"name": l} for l in i.get("labels", [])], "stateReason": i.get("stateReason", "")} for n, i in state.get("issues", {}).items() if opt("--label") in i.get("labels", []) and i.get("state") != "CLOSED"])
+    answer([{"number": int(n), "title": i.get("title", ""), "labels": [{"name": l} for l in i.get("labels", [])], "stateReason": i.get("stateReason", "")} for n, i in state.get("issues", {}).items() if opt("--label") in i.get("labels", []) and i.get("state") != "CLOSED"])
 elif cmd in (["issue", "close"], ["issue", "reopen"]):
     state["issues"][args[2]]["state"] = "CLOSED" if args[1] == "close" else "OPEN"; save()
 elif cmd == ["issue", "create"]:

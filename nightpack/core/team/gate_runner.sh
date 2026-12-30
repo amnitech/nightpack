@@ -122,7 +122,8 @@ status() {
 	done < <(gh pr list --state open --limit 100 --json number,labels,headRefOid --jq 'sort_by(.number)[] | [.number, "," + ([.labels[].name] | join(",")) + ",", .headRefOid] | @tsv')
 	[ "$seen" = 1 ] || echo "no open pull request"
 	[ ! -s "$J/nights.tsv" ] || echo "last night run: $(night 3), at $(night 2 | cut -c1-12), $(date -u -d "@$(night 1)" '+%F %H:%M UTC' 2>/dev/null)"
-	[ ! -e "$NIGHT" ] || echo "the night run failed: only its repair (issue #$(cut -s -d' ' -f2 "$NIGHT")) is merged, and nothing is deployed"
+	[ ! -e "$NIGHT" ] || if [ "$(night 3)" = running ]; then echo "a night run is going on, or was stopped halfway: nothing is merged or deployed until it answers"
+	else echo "the night run failed: only its repair (issue #$(cut -s -d' ' -f2 "$NIGHT")) is merged, and nothing is deployed"; fi
 	[ ! -e "$J/unproven" ] || echo "$B is unproven since #$(cat "$J/unproven") merged: nothing is deployed until it passes. Last try: $(cut -d' ' -f2 "$J/unproven.tried" 2>/dev/null || echo none yet)"
 }
 times() {
@@ -147,7 +148,7 @@ gate_pass() {
 	while IFS=$'\t' read -r n labels head; do [ -n "$n" ] && conclude "$n" "$head" unavailable "the machine stopped in the middle of the gate" ""; done <<< "$list"
 
 	prove_base
-	night_pass
+	night_pass || return 1   # no brake, no merge
 
 	# A verdict is about a commit. New commit, new verdict.
 	for due in gate:green gate:changes-required gate:unavailable; do
@@ -222,17 +223,18 @@ night() { tail -1 "$J/nights.tsv" 2>/dev/null | cut -f"$1"; }   # field: 1 time 
 night_pass() {
 	if [ -z "${AUTOTEAM_NIGHTLY_CMD:-}" ]; then
 		[ ! -e "$NIGHT" ] || { rm -f "$NIGHT"; say "the night run was turned off, and its hold with it"; }
-		return
+		return 0
 	fi
-	! night_due || night_run
+	! night_due || night_run || return 1
 	[ ! -e "$NIGHT" ] || [ "$(night_reds)" -lt 2 ] || night_issue "$(night 2)"
+	return 0
 }
-night_reds() { awk -F'\t' -v s="$(night 2)" '$2 == s && $3 == "red" {n++} END {print n+0}' "$J/nights.tsv" 2>/dev/null; }   # of the last commit it ran on
+night_reds() { awk -F'\t' -v s="$(night 2)" '$3 == "green" {n = 0} $2 == s && $3 == "red" {n++} END {print n+0}' "$J/nights.tsv" 2>/dev/null; }   # in a row, on the last commit it ran on
 night_due() {
 	local t due at="${AUTOTEAM_NIGHT_AT:-02:00}"; t="$(night 1)"
 	[ -n "$t" ] || return 0
 	case "$(night 3)" in
-		green) ;;
+		green) [ ! -e "$NIGHT" ] || return 0 ;;   # the base moved while it ran
 		red) git fetch -q origin "$B" && [ "$(night 2)" = "$(git rev-parse "origin/$B")" ] || return 0
 		     [ "$(night_reds)" -ge 2 ] || return 0 ;;   # once more on the same commit: some tests fail one time in ten
 		*)   [ $(( $(now) - t )) -ge 7200 ]; return ;;   # no answer, or the machine stopped halfway
@@ -242,37 +244,40 @@ night_due() {
 	[ "$t" -lt "$due" ]
 }
 repairs_night() {  # pr -> does it close the issue the red night opened? A label would be a way around the hold; this only gives the right to be tested.
-	local issue; issue="$(cut -d' ' -f2 "$NIGHT" 2>/dev/null)"
+	local issue; issue="$(cut -s -d' ' -f2 "$NIGHT" 2>/dev/null)"
 	[ -n "$issue" ] && "$HERE/holdout.sh" issues "$1" | tr ' ' '\n' | sed 1d | grep -qx "$issue"
 }
 night_checks() { AUTOTEAM_GATE_TIMEOUT="${AUTOTEAM_NIGHT_TIMEOUT:-14400}" checks "$1" "$AUTOTEAM_NIGHTLY_CMD" night; }   # worktree
 night_run() {
-	local pr=night round=0 sha base_sha tree_sha t0 rc=unavailable result LOG="$J/gates/night.log"
+	local pr=night round=0 sha base_sha tree_sha t0 rc=unavailable result held=1 LOG="$J/gates/night.log"
 	git fetch -q origin "$B" && base_sha="$(git rev-parse "origin/$B")" || return 0
 	sha="$base_sha"; tree_sha="$(git rev-parse "$base_sha^{tree}")"; t0="$(now)"
 	say "night run of $B at ${base_sha:0:12}"; : > "$LOG"
 	night_record() { printf '%s\t%s\t%s\t%s\n' "$(now)" "$base_sha" "$1" $(( $(now) - t0 )) >> "$J/nights.tsv"; }
-	night_record running || { say "cannot write $J/nights.tsv"; return 1; }
+	# The hold comes first and is lifted by an answer: killed at any point, nothing merges until it has run again.
+	[ -e "$NIGHT" ] || { held=0; echo "$base_sha" > "$NIGHT"; } && night_record running || { say "cannot write to $J, nothing done"; return 1; }
 	if new_tree "$TREES-gate-night" "$base_sha" >>"$LOG"; then night_checks "$TREES-gate-night"; rc=$?; fi
 	drop_tree "$TREES-gate-night"
-	# 126, 127: the command is not there. Above 128: something killed it. Neither says anything about the code.
-	case "$rc" in 0) result=green ;; unavailable|12[4-9]|1[3-9][0-9]|2[0-9][0-9]) result=unavailable ;; *) result=red ;; esac
-	case "$result" in   # the hold first: a crash after it is safe, a crash before it is a merge on a red night
-		red)   [ -e "$NIGHT" ] || echo "$base_sha" > "$NIGHT" ;;
-		green) night_over "$base_sha" ;;
+	case "$rc" in 0) result=green ;; unavailable|124|137|143) result=unavailable ;; *) result=red ;; esac
+	night_record "$result" || { say "cannot write to $J, nothing done"; return 1; }
+	say "night run of $B at ${base_sha:0:12}: $result"
+	case "$result" in
+		green) if git fetch -q origin "$B" && [ "$(git rev-parse "origin/$B")" = "$base_sha" ]; then night_over "$base_sha"
+		       else say "$B moved during the night run, it is run again"; fi ;;
+		unavailable) [ "$held" = 1 ] || night_over "$base_sha" ;;   # nothing says the code is bad: go on, and try again later
 	esac
-	night_record "$result"; say "night run of $B at ${base_sha:0:12}: $result"
+	return 0
 }
 night_over() {  # commit
 	[ -e "$NIGHT" ] || return 0
-	local issue out; issue="$(cut -d' ' -f2 "$NIGHT")"
-	rm -f "$NIGHT"; say "the night is repaired, merging again"
+	local issue out; issue="$(cut -s -d' ' -f2 "$NIGHT")"
+	rm -f "$NIGHT"
 	[ -z "$issue" ] || [ "$(gh issue view "$issue" --json state --jq .state)" = CLOSED ] \
 		|| gh issue close "$issue" --comment "The night run passes again, at \`${1:0:12}\`." >/dev/null || say "WARNING: could not close #$issue"
 	out="$("$HERE/deploy.sh" 2>&1 8>&-)"; say "$(tail -1 <<< "$out")"
 }
 night_issue() {  # commit: one issue per red night, which the loop picks like any other
-	local issue text list good; issue="$(cut -s -d' ' -f2 "$NIGHT")"
+	local issue text list good title; issue="$(cut -s -d' ' -f2 "$NIGHT")"
 	if [ -n "$issue" ]; then
 		[ "$(gh issue view "$issue" --json state --jq .state)" = CLOSED ] || return 0
 		gh issue reopen "$issue" --comment "Closed, but the night run still fails, at \`${1:0:12}\`." >/dev/null || say "WARNING: could not reopen #$issue"
@@ -290,7 +295,9 @@ Repair the cause. A test that is removed, skipped or loosened is not a repair.
 
 Merged since the last night that passed:
 ${list:-unknown, no night has passed yet}"
-	issue="$(sed "s/@/@$(printf '\342\200\213')/g" <<< "$text" | gh issue create --title "The night run fails on $B" --body-file - --label "$AUTOTEAM_BACKLOG_LABEL" --label P0)"; issue="${issue##*/}"
+	title="The night run fails on $B"   # already opened, and stopped before writing its number down?
+	issue="$(gh issue list --state open --label "$AUTOTEAM_BACKLOG_LABEL" --limit 200 --json number,title --jq "[.[] | select(.title == \"$title\") | .number][0] // empty")" || { say "cannot list issues"; return 0; }
+	[ -n "$issue" ] || issue="$(sed "s/@/@$(printf '\342\200\213')/g" <<< "$text" | gh issue create --title "$title" --body-file - --label "$AUTOTEAM_BACKLOG_LABEL" --label P0)"; issue="${issue##*/}"
 	[[ "$issue" =~ ^[0-9]+$ ]] && echo "$1 $issue" > "$NIGHT" || say "WARNING: could not open an issue for the red night, trying again at the next pass"
 }
 
@@ -396,7 +403,7 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 		night_checks "$tree"; rc=$?
 		case "$rc" in
 			0) echo "$base_sha" > "$J/tested/$sha.night" ;;
-			12[4-9]|1[3-9][0-9]|2[0-9][0-9]) note="the night's tests did not finish"; return ;;
+			124|137|143) note="the night's tests did not finish"; return ;;
 			*) result=red note="it says it repairs the night run, which still fails with it: \`$AUTOTEAM_NIGHTLY_CMD\`"; return ;;
 		esac
 	fi

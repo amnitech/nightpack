@@ -51,7 +51,7 @@ fi
 TESTED="$TEAM/journal/tested/$SHA"
 ON="$(cat "$TESTED" 2>/dev/null)"
 [ -n "$ON" ] && [ "$ON" = "$(git rev-parse "$BASE")" ] || stop 8 "commit $SHA was not tested on top of the current $BRANCH"
-[ ! -e "$TEAM/journal/night-red" ] || [ "$(cat "$TESTED.night" 2>/dev/null)" = "$ON" ] || stop 10 "the last night run failed, only what repairs it merges"
+[ ! -e "$TEAM/journal/night-red" ] || [ "$(cat "$TESTED.night" 2>/dev/null)" = "$ON" ] || stop 10 "the last night run failed or is not finished, only what repairs it merges"
 
 CHECKS="$(gh pr view "$PR" --json statusCheckRollup --jq '
 	[.statusCheckRollup[]? | {n: (.name // .context), s: (if (.conclusion // "") != "" then .conclusion else (.state // .status // "") end)}
