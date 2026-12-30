@@ -55,6 +55,8 @@ Trace the real code path before editing.
 ## Step 3: Implement — focused, minimal, one story
 
 - Fix the origin. Make the smallest change that resolves the item. One item per PR.
+- Before you open the PR, two questions. Would a smaller change meet every acceptance criterion? Does yours make a check, a rule or a test
+  less strict? If so, find the version that does not, or say it in the first line of the body: that is a decision for the owner.
 - Match the repo's existing conventions (types, error handling, naming, test layout) — mirror nearby code.
 - **No silent failures** — never swallow an error or add a fallback/mock that hides a real failure.
 - Add or extend tests that prove the behaviour (a test that fails before your fix and passes after).

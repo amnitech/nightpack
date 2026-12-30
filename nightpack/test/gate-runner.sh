@@ -29,6 +29,7 @@ mkdir "$tmp/bin"; cp "$KIT/test/lib/fake_gh.py" "$tmp/bin/gh"; chmod +x "$tmp/bi
 cat > "$tmp/bin/reviewer" <<'S'
 #!/usr/bin/env bash
 echo x >> "$T/reviews"; [ ! -e "$T/reviewer-down" ] || exit 1
+grep -o "round to cents" <<< "$1" >> "$T/told"
 case "$1" in *"EARLIER REPORT"*) echo x >> "$T/again"; case "$1" in *"I left the second one"*) echo x >> "$T/heard" ;; esac; echo "- LATER: tidy it up, @somebody" ;; esac
 if grep -q '^+.*SMELL'; then echo "hello @somebody"; echo "VERDICT: CHANGES_REQUIRED"; else echo "VERDICT: PASS"; fi
 S
@@ -101,6 +102,8 @@ ok "a first review stands alone"                      "$(lines "$tmp/again")" 0
 run; ok "the next one settles what was refused, and it merges" "$(got 50) $(lines "$tmp/again") $(lines "$tmp/heard")" "MERGED gate:green 1 1"
 rm -f "$tmp/again" "$tmp/heard"; pr 51 src/cut.txt SMELL; echo 'sed -i s/SMELL/ok/ src/cut.txt; git commit -qam fix; git push -q origin HEAD:b51; echo "I left the second one"' > "$tmp/fixer"; run; : > "$tmp/reviewer-down"; run; rm "$tmp/reviewer-down"; age 51 8000; run
 ok "a review that broke off hides no refusal"         "$(got 51) $(lines "$tmp/again") $(lines "$tmp/heard")" "MERGED gate:green 1 1"
+jq '.issues["70"] = {state: "OPEN", title: "a price", body: "It must round to cents, says @somebody", labels: []}' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"
+pr 53 src/asked.txt x '.body = "Closes #70, closes #71"'; run; ok "the reviewer gets the issues, and is told which it could not" "$(got 53) $(grep -c 'round to cents' .team/journal/gates/53.asked.md) $(grep -c 'Issue 71: could not be read' .team/journal/gates/53.asked.md) $(tail -1 "$tmp/told")" "MERGED gate:green 1 1 round to cents"
 rm -f "$tmp/again" "$tmp/heard"; pr 52 src/own.txt SMELL; echo 'sed -i s/SMELL/ok/ src/own.txt; git commit -qam fix; git push -q origin HEAD:b52; echo "I left the second one"' > "$tmp/fixer"; run; git checkout -q b52; git pull -q --ff-only origin b52; echo mine >> src/own.txt; git commit -qam mine; git push -q origin b52; git checkout -q trunk
 ok "a later commit by somebody else: the fixer does not speak for it" "$(run; lines "$tmp/again") $(lines "$tmp/heard")" "1 0"; close 52
 ok "what it left is one issue, not for the loop, and names nobody" "$(jq -r '[.issues[]? | select(.title == "Left for later by #50")] | "\(length) \(.[0].labels | length) \(.[0].body | contains("tidy it up")) \(.[0].body | contains("@somebody"))"' "$GH_STATE")" "1 0 true false"
