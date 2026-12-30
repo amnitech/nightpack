@@ -456,7 +456,7 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 		git -C "$tree" checkout -q -f --detach "$sha" >>"$LOG" 2>&1 || { note="git checkout failed"; return; }
 		earlier="$(last_review "$pr")"; [ -n "$earlier" ] && [ "$(tail -1 "$earlier")" = "_verdict: CHANGES_REQUIRED_" ] || earlier=""
 		answer="${earlier%.review.md}.fix.log"   # what the fixer of that report said, if this commit is its work
-		[ -n "$earlier" ] && [ -s "$answer" ] && [ "$(last "$pr" 2) $(last "$pr" 3)" = "$sha fixed" ] || answer=""
+		[ -n "$earlier" ] && [ -s "$answer" ] && [ "$(count "$pr" "$sha" fixed)" -gt 0 ] || answer=""
 		t0="$(now)"
 		( cd "$tree" && timeout -k 60 "${AUTOTEAM_REVIEW_TIMEOUT:-1800}" "$HERE/codex_review.sh" --base "origin/$B" --result "$merged" --out "$review" ${earlier:+--earlier "$earlier"} ${answer:+--answer "$answer"} ) >>"$LOG" 2>&1 8>&-; rc=$?
 		tree_sha="$(git rev-parse "$sha^{tree}")" timed review "$t0" "$rc"

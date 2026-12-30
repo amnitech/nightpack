@@ -520,13 +520,14 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
             raise Refused("batch %s waits for it: drop that one first" % ", ".join(needs))
         batch = next(batch for batch in waves[at]["batches"] if batch["id"] == name)
         # What is written down may be an hour old. Something of it already merged has to be tested and read with its wave.
-        tip = self.tip()
-        for pr in self.pull_requests("merged"):
-            if set(pr["closes"]) & set(batch["issues"]) and pr["commit"] and self.within(pr["commit"], tip) and not self.within(pr["commit"], self.state["begin"]):
-                raise Refused("#%d of batch %s is already merged" % (pr["number"], name))
+        # The open ones first: one that merges between the two questions is seen by at least one of them.
         for pr in self.pull_requests("open"):
             if set(pr["closes"]) & set(batch["issues"]) and not self.held(pr["labels"]):
                 raise Refused("#%d is open and could still merge: close it, or label it %s, first" % (pr["number"], self.cfg["PAUSE_LABEL"] or "paused"))
+        landed = [pr for pr in self.pull_requests("merged") if set(pr["closes"]) & set(batch["issues"])]
+        for pr in landed:
+            if not pr["commit"] or not self.within(pr["commit"], self.state["begin"]):
+                raise Refused("#%d of batch %s is already merged" % (pr["number"], name))
         if len(waves[at]["batches"]) > 1:
             waves[at]["batches"].remove(batch)
         elif at == now and self.state["corrections"]:

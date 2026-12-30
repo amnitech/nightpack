@@ -42,19 +42,28 @@ git fetch -q origin "$BRANCH" "pull/$PR/head" || cannot "git fetch failed"
 
 [ -e "$TEAM/journal/approvals/$SHA" ] || cannot "commit $SHA has no recorded approval (a push after the review needs a new review)"
 # Before "was it tested on this base": while CI runs, a new test here would have to be done again.
-CI="$(gh pr view "$PR" --json statusCheckRollup --jq '
-	"read", (.statusCheckRollup[]? | {n: (.name // .context), s: (if (.conclusion // "") != "" then .conclusion else (.state // .status // "") end)}
-	 | (if .s == "SUCCESS" then "passed: " elif (.s | IN("NEUTRAL","SKIPPED")) then "skipped: "
-	    elif (.s | IN("","PENDING","EXPECTED","QUEUED","IN_PROGRESS","WAITING","REQUESTED")) then "running: " else "red: " end) + .n)')" || cannot "CI status unreadable"
-[ "$(head -1 <<< "$CI")" = read ] || cannot "CI status unreadable"
-grep -q '^red: ' <<< "$CI" && stop 4 "CI is red: $(sed -n 's/^red: //p' <<< "$CI" | paste -sd',' -)"
-grep -q '^running: ' <<< "$CI" && stop 7 "CI is running: $(sed -n 's/^running: //p' <<< "$CI" | paste -sd',' -)"
-# Nothing red is not the same as green: a skipped check, or one that never started, says nothing. These must have
-# passed, and every check of that name: two workflows may both call a job "build".
-while IFS= read -r c; do
-	c="$(sed 's/^[[:space:]]*//; s/[[:space:]]*$//' <<< "$c")"; [ -n "$c" ] || continue
-	grep -qxF -- "passed: $c" <<< "$CI" && ! grep -qxF -- "skipped: $c" <<< "$CI" || stop 7 "the required check $c has not passed: it was skipped, or has not run"
-done < <(tr ',' '\n' <<< "${AUTOTEAM_REQUIRED_CHECKS:-}")
+# Read as data, never line by line: a branch chooses the names of its checks.
+CI="$(gh pr view "$PR" --json statusCheckRollup --jq '{checks: .statusCheckRollup} | tojson')" || cannot "CI status unreadable"
+CI="$(REQUIRED="${AUTOTEAM_REQUIRED_CHECKS:-}" python3 -c '
+import json, os, sys
+red, running, passed = [], [], {}
+for c in json.loads(sys.argv[1])["checks"] or []:
+    name = " ".join((c.get("name") or c.get("context") or "?").split())
+    said = c.get("conclusion") or c.get("state") or c.get("status") or ""
+    if said in ("", "PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"): running.append(name)
+    elif said not in ("SUCCESS", "NEUTRAL", "SKIPPED"): red.append(name)
+    flow = c.get("workflowName") or ""
+    for known in {c.get("name") or c.get("context"), "%s / %s" % (flow, c.get("name"))}:
+        passed.setdefault(known, []).append((flow, said == "SUCCESS"))
+if red: print("4 CI is red: " + ", ".join(red)); sys.exit()
+if running: print("7 CI is running: " + ", ".join(running)); sys.exit()
+# Nothing red is not the same as green: a skipped check, or one that never started, says nothing.
+for want in filter(None, (w.strip() for w in os.environ["REQUIRED"].split(","))):
+    found = passed.get(want, [])
+    if len({flow for flow, _ in found}) > 1: print("7 several workflows have a check called %s: AUTOTEAM_REQUIRED_CHECKS must say which, as \"workflow / %s\"" % (want, want)); sys.exit()
+    if not found or not all(ok for _, ok in found): print("7 the required check %s has not passed: it was skipped, or has not run" % want); sys.exit()
+print("0")' "$CI")" && [ -n "$CI" ] || cannot "CI status unreadable"
+[ "$CI" = 0 ] || stop "${CI%% *}" "${CI#* }"
 
 TESTED="$TEAM/journal/tested/$SHA"
 ON="$(cat "$TESTED" 2>/dev/null)"

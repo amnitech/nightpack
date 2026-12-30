@@ -148,13 +148,13 @@ ok "drop: not one that others wait for"     "$(drop A 'batch B waits for it') $(
 ok "a later wave goes, this one stays"      "$(drop C .) $(jq -r '[.waves[].id, (.deferred | sort | join("+"))] | join(" ")' .team/journal/campaign/plan.json) $(next)" "0 2 W1 4+5 batch 1: #1 #2"
 ( flock 9; ok "not while an agent may be doing it" "$(drop B 'loop is at work')" "2 1"; exit "$failed" ) 9> .team/.orchestrator.lock || failed=1
 opened 31 "Closes #3" '["gate:green"]'; ok "nor while its pull request could merge" "$(drop B '#31 is open')" "2 1"
-lands 32 "Closes #1, closes #2"; ok "merged, and nobody has looked yet: not dropped" "$(jq -c .merged .team/journal/campaign/state.json) $(state '.prs["31"].state = "CLOSED"'; plan '.waves[0].batches[1].depends_on = []'; drop A 'waits for it')" "{} 2 1"
-state '.prs["31"] |= (.state = "OPEN" | .labels = ["human-required"])'; next >/dev/null; ok "it waits for a person" "$(is)" "blocked 0 0"
+lands 32 "Closes #1, closes #2"; state '.prs["31"] |= (.state = "OPEN" | .labels = ["human-required"])'; next >/dev/null; ok "it waits for a person" "$(is)" "blocked 0 0"
 ok "dropped: the rest of the wave goes on"  "$(drop B .) $(next) $(is) $(jq -r '.prs["31"].state' "$GH_STATE")" "0 2  testing 0 0 OPEN"
 ok "what is merged is not dropped"          "$(drop A 'already merged')" "2 1"
 w stop; plan '.waves[0].batches |= .[:1] | .waves[1].batches[0].depends_on = [] | .deferred = [3, 5]'; for i in 1 2; do state ".issues[\"$i\"] = {state: \"OPEN\", labels: []}"; done; w start "$tmp/plan.json"; next >/dev/null
 ok "the only batch of this wave: the next one starts" "$(drop A .) $(next) $(is)" "0 2 batch 1: #4 working 0 0"
-ok "nothing would be left: stop it instead" "$(drop C 'wave.py stop')" "2 1"
+lands 33 "Closes #4"; ok "merged, and nobody has looked yet: not dropped" "$(jq -c .merged .team/journal/campaign/state.json) $(drop C '#33 of batch C is already merged')" "{} 2 1"
+w stop; state '.issues["4"].state = "OPEN"'; w start "$tmp/plan.json"; w drop A; ok "nothing would be left: stop it instead" "$(drop C 'wave.py stop')" "2 1"
 }
 
 review() {

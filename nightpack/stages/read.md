@@ -35,8 +35,8 @@ what the team already trusts.
 - **`prepare_cmd`**: the gate works in a fresh worktree, without anything gitignored. What must happen there
   first? `npm ci`, `uv sync`, copying a test config. Empty if nothing.
 - **`validate_full_cmd`**: slower suites that `validate_cmd` leaves out, for risky changes only.
-- **`required_checks`**: the repo has CI → the checks that must have passed, by the names `gh pr checks` shows on a
-  recent pull request. Without them, a workflow that is skipped or never starts stops nothing.
+- **`required_checks`**: the repo has CI → the checks that must have passed, as `workflow / check`. Take them from a recent
+  pull request: `gh pr checks <n> --json name,workflow`. Without them, a workflow that is skipped or never starts stops nothing.
 - **`nightly_cmd`**: suites too slow even for that, run once a night on the base branch.
 - No test command at all → say it now, plainly: the loop would merge on lint alone, or on nothing
   (`validate_cmd` is then `""`). Recommend

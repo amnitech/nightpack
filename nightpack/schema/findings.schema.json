@@ -160,7 +160,7 @@
     },
     "required_checks": {
       "type": "string",
-      "description": "Names of the GitHub checks that must have passed before a merge, separated by commas, as `gh pr checks` shows them on a recent pull request. A skipped or missing one stops the merge. -> AUTOTEAM_REQUIRED_CHECKS. Default '' (none: only red checks stop it)."
+      "description": "Names of the GitHub checks that must have passed before a merge, as \"workflow / check\", separated by commas, e.g. \"CI / build\". A status without a workflow goes by its own name. A skipped or missing one stops the merge. -> AUTOTEAM_REQUIRED_CHECKS. Default '' (none: only red checks stop it)."
     },
     "nightly_cmd": {
       "type": "string",
