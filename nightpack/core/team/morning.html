@@ -45,7 +45,7 @@ function node(tag,text,name){
   if(name) element.className=name;
   return element;
 }
-const when = seconds => new Date(seconds*1000).toLocaleString(undefined,{weekday:'long',hour:'2-digit',minute:'2-digit'});
+const when = seconds => new Date(seconds*1000).toLocaleString(undefined,{weekday:'long',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'});
 const count = (n,one,many) => n+' '+(n===1?one:many);
 function verdict(kind,title,...lines){
   $('#verdict').className=kind;
@@ -56,7 +56,7 @@ function say(page,passed,waiting){
   const careful=passed.filter(i=>i.careful.length).length;
   const look=careful?count(careful,'of them touches','of them touch')+' something sensitive, and comes first.':'';
   if(!page.nights) return verdict('','No night run is set up',
-    count(page.items.length,'change was','changes were')+' merged since you last read. Each passed its own checks. The result was never tested as a whole: set AUTOTEAM_NIGHTLY_CMD.');
+    count(page.items.length,'change was','changes were')+' merged since you last read. Nothing tests the result as a whole: set AUTOTEAM_NIGHTLY_CMD.');
   if(!night) return verdict('','No night has run yet','Nothing below has been through one.');
   if(night.result==='running') return verdict('','The night run is not finished',
     'It started '+when(night.time)+'. Nothing is merged or deployed until it answers.');
@@ -66,6 +66,8 @@ function say(page,passed,waiting){
   if(night.result!=='green') return verdict('bad','The night run gave no answer',
     'It was stopped or took too long, '+when(night.time)+'. It is tried again by itself. This is not a pass.',
     passed.length?merged+' below had passed an earlier night.':'');
+  if(page.now-night.time>26*3600) return verdict('bad','No night run since '+when(night.time),
+    'It passed, but it is too old to say anything about today. Is the gate still running?');
   if(!passed.length) return verdict('good','The night passed',waiting.length?'Nothing new went through it. '+count(waiting.length,'change came','changes came')+' after it.':'Nothing was merged since you last read.');
   verdict('good','The night passed',merged+' merged since you last read, tested together '+when(night.time)+'. '+look);
 }
@@ -75,6 +77,7 @@ function change(item){
   const box=node('article','');
   box.append(node('h3',item.title||item.subject));
   if(item.careful.length) box.append(node('p','Sensitive: '+item.careful.map(why=>why.replace(/^sensitive path: /,'')).join(' · '),'careful'));
+  if(item.described && !item.gated) box.append(node('p','Nothing shows that the gate tested this as it was merged. It may have been merged by hand, or on a base that had just moved.','careful'));
   if(!item.title) box.append(node('p','No plain description yet. The title above is the author’s own.'));
   for(const [key,label] of Object.entries(names)){
     const text=item.parts[key];
@@ -96,8 +99,8 @@ function change(item){
 }
 function group(title,text,items){
   if(!items.length) return;
-  items.sort((a,b)=>(b.careful.length>0)-(a.careful.length>0));
-  $('#changes').append(node('h2',title),node('p',text),...items.map(change));
+  $('#changes').append(node('h2',title),node('p',text),
+    ...[...items].sort((a,b)=>(b.careful.length>0)-(a.careful.length>0)).map(change));
 }
 let through=null;
 async function load(){
@@ -111,9 +114,9 @@ async function load(){
     const waiting=page.nights?page.items.filter(i=>!i.passed):page.items;
     say(page,passed,waiting);
     group('Passed a night','Merged, and tested together with everything else.',passed);
-    group('Not yet through a night',page.nights?'Merged after the last night that passed. They come back tomorrow.':'Merged on their own checks.',waiting);
-    if(page.truncated) $('#changes').append(node('p','Only the 500 most recent changes are shown.'));
-    through=page.nights?page.through:page.items[0]?.sha;
+    group('Not yet through a night',page.nights?'Merged after the last night that passed. They come back tomorrow.':'Merged. No night run is set up to test them together.',waiting);
+    if(page.now-page.gate>3600) $('#verdict').append(node('p','The gate has not run since '+when(page.gate)+': it is paused, or cron has stopped.'));
+    through=page.through;
     $('#done').hidden=!through;
     $('#note').textContent=page.nights?'It clears the changes that passed a night. The others stay.':'It clears everything above.';
   }catch{verdict('bad','The page could not be read','The journal or the repository did not answer. Reload to try again.')}

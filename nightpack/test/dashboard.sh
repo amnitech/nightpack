@@ -91,12 +91,13 @@ with tempfile.TemporaryDirectory() as root:
         git("commit", "-q", "--allow-empty", "-m", subject)
         git("update-ref", "refs/remotes/origin/trunk", "HEAD")
         return git("rev-parse", "HEAD")
-    config = team / "autoteam.config.sh"
-    config.write_text("AUTOTEAM_BASE_BRANCH=trunk   # here\nAUTOTEAM_NIGHTLY_CMD=\"\"\nAUTOTEAM_NIGHTLY_CMD='make slow'\n")
+    effective = journal / "effective"
     start = commit("start")
     from dashboard import morning, review
     assert morning(team) == {"state": "not-started"}
     (journal / "reviewed").write_text(start + "\n")
+    assert morning(team) == {"state": "not-started"}, "the gate has not said what it goes by"
+    effective.write_text("base=trunk\nnights=on\n")
     one = commit("Lower the limit (#7)")
     git("checkout", "-q", "-b", "side"); git("commit", "-q", "--allow-empty", "-m", "a step"); git("checkout", "-q", "-")
     git("merge", "-q", "--no-ff", "-m", "Merge pull request #8 from o/side", "side"); two = git("rev-parse", "HEAD")
@@ -109,11 +110,12 @@ with tempfile.TemporaryDirectory() as root:
     night("green", two)
     page = morning(team)
     assert [(i["sha"], i["pr"], i["passed"]) for i in page["items"]] == [(three, None, False), (two, "8", True), (one, "7", True)]
-    assert page["items"][1]["undo"] == "git revert -m 1 " + two[:12] and page["items"][2]["undo"] == "git revert " + one[:12]
-    (journal / "changes" / (one + ".lane")).write_text("LANE=2\nWHY=sensitive path: a\n")
+    assert page["items"][1]["undo"] == "git revert -m 1 " + two and page["items"][2]["undo"] == "git revert " + one
+    (journal / "changes" / (one + ".lane")).write_text("LANE=2\nWHY=sensitive path: a\nGATE=passed\n")
     (journal / "changes" / (one + ".md")).write_text("### Smaller limit\n\n**What changed.** a **b** c\nmore\n\n**What is missing.** Nothing found\n")
     first = morning(team)["items"][2]
     assert first["title"] == "Smaller limit" and first["careful"] == ["sensitive path: a"]
+    assert first["gated"] and not morning(team)["items"][1]["gated"]
     assert first["parts"] == {"What changed": "a **b** c\nmore", "What is missing": "Nothing found"}, first["parts"]
     night("running", three); night("red", three); (journal / "night-red").write_text(three)
     page = morning(team)
@@ -132,9 +134,9 @@ with tempfile.TemporaryDirectory() as root:
         finally:
             server.terminate()
     assert [i["sha"] for i in morning(team)["items"]] == [three]
-    config.write_text("AUTOTEAM_BASE_BRANCH=trunk\n")
+    effective.write_text("base=trunk\nnights=\n")
     page = morning(team)
-    assert not page["nights"] and review(team, three) and morning(team)["items"] == []
+    assert not page["nights"] and page["through"] == three and review(team, three) and morning(team)["items"] == []
     (journal / "reviewed").write_text("--all")
     assert morning(team) == {"state": "not-started"}
 print("DASHBOARD PASS")

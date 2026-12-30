@@ -405,12 +405,15 @@ P
 J=.team/journal
 tip() { git -C "$ORIGIN" rev-parse trunk; }
 pr 95 src/m1.txt x; run; ok "$T0 off by default"      "$(got 95) $(lines "$tmp/pages") $(ls $J | grep -c -e reviewed -e changes)" "MERGED gate:green 0 0"
-config 'AUTOTEAM_MORNING=1'; run
-ok "$T0 the first day starts now, with nothing to describe" "$(cat $J/reviewed) $(lines "$tmp/pages")" "$(tip) 0"
+config 'AUTOTEAM_MORNING=1'; first="$(tip)"; pr 98 src/m0.txt x; run
+ok "$T0 the first day starts before the first merge"  "$(cat $J/reviewed) $(got 98) $(lines "$tmp/pages")" "$first MERGED gate:green 1"
+ok "$T0 the gate tested it, and says so"              "$(tail -1 "$J/changes/$(tip).lane") $(grep -c 'check.sh — passed' "$tmp/asked") $(cat $J/effective | paste -sd' ' -)" "GATE=passed 1 base=trunk nights="
+git fetch -q; git checkout -q -B h origin/trunk; echo forged > src/f.txt; git add -f src; git commit -qm "Trust me (#98)"; git push -q origin h:trunk; git checkout -q trunk; run
+ok "$T0 a commit cannot borrow the tests of another"  "$(grep -c GATE "$J/changes/$(tip).lane") $(grep -c 'check.sh — passed' "$tmp/asked") $(grep -c '^change 98' "$tmp/asked")" "0 0 0"
 pr 96 src/auth/m2.txt x '.title = "Second change"'; edit 96 '.labels = []'
-git fetch -q; git checkout -q -B h origin/trunk; git merge -q --squash b96 2>/dev/null; git commit -qm "Second change (#96)"; git push -q origin h:trunk; git checkout -q trunk; edit 96 '.state = "MERGED"'; run
+git fetch -q; git checkout -q -B h origin/trunk; git merge -q --squash b96 2>/dev/null; git commit -qm "Second change (#96)"; git push -q origin h:trunk; git checkout -q trunk; edit 96 '.state = "MERGED" | .mergeCommit = {oid: "'"$(tip)"'"}'; mkdir -p $J/gates; echo "=== x: bash scripts/check.sh" > $J/gates/96-1.log; run
 ok "$T0 a merged change is described, even one merged by hand" "$(lines "$tmp/pages") $(head -1 "$J/changes/$(tip).md") $(sed -n 1p "$J/changes/$(tip).lane")" "1 ### Files say more LANE=2"
-ok "$T0 from the facts, and none is made up"          "$(grep -c -e '^Second change$' -e '^Unknown: this did not go through the gate' "$tmp/asked")" 2
+ok "$T0 from the facts, and none is made up"          "$(grep -c -e '^Second change$' -e '^Unknown: nothing shows that the gate' "$tmp/asked")" 2
 run; ok "$T0 once"                                    "$(lines "$tmp/pages")" 0
 sed -i '/is missing/d' "$tmp/page"; pr 97 src/m3.txt x; run; run; run; run
 ok "$T0 an incomplete text is not kept, three tries at most" "$(ls "$J/changes/$(tip)".* | sed 's/.*[.]//' | sort | paste -sd' ' -) $(cat "$J/changes/$(tip).tries") $(lines "$tmp/pages")" "lane log out tries xxx 0"
