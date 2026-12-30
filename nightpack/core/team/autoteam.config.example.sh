@@ -49,6 +49,8 @@ AUTOTEAM_LIGHT_MAX_LINES="150"                    # above this, a change is neve
 # Files that are part of the gate, besides .team/, .claude/, CI, CLAUDE.md, AGENT.md, AGENTS.md and what the checks run.
 AUTOTEAM_GATE_PATHS=""                            # shell patterns, e.g. "vitest.config.ts tests/conftest.py"
 AUTOTEAM_PACKET="1"                               # 1: an agent writes a one-screen page for the person who decides on a risky change
+AUTOTEAM_MORNING="0"                              # 1: an agent describes each merged change in plain words, for the morning page of
+                                                  # .team/dashboard.py. One model call per change
 
 # ── Hidden acceptance tests: scenarios written from the issue before the work, judged without the diff ──
 AUTOTEAM_HOLDOUT="0"                              # 1 = on. Two more model calls per issue

@@ -117,7 +117,13 @@ From a repository with the loop installed, run `python3 .team/dashboard.py` and 
 Stop with Ctrl+C. To try it before updating, run
 `python3 nightpack/core/team/dashboard.py --repo /path/to/your-repo` from the kit.
 
-The read-only page refreshes every 15 seconds. Filter by outcome, search by PR number, commit or
+**The morning page** opens first. It says whether the night passed, then lists what was merged since you last
+read: what passed that night, and what came after it. With `AUTOTEAM_MORNING="1"` each change has a plain
+description, written by an agent that did not make it; without it, the page does not start.
+The verdict, the split and the command that undoes a change come from the journal and from git, never from a model.
+"I have read this" writes one file, `.team/journal/reviewed`, and clears what passed a night.
+
+**The gate monitor**, at `/gate`, refreshes every 15 seconds. Filter by outcome, search by PR number, commit or
 note, and expand a row for up to 20 recent events. It reads the last 64 KiB of each local gate
 journal, the pause flag and the cooldown. A decision page does not replace a gate verdict.
 Each row is the last recorded check of the commit it names, not the current state of the pull request.
@@ -125,4 +131,5 @@ The journal can include closed PRs and cannot tell you whether cron is running. 
 `.team/gate_runner.sh --status` for current GitHub labels.
 
 The server listens only on IPv4 loopback. Other users on that machine can read the displayed
-journal notes while it runs. Keep it on a trusted machine and avoid forwarding the port.
+journal notes while it runs. Keep it on a trusted machine.
+On a server, open it through `ssh -L 8765:127.0.0.1:8765 <server>`; never publish the port.

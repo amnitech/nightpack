@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nightpack · Morning page</title>
+<style>
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#f8f8f4;color:#22241f;font:16px/1.55 system-ui,sans-serif}
+main{width:min(860px,92%);margin:auto;padding-bottom:60px}
+header{display:flex;align-items:center;gap:14px;height:78px;border-bottom:1px solid #d5d6cd}
+header strong{font-size:23px;letter-spacing:-1px}
+svg{width:32px;flex:none}
+a{color:inherit}header a{margin-left:auto;font-size:14px}
+code,time{font:13px ui-monospace,monospace;color:#62665d;overflow-wrap:anywhere}
+#verdict{margin:32px 0;padding:26px 28px;border-radius:14px;background:#e7e8e0}
+#verdict.good{background:#dcefe1}#verdict.bad{background:#fbe2d7}
+h1{font:normal clamp(30px,5vw,46px)/1.1 Georgia,serif;letter-spacing:-.03em;margin:0}
+#verdict p{margin:12px 0 0}
+h2{font-size:20px;margin:40px 0 4px}h2+p{margin:0 0 14px;color:#62665d;font-size:15px}
+article{padding:20px 0;border-top:1px solid #d5d6cd}
+h3{font-size:18px;line-height:1.35;margin:0 0 8px}
+article p{margin:6px 0;white-space:pre-line;overflow-wrap:anywhere}
+article p b{font-weight:600}
+.careful{color:#983b17}
+details{margin-top:10px}summary{cursor:pointer;padding:6px 0;font-size:15px;color:#4d5148}
+button{font:inherit;font-weight:600;border:0;border-radius:10px;background:#d8531c;color:#fff;padding:13px 22px;min-height:44px;cursor:pointer}
+button:disabled{opacity:.5}
+button:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #22251f;outline-offset:2px}
+#done{margin-top:34px}#done p{color:#62665d;font-size:15px}
+</style>
+<main>
+<header>
+<svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#d8531c" d="M22 1A16 16 0 1 0 31 21 15 15 0 0 1 22 1"/><path d="M23 4l1.5 5L30 11l-5.5 1.5L23 18l-2-5.5L16 11l5-2Z"/></svg>
+<strong>nightpack</strong><a href="/gate">Gate monitor</a>
+</header>
+<div id="verdict" role="status"><h1>Loading…</h1></div>
+<div id="changes"></div>
+<div id="done" hidden><button id="read">I have read this</button><p id="note"></p></div>
+</main>
+<script>
+const $ = selector => document.querySelector(selector);
+function node(tag,text,name){
+  const element=document.createElement(tag);
+  element.textContent=text;
+  if(name) element.className=name;
+  return element;
+}
+const when = seconds => new Date(seconds*1000).toLocaleString(undefined,{weekday:'long',hour:'2-digit',minute:'2-digit'});
+const count = (n,one,many) => n+' '+(n===1?one:many);
+function verdict(kind,title,...lines){
+  $('#verdict').className=kind;
+  $('#verdict').replaceChildren(node('h1',title),...lines.filter(Boolean).map(line=>node('p',line)));
+}
+function say(page,passed,waiting){
+  const night=page.night, merged=count(passed.length,'change','changes');
+  const careful=passed.filter(i=>i.careful.length).length;
+  const look=careful?count(careful,'of them touches','of them touch')+' something sensitive, and comes first.':'';
+  if(!page.nights) return verdict('','No night run is set up',
+    count(page.items.length,'change was','changes were')+' merged since you last read. Each passed its own checks. The result was never tested as a whole: set AUTOTEAM_NIGHTLY_CMD.');
+  if(!night) return verdict('','No night has run yet','Nothing below has been through one.');
+  if(night.result==='running') return verdict('','The night run is not finished',
+    'It started '+when(night.time)+'. Nothing is merged or deployed until it answers.');
+  if(night.result==='red'||page.held) return verdict('bad','The night run failed',
+    when(night.time)+'. Merging and deploying have stopped. Only a repair that passes the night’s tests can go in.',
+    passed.length?merged+' below had passed an earlier night.':'');
+  if(night.result!=='green') return verdict('bad','The night run gave no answer',
+    'It was stopped or took too long, '+when(night.time)+'. It is tried again by itself. This is not a pass.',
+    passed.length?merged+' below had passed an earlier night.':'');
+  if(!passed.length) return verdict('good','The night passed',waiting.length?'Nothing new went through it. '+count(waiting.length,'change came','changes came')+' after it.':'Nothing was merged since you last read.');
+  verdict('good','The night passed',merged+' merged since you last read, tested together '+when(night.time)+'. '+look);
+}
+const names={'What changed':'','What is missing':'Missing: ','What could go wrong':'Risk: ','Worth a look':'Worth a look: '};
+const empty=/^(nothing|none)( found| known| visible)?\.?$/i;
+function change(item){
+  const box=node('article','');
+  box.append(node('h3',item.title||item.subject));
+  if(item.careful.length) box.append(node('p','Sensitive: '+item.careful.map(why=>why.replace(/^sensitive path: /,'')).join(' · '),'careful'));
+  if(!item.title) box.append(node('p','No plain description yet. The title above is the author’s own.'));
+  for(const [key,label] of Object.entries(names)){
+    const text=item.parts[key];
+    if(!text || (label && empty.test(text))) continue;
+    const line=node('p',text);
+    if(label) line.prepend(node('b',label));
+    box.append(line);
+  }
+  const more=node('details','');
+  more.append(node('summary','Proof, and how to undo it'));
+  if(item.parts['What was checked']) more.append(node('p',item.parts['What was checked']));
+  const undo=node('p','To undo: ');
+  undo.append(node('code',item.undo));
+  const source=node('p','');
+  source.append(node('code',(item.pr?'#'+item.pr+' · ':'without a pull request · ')+item.sha.slice(0,12)+' · '+item.author+' · '+new Date(item.time*1000).toLocaleString()));
+  more.append(undo,source);
+  box.append(more);
+  return box;
+}
+function group(title,text,items){
+  if(!items.length) return;
+  items.sort((a,b)=>(b.careful.length>0)-(a.careful.length>0));
+  $('#changes').append(node('h2',title),node('p',text),...items.map(change));
+}
+let through=null;
+async function load(){
+  try{
+    const response=await fetch('/morning');
+    if(!response.ok) throw Error();
+    const page=await response.json();
+    $('#changes').replaceChildren(); $('#done').hidden=true;
+    if(page.state!=='ok') return verdict('','The morning page is not started','Set AUTOTEAM_MORNING to 1. The first day starts at the next pass of the gate.');
+    const passed=page.nights?page.items.filter(i=>i.passed):[];
+    const waiting=page.nights?page.items.filter(i=>!i.passed):page.items;
+    say(page,passed,waiting);
+    group('Passed a night','Merged, and tested together with everything else.',passed);
+    group('Not yet through a night',page.nights?'Merged after the last night that passed. They come back tomorrow.':'Merged on their own checks.',waiting);
+    if(page.truncated) $('#changes').append(node('p','Only the 500 most recent changes are shown.'));
+    through=page.nights?page.through:page.items[0]?.sha;
+    $('#done').hidden=!through;
+    $('#note').textContent=page.nights?'It clears the changes that passed a night. The others stay.':'It clears everything above.';
+  }catch{verdict('bad','The page could not be read','The journal or the repository did not answer. Reload to try again.')}
+}
+$('#read').onclick=async()=>{
+  $('#read').disabled=true;
+  try{
+    const response=await fetch('/reviewed',{method:'POST',body:through});
+    if(response.status===409){ await load(); $('#note').textContent='The page had changed since you opened it. Here is the current one.'; }
+    else if(!response.ok) throw Error();
+    else { await load(); scrollTo(0,0); }
+  }catch{$('#note').textContent='It could not be saved. Nothing was cleared.'}
+  $('#read').disabled=false;
+};
+load();
+</script>
+</html>

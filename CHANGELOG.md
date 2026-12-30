@@ -23,6 +23,10 @@
 
 - `AUTOTEAM_NIGHTLY_CMD` runs once a night on the base branch. A failure stops merges and deploys; after a second one, an issue is opened for the loop. Only a pull request that closes it and passes the night's tests may merge. A run that did not finish is tried again and never counts as passed. Off by default.
 
+### The morning page
+
+- `AUTOTEAM_MORNING="1"`: an agent that did not write a change describes it in plain words once it is merged: what is different, what is missing, the risk, what to look at. `.team/dashboard.py` now opens on that page. It says first whether the night passed, separates what went through it from what did not, and gives the command that undoes each change. "I have read this" clears what you have read. The gate monitor moved to `/gate`.
+
 ### Deciding, and not colliding
 
 - When a risky change needs a person, an agent that can only read writes a one-screen page on the pull request: the question, what changes if you merge, what was checked and by whom, what could still go wrong. `AUTOTEAM_PACKET=0` turns it off.

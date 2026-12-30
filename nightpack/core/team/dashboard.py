@@ -1,8 +1,14 @@
-"""Read-only, loopback-only view of the local Nightpack journal."""
+"""Loopback-only view of the local Nightpack journal: the morning page, and the gate monitor.
+
+It reads, with one exception: "I have read this" writes .team/journal/reviewed, the commit up to which
+the owner has read. Changes before it leave the page.
+"""
 import argparse
 import json
 import os
 import re
+import subprocess
+import tempfile
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -53,15 +59,108 @@ def snapshot(team):
                 cooldown=max(0, int(until or 0) - now), rows=rows)
 
 
+def git(team, *args):
+    done = subprocess.run(["git", "-C", str(team.parent), *args], capture_output=True, timeout=20)
+    if done.returncode:
+        raise ValueError("git " + args[0] + " failed")
+    return done.stdout.decode("utf-8", "replace").strip()
+
+
+def setting(team, key):
+    """A plain KEY="value" of the config. The file is a script: it is read here, never run."""
+    found = re.findall(r"""^[ \t]*%s=(?:"([^"]*)"|'([^']*)'|([^\s#;]*))""" % key,
+                       (team / "autoteam.config.sh").read_text("utf-8", "replace"), re.M)
+    return "".join(found[-1]) if found else ""
+
+
+def morning(team):
+    """What was merged since the owner last read, split at the last commit that passed a night."""
+    journal = team / "journal"
+    changes = journal / "changes"
+    if team.is_symlink() or journal.is_symlink() or changes.is_symlink():
+        raise ValueError("Linked journal directory")
+    since = tail(journal / "reviewed", 128).strip()
+    if not re.fullmatch(r"[0-9a-f]{40,64}", since):
+        return dict(state="not-started")
+    base = "refs/remotes/origin/" + (setting(team, "AUTOTEAM_BASE_BRANCH") or "main")
+    nights = []
+    for line in tail(journal / "nights.tsv").split("\n")[:-1]:
+        fields = line.split("\t")
+        if len(fields) == 4 and re.fullmatch(r"[0-9]{1,12}", fields[0]) and re.fullmatch(r"[0-9a-f]{40,64}", fields[1]):
+            nights.append(dict(time=int(fields[0]), sha=fields[1], result=fields[2]))
+    # --first-parent: what a merge brought in is one change, not each of its commits.
+    log = git(team, "log", "--first-parent", "-n", "500", "--format=%H%x1f%P%x1f%ct%x1f%an%x1f%s", since + ".." + base, "--")
+    rows = [line.split("\x1f", 4) for line in log.split("\n") if line]
+    order = [row[0] for row in rows]
+    good = next((n["sha"] for n in reversed(nights) if n["result"] == "green"), None)
+    if good in order:
+        cut = order.index(good)
+    else:   # older than everything here, or a night that passed on a history since rewritten: nothing is proven
+        cut = len(order)
+    items = []
+    for n, (sha, parents, stamp, author, subject) in enumerate(rows):
+        pr = re.match(r"Merge pull request #([0-9]+) ", subject) or re.search(r"\(#([0-9]+)\)$", subject)
+        lane = tail(changes / (sha + ".lane"), 8192)
+        text = tail(changes / (sha + ".md"), 16384)
+        parts = dict((k.rstrip("."), v.strip()) for k, v in
+                     re.findall(r"^\*\*([^*\n]+)\*\*[ \t]*(.*?)(?=^\*\*|\Z)", text, re.M | re.S))
+        items.append(dict(
+            sha=sha, pr=pr and pr.group(1), time=int(stamp), subject=subject[:300], author=author[:100],
+            title=text.split("\n", 1)[0].lstrip("# ")[:300] if text else "", parts=parts,
+            careful=re.findall(r"^WHY=(.*)$", lane, re.M)[:5] if re.search(r"^LANE=2$", lane, re.M) else [],
+            passed=n >= cut, undo="git revert %s%s" % ("-m 1 " if " " in parents else "", sha[:12])))
+    return dict(state="ok", branch=base[len("refs/remotes/origin/"):], since=since,
+                through=good if good in order else None, nights=bool(setting(team, "AUTOTEAM_NIGHTLY_CMD")),
+                night=nights[-1] if nights else None, held=(journal / "night-red").exists(),
+                truncated=len(rows) == 500, items=items)
+
+
+def review(team, sha):
+    """The owner has read everything up to this commit. Only one that passed a night can be closed."""
+    page = morning(team)
+    if page["state"] != "ok" or sha != (page["through"] if page["nights"] else page["items"] and page["items"][0]["sha"]):
+        return False   # the page they read is not the current one any more
+    fd, name = tempfile.mkstemp(dir=team / "journal")
+    with os.fdopen(fd, "w") as stream:
+        stream.write(sha + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(name, team / "journal/reviewed")
+    return True
+
+
 class Dashboard(BaseHTTPRequestHandler):
-    def do_GET(self):
+    def ours(self):
         port = self.server.server_port
-        hosts = [["127.0.0.1:%d" % port]] + ([["127.0.0.1"]] if port == 80 else [])
-        if self.headers.get_all("Host") not in hosts:
+        return self.headers.get_all("Host") in [["127.0.0.1:%d" % port]] + ([["127.0.0.1"]] if port == 80 else [])
+
+    def do_POST(self):
+        # Any page of the browser can send a form here. Only ours has this origin.
+        if not self.ours() or self.headers.get_all("Origin") != ["http://" + self.headers["Host"]]:
             return self.send_error(403)
-        if self.path == "/":
-            data = self.server.page
+        size = self.headers.get("Content-Length", "")
+        if self.path != "/reviewed" or not re.fullmatch(r"[0-9]{1,3}", size):
+            return self.send_error(404)
+        try:
+            done = review(self.server.team, self.rfile.read(int(size)).decode("ascii", "replace"))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return self.send_error(503)
+        self.send_response(204 if done else 409)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_GET(self):
+        if not self.ours():
+            return self.send_error(403)
+        if self.path in self.server.pages:
+            data = self.server.pages[self.path]
             mime = "text/html"
+        elif self.path == "/morning":
+            try:
+                data = json.dumps(morning(self.server.team)).encode()
+            except (OSError, ValueError, subprocess.SubprocessError):
+                return self.send_error(503)
+            mime = "application/json"
         elif self.path == "/status":
             try:
                 data = json.dumps(snapshot(self.server.team)).encode()
@@ -89,11 +188,12 @@ if __name__ == "__main__":
     team = args.repo.resolve() / ".team" if args.repo else here
     if team.name != ".team" or not team.is_dir() or team.is_symlink():
         parser.error("Use --repo to select a repository with an installed .team directory")
-    page = here / "dashboard.html"
-    if page.is_symlink() or not page.is_file():
-        parser.error("dashboard.html is missing, or is a link")
+    pages = {"/": here / "morning.html", "/gate": here / "dashboard.html"}
+    for page in pages.values():
+        if page.is_symlink() or not page.is_file():
+            parser.error(page.name + " is missing, or is a link")
     with ThreadingHTTPServer(("127.0.0.1", args.port), Dashboard) as server:
-        server.page = page.read_bytes()
+        server.pages = {path: page.read_bytes() for path, page in pages.items()}
         server.team = team
         print("Nightpack  http://127.0.0.1:%d/" % server.server_port, flush=True)
         try:
