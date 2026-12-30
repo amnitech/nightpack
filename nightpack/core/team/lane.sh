@@ -9,6 +9,9 @@
 #   LANE=1  ordinary  Full validation and the external reviewer.
 #   LANE=2  risk      Sensitive path, deletion, large diff, or a change to the gate itself.
 #                     Same checks as lane 1 (or AUTOTEAM_VALIDATE_FULL_CMD), then a person merges.
+#                     With AUTOTEAM_AUTOMERGE=all it also prints ALONE=1: no person before the merge,
+#                     the owner reads about it the next morning. Never for .team/ itself: what stops the
+#                     machine, and what it may do, is not for the machine to change.
 #
 # Usage: lane.sh <base-ref> <commit>               prints LANE=<n>, then one WHY=<reason> per line
 #        lane.sh --gate-files <base-ref> <commit>  prints the changed files that are part of the gate
@@ -96,7 +99,16 @@ if [ -n "${AUTOTEAM_SENSITIVE_PATHS:-}" ]; then
 fi
 [ -z "$DELETED" ] || why+=("deletes or renames: $(paste -sd' ' - <<< "$DELETED")")
 [ "$N_LINES" -le "$MAX" ] || why+=("$N_LINES changed lines, more than $MAX")
-if [ "${#why[@]}" -gt 0 ]; then echo LANE=2; printf 'WHY=%s\n' "${why[@]}"; exit 0; fi
+if [ "${#why[@]}" -gt 0 ]; then
+	echo LANE=2; printf 'WHY=%s\n' "${why[@]}"
+	if [ "${AUTOTEAM_AUTOMERGE:-0}" = all ]; then
+		# A name between quotes may hide any path: it counts as .team/ too.
+		if grep -qiE '^"|^\.team/' <<< "$GATE_FILES"; then echo "WHY=.team/ is only changed by a person"
+		elif [ -z "${AUTOTEAM_NIGHTLY_CMD:-}" ] || [ "${AUTOTEAM_MORNING:-0}" != 1 ]; then echo "WHY=merging risky changes alone needs a night run and the morning page (AUTOTEAM_NIGHTLY_CMD, AUTOTEAM_MORNING)"
+		else echo ALONE=1; fi
+	fi
+	exit 0
+fi
 
 light=0
 if [ -n "${AUTOTEAM_LIGHT_PATHS:-}" ] && [ "$N_LINES" -le "$LIGHT_MAX" ]; then

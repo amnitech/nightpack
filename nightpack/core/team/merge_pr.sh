@@ -64,9 +64,9 @@ grep -q '^running: ' <<< "$CHECKS" && stop 7 "CI is running: $(sed -n 's/^runnin
 [ "$CHECKS" = "none pending" ] || cannot "CI status unreadable"
 
 why=()
-[ "${AUTOTEAM_AUTOMERGE:-0}" = 1 ] || why+=("automatic merging is off (AUTOTEAM_AUTOMERGE)")
+[[ "${AUTOTEAM_AUTOMERGE:-0}" =~ ^(1|all)$ ]] || why+=("automatic merging is off (AUTOTEAM_AUTOMERGE)")
 case "$LABELS" in *",$(low "$HUMAN"),"*) why+=("it carries the $HUMAN label") ;; esac
-if [ "$LANE" != 0 ] && [ "$LANE" != 1 ]; then
+if [ "$LANE" != 0 ] && [ "$LANE" != 1 ] && ! grep -qx ALONE=1 <<< "$LANE_OUT"; then
 	while IFS= read -r w; do why+=("$w"); done < <(sed -n 's/^WHY=//p' <<< "$LANE_OUT")
 	[ "${#why[@]}" -gt 0 ] || why+=("risk lane")
 fi

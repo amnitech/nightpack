@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # gate-runner.sh — does a pull request get the verdict it deserves, and only that one?
 # Hermetic: a scratch repo, a fake `gh` with real state, stub reviewer and stub fixer. Needs jq.
-# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times | race | night | morning]   (default: all, in parallel)
+# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times | race | night | morning | alone]   (default: all, in parallel)
 set -uo pipefail
-GROUPS_="verdicts limits waits config packet hidden wake times race night morning"
+GROUPS_="verdicts limits waits config packet hidden wake times race night morning alone"
 if [ $# = 0 ]; then
 	out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT; rc=0
 	for g in $GROUPS_; do bash "$0" "$g" > "$out/$g" 2>&1 & eval "pid_$g=$!"; done
@@ -421,6 +421,34 @@ sed -i '/is missing/d' "$tmp/page"; pr 97 src/m3.txt x; run; run; run; run
 ok "$T0 an incomplete text is not kept, three tries at most" "$(ls "$J/changes/$(tip)".* | sed 's/.*[.]//' | sort | paste -sd' ' -) $(cat "$J/changes/$(tip).tries") $(lines "$tmp/pages")" "gate lane log out tries xxx 0"
 ok "$T0 and its worktree is gone"                     "$(git worktree list | wc -l | tr -d ' ')" 1
 }
+alone() {
+T0='all:'
+all() { config 'AUTOTEAM_AUTOMERGE=all' 'AUTOTEAM_MORNING=1' 'AUTOTEAM_NIGHTLY_CMD="! grep -rq LEAK src 2>/dev/null"' 'AUTOTEAM_NIGHT_AT=00:00' "$@"; }
+cp "$tmp/bin/reviewer" "$tmp/reviewer"; sed -i 's/^echo x/printf "%s" "${@: -1}" > "$T\/prompt"; echo x/' "$tmp/bin/reviewer"
+all; pr 101 src/auth/a.txt x; run
+ok "$T0 a sensitive change is reviewed, then merges"  "$(got 101) $(lines "$tmp/reviews")" "MERGED gate:green 1"
+ok "$T0 the reviewer is not asked about checks it does not touch" "$(grep -c 'edits what checks' "$tmp/prompt")" 0
+pr 102 scripts/check.sh "[ \$? = 0 ] && ! grep -rq WORSE src"; run
+ok "$T0 a new check passes with the old ones: merges" "$(got 102) $(awk -F'\t' '$2 == 102 {print $7}' .team/journal/stages.tsv | paste -sd' ' -)" "MERGED gate:green merge tests old-checks review round"
+ok "$T0 and the reviewer was asked if they got weaker" "$(grep -c 'edits what checks' "$tmp/prompt") $(grep -c '^scripts/check.sh' "$tmp/prompt")" "1 1"
+pr 103 src/b.txt BUG; git checkout -q b103; echo true > scripts/check.sh; git commit -qam "make it pass"; git push -q origin b103; git checkout -q trunk; echo true > "$tmp/fixer"; run
+ok "$T0 a change that turns off the check it fails: red" "$(got 103) $(said 103 'changes its own checks') $(lines "$tmp/reviews")" "OPEN gate:changes-required,human-required 1 0"
+close 103
+pr 104 scripts/check.sh "true # SMELL"; run
+ok "$T0 the reviewer can refuse it"                   "$(got 104)" "OPEN gate:changes-required,human-required"
+close 104
+pr 105 .team/lane.sh "# mine"; run
+ok "$T0 .team/ goes to a person, unread"              "$(got 105) $(lines "$tmp/reviews")" "OPEN human-required 0"
+close 105
+pr 106 src/leak.txt LEAK; run; sed -i 's/^[0-9]*/1/' .team/journal/nights.tsv; run; run
+n="$(cut -s -d' ' -f2 .team/journal/night-red)"
+pr 107 scripts/check.sh "echo repaired" ".closingIssuesReferences = [{number: ${n:-0}}]"; git checkout -q b107; echo ok > src/leak.txt; git commit -qam repair; git push -q origin b107; git checkout -q trunk; run
+ok "$T0 a repair of the night that also changes checks: a person" "${n:+red} $(got 107)" "red OPEN gate:green,human-required"
+close 107
+all 'AUTOTEAM_NIGHTLY_CMD=""'; pr 108 src/auth/b.txt x; run
+ok "$T0 without a night run, a risky change waits"    "$(got 108) $(said 108 'needs a night run')" "OPEN gate:green,human-required 2"
+ok "$T0 and the worktrees are gone"                   "$(git worktree list | wc -l | tr -d ' ')" 1
+}
 configs() {
 git fetch -q; git merge -q --ff-only origin/trunk; mkdir -p src; echo BUG > src/base.txt; git add -f src; git commit -qm "break trunk"; git push -q origin trunk
 pr 17 src/m.txt x; run
@@ -465,5 +493,5 @@ close 29
 config 'AUTOTEAM_PREPARE_CMD="echo ready > prepared"' 'AUTOTEAM_VALIDATE_CMD="test -f prepared"' 'AUTOTEAM_VALIDATE_FULL_CMD="false"'; pr 24 src/t.txt x; run
 ok "the setup command runs before the checks"         "$(got 24)" "MERGED gate:green"
 }
-case "$1" in verdicts|limits|waits|packet|hidden|wake|times|race|night|morning) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
+case "$1" in verdicts|limits|waits|packet|hidden|wake|times|race|night|morning|alone) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
 exit "$failed"

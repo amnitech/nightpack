@@ -324,13 +324,15 @@ gate_one() {  # pr
 }
 
 judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
-	local pr="$1" sha="$2" review="$3" out rc tree="$TREES-gate-$1" base_sha tree_sha t0 cmd merged HOLDOUT=""
+	local pr="$1" sha="$2" review="$3" out rc tree="$TREES-gate-$1" base_sha tree_sha t0 cmd merged own="" f HOLDOUT=""
 	result=unavailable note=""; t0="$(now)"
 	git fetch -q origin "$B" "pull/$pr/head" || { note="git fetch failed"; return; }
 	base_sha="$(git rev-parse "origin/$B")"
 	out="$("$HERE/lane.sh" "origin/$B" "$sha" 2>>"$LOG")"; rc=$?
 	LANE="$(sed -n 's/^LANE=//p' <<< "$out")"; LANE_WHY="$(sed -n 's/^WHY=//p' <<< "$out" | paste -sd';' -)"
 	[ "$rc" = 0 ] || { note="$LANE_WHY"; return; }
+
+	! grep -qx ALONE=1 <<< "$out" || own="$("$HERE/lane.sh" --gate-files "origin/$B" "$sha" 2>>"$LOG")" || { note="lane.sh failed"; return; }
 
 	# Test what the base branch would become, not the branch on its own.
 	out="$(new_tree "$tree" "$sha")" || { note="could not create a worktree: $(head -1 <<< "$out")"; return; }
@@ -365,6 +367,20 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 			else result=base-red note="\`$B\` itself fails the same checks, at $base_sha"; fi
 			return ;;
 	esac
+	if [ -n "$own" ]; then   # it changes its own checks, and no person will look first: the checks of the base must pass too
+		new_tree "$tree" "$merged" >>"$LOG" || { note="could not create a worktree"; return; }
+		while IFS= read -r f; do
+			if git cat-file -e "$base_sha:$f" 2>/dev/null; then git -C "$tree" checkout -q "$base_sha" -- "$f"; else rm -rf "${tree:?}/$f"; fi || { note="could not restore $f"; return; }
+		done <<< "$own"
+		out="$cmd"; [ ! -f "$tree/scripts/knowledge/kb_gate.sh" ] || out="$(printf '{ %s\n} && bash scripts/knowledge/kb_gate.sh origin/%q' "$cmd" "$B")"
+		checks "$tree" "$out" old-checks; rc=$?
+		new_tree "$tree" "$merged" >>"$LOG" || { note="could not create a worktree"; return; }
+		case "$rc" in
+			0) ;;
+			124|137) note="the checks of \`$B\` did not finish on it"; return ;;
+			*) result=red note="it changes its own checks, and the ones on \`$B\` fail on it: \`$cmd\`"; return ;;
+		esac
+	fi
 	if [ -f "$tree/scripts/knowledge/kb_gate.sh" ]; then
 		t0="$(now)"
 		( cd "$tree" && env -u GH_TOKEN -u GITHUB_TOKEN timeout -k 10 300 bash scripts/knowledge/kb_gate.sh "origin/$B" ) >>"$LOG" 2>&1 </dev/null 8>&-; rc=$?
@@ -403,7 +419,9 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 		new_tree "$tree" "$merged" >>"$LOG" || { note="could not create a worktree"; return; }
 		night_checks "$tree"; rc=$?
 		case "$rc" in
-			0) echo "$base_sha" > "$J/tested/$sha.night" ;;
+			0) echo "$base_sha" > "$J/tested/$sha.night"
+			   # A night can also be made to pass by changing what it runs.
+			   [ -z "$own" ] || to_person "$pr" || { note="a person must decide, and the pull request cannot be labelled $HUMAN"; return; } ;;
 			124|137|143) note="the night's tests did not finish"; return ;;
 			*) result=red note="it says it repairs the night run, which still fails with it: \`$AUTOTEAM_NIGHTLY_CMD\`"; return ;;
 		esac
@@ -587,7 +605,7 @@ packet_pass() {
 		# merging turned off every pull request waits for a person, and most need no page.
 		[ "$(count "$n" "$head" green)$(count "$n" "$head" gate-edit)" != 00 ] || continue
 		git fetch -q origin "$B" "pull/$n/head" || continue
-		[ "$("$HERE/lane.sh" "origin/$B" "$head" 2>/dev/null | sed -n 's/^LANE=//p')" = 2 ] || [ "${AUTOTEAM_AUTOMERGE:-0}" = 1 ] || continue
+		[ "$("$HERE/lane.sh" "origin/$B" "$head" 2>/dev/null | sed -n 's/^LANE=//p')" = 2 ] || [ "${AUTOTEAM_AUTOMERGE:-0}" != 0 ] || continue
 		packet_one "$n" "$head"; break
 	done <<< "$list"
 }

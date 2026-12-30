@@ -25,7 +25,7 @@ chmod +x "$tmp/bin/gh"; export PATH="$tmp/bin:$PATH"
 export AUTOTEAM_LOCK_WAIT=1 AUTOTEAM_RECHECK_WAIT=0; failed=0 MARK=.team/journal/unproven
 setup() {  # a new branch, every fact green
 	git checkout -q trunk; git checkout -q -B work
-	AUTO=1 MAY_TRY=0 APPROVED=1 TESTED="$(git rev-parse trunk)"; export LABELS=x CHECKS="" TARGET=trunk STATE_AFTER=MERGED MERGE_RC=0 STATE_LATER="" MERGED_ON="$TESTED" MARKED=0; rm -f "$MARK"
+	AUTO=1 NIGHTLY=slow MAY_TRY=0 APPROVED=1 TESTED="$(git rev-parse trunk)"; export LABELS=x CHECKS="" TARGET=trunk STATE_AFTER=MERGED MERGE_RC=0 STATE_LATER="" MERGED_ON="$TESTED" MARKED=0; rm -f "$MARK"
 }
 check() {  # name, expected exit code
 	git add -A . ':!.team'; git commit -qm work; SHA="$(git rev-parse HEAD)"; export SHA
@@ -35,7 +35,7 @@ check() {  # name, expected exit code
 	[ "$APPROVED" != light ] || echo "light lane" > ".team/journal/approvals/$SHA"
 	echo "$TESTED" > ".team/journal/tested/$SHA"
 	{ grep -E '^AUTOTEAM_(SENSITIVE_PATHS|MAX_DIFF_LINES)=' "$KIT/core/team/autoteam.config.example.sh"
-	  echo "AUTOTEAM_BASE_BRANCH=trunk; AUTOTEAM_HUMAN_LABEL=human; AUTOTEAM_AUTOMERGE=$AUTO; AUTOTEAM_LIGHT_PATHS='docs/*'"; } > "$tmp/base/autoteam.config.sh"
+	  echo "AUTOTEAM_BASE_BRANCH=trunk; AUTOTEAM_HUMAN_LABEL=human; AUTOTEAM_AUTOMERGE=$AUTO; AUTOTEAM_LIGHT_PATHS='docs/*'; AUTOTEAM_NIGHTLY_CMD=$NIGHTLY; AUTOTEAM_MORNING=1"; } > "$tmp/base/autoteam.config.sh"
 	bash "$tmp/base/merge_pr.sh" 7 >"$tmp/out" 2>&1; local rc=$? ok=ok tried=0 marked
 	grep -q '^pr merge' "$LOG" && tried=1
 	[ "$rc" = "$2" ] || ok=FAIL
@@ -71,6 +71,15 @@ setup; echo j5 >> app.py; exec 5>.team/.deploy.lock; flock 5; check "not while a
 setup; echo d8 >> app.py; LABELS=Human;             check "whatever its case" 5
 setup; echo d7 >> app.py; LABELS=paused;             check "so is the pause label" 6
 setup; mkdir -p .github; echo x > .github/ci.yml;    check "a change to the gate goes to a person" 5
+setup; AUTO=all; echo k1 >> app.py;                  check "all: an ordinary change merges" 0
+setup; AUTO=all; mkdir -p auth; echo x > auth/a.py;  check "all: a sensitive one too" 0
+setup; AUTO=all; git rm -q old.py;                   check "all: so does a deletion" 0
+setup; AUTO=all; mkdir -p .github; echo y > .github/ci.yml; check "all: so does a change to CI" 0
+setup; AUTO=all; mkdir -p .team; echo x > .team/lane.sh; git add -f .team/lane.sh; check "all: never .team/, the brakes" 5
+setup; AUTO=all; echo x > 'a"b';                     check "all: nor a name that hides a path" 5
+setup; AUTO=all; mkdir -p auth; echo z > auth/a.py; LABELS=human; check "all: the human label is obeyed" 5
+setup; AUTO=all; mkdir -p auth; echo w > auth/a.py; APPROVED=0; check "all: not without an approval" 3
+setup; AUTO=all; mkdir -p auth; echo v > auth/a.py; NIGHTLY=; check "all: without a night run, risky changes wait" 5
 setup; echo e >> app.py; CHECKS=unreadable;          check "unreadable CI does not merge" 3
 setup; echo f >> app.py; TARGET=release;             check "a PR to another branch does not merge" 3
 setup; mkdir -p src/auth; echo x > src/auth/a.py;    check "auth code goes to a person" 5
