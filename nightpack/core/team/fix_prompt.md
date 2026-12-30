@@ -23,7 +23,7 @@ only settle by deciding something for the owner: stop (section 5).
 - **Never weaken a check to pass it**: no skipped or deleted test, no looser assertion, no raised
   threshold, no `|| true`. If that is the only way, the check is right: stop (section 5).
 - Never touch the gate: `.team/`, `.claude/`, `.github/`, `scripts/knowledge/`, `.gitattributes`,
-  `CLAUDE.md`, `AGENTS.md`, or what the validate command runs. That is for a person.
+  `CLAUDE.md`, `AGENT.md`, `AGENTS.md`, or what the validate command runs. That is for a person.
 
 ## 4. Check, push, answer
 Run the tests closest to what you changed, then the validate command when it is quick. Then:

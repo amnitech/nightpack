@@ -42,7 +42,7 @@ AUTOTEAM_MAX_DIFF_LINES="400"                     # a larger diff goes to a pers
 AUTOTEAM_SENSITIVE_PATHS='(^|[/_.-])(auth|oauth|login|session|permission|payment|billing|invoice|credit|wallet|secret|credential|crypto|migration)s?([/_.-]|$)|(^|/)\.env|\.sql$'
 AUTOTEAM_LIGHT_PATHS=""                           # small changes to these files only skip the external reviewer, e.g. "docs/*"
 AUTOTEAM_LIGHT_MAX_LINES="150"                    # above this, a change is never light
-# Files that are part of the gate, besides .team/, .claude/, CI, CLAUDE.md, AGENTS.md and what the checks run.
+# Files that are part of the gate, besides .team/, .claude/, CI, CLAUDE.md, AGENT.md, AGENTS.md and what the checks run.
 AUTOTEAM_GATE_PATHS=""                            # shell patterns, e.g. "vitest.config.ts tests/conftest.py"
 AUTOTEAM_PACKET="1"                               # 1: an agent writes a one-screen page for the person who decides on a risky change
 

@@ -83,6 +83,29 @@ is "and filled in" "" "$(grep -rlE '\{\{(PROJECT_MAP|VALIDATE_CMD)\}\}' .claude/
 
 echo "== the loop: write, find, check"
 cd "$tmp/empty" || exit 1
+echo "== privacy"
+kb privacy >/dev/null 2>&1; is "the starter bundle has no matches" 0 $?
+echo 'Sample Client' > "$tmp/terms"
+echo 'sample client' > knowledge/log.d/note.md
+echo 'person@example.test' > knowledge/decisions/one.md
+echo '/Users/example/src' > knowledge/ROUTING.md
+echo 'sample client' > 'knowledge/Sample Client.md'
+out="$(kb privacy --terms "$tmp/terms" 2>&1)"; is "flags likely personal data" 1 $?
+has "checks log entries" "log.d/note.md:1: possible private term" "$out"
+has "checks concepts" "one.md:1: possible email address" "$out"
+has "checks generated indexes" "ROUTING.md:1: possible home directory" "$out"
+has "masks sensitive filenames" "[redacted path]" "$out"
+is "does not print matched values" "" "$(grep -Ei 'person@|/Users/|sample client' <<< "$out")"
+kb privacy --terms "$tmp/missing" >/dev/null 2>&1; is "reports missing local terms" 2 $?
+ln -s "$tmp/terms" knowledge/linked.md
+kb privacy >/dev/null 2>&1; is "refuses linked Markdown" 2 $?
+rm knowledge/linked.md; git restore knowledge/ROUTING.md; rm knowledge/decisions/one.md 'knowledge/Sample Client.md'
+scan() { printf '%s\n' "$2" > knowledge/log.d/note.md; kb privacy --terms "$tmp/terms" >/dev/null 2>&1; is "$1: $2" "$3" $?; }
+for text in 'src/home/index.ts' 'api/users/profile' 'GET /users/{id}' 'git@github.com:owner/project.git' 'ssh://git@example.org/owner/project'; do scan "not personal" "$text" 0; done
+for text in '/home/someone/src' 'see (/Users/someone/src)' '{"dir":"C:\\Users\\dev\\src"}' 'digit@example.org' 'git@example.org' 'alice@例子.中国'; do scan "personal" "$text" 1; done
+printf '\357\273\277Sample Client\n' > "$tmp/terms"; scan "terms saved with a byte order mark" "sample client" 1
+rm knowledge/log.d/note.md
+
 concept() {  # file, code_path, body
 	printf -- "---\ntype: Decision\ntitle: Pay Once\ndescription: A retry must not charge twice.\ncode_paths:\n- %s\ntimestamp: '%s'\n---\n\n# Pay once\n\n%s\n" "$2" "${STAMP:-2020-01-01T00:00:00+00:00}" "$3" > "$1"
 }
@@ -110,6 +133,11 @@ kb validate --strict >/dev/null 2>&1; is "a link shown as code is not a link" 0 
 echo "== the hook"
 hook() { printf '{"session_id":"%s","tool_name":"%s","tool_input":{"file_path":"%s"}}' "$1" "$2" "$3" | bash scripts/knowledge/hook_post_edit.sh; }
 has "editing a file shows its concept" "pay-once" "$(hook s1 Edit "$PWD/src/pay.py")"
+is "session ID stays out of cache names" "0" "$(test ! -e "$tmp/kb_route.s1"; echo $?)"
+has "another session receives its own reminder" "pay-once" "$(hook second Edit "$PWD/src/pay.py")"
+shared="$tmp/kb_route.$(printf s9 | sha256sum | cut -d' ' -f1)"; mkdir "$tmp/elsewhere"; ln -s "$tmp/elsewhere" "$shared"
+hook s9 Edit "$PWD/src/pay.py" >/dev/null; is "a linked cache is not used" "" "$(ls "$tmp/elsewhere")"
+rm "$shared"; mkdir -m 777 "$shared"; hook s9 Edit "$PWD/src/pay.py" >/dev/null; is "an open one is closed" "drwx------" "$(ls -ld "$shared" | cut -c1-10)"
 is "once per session"            "" "$(hook s1 Edit "$PWD/src/pay.py")"
 is "silent when nothing matches" "" "$(hook s2 Edit "$PWD/src/a b/z.py")"
 is "silent for other tools"      "" "$(hook s3 Bash "$PWD/src/pay.py")"

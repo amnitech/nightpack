@@ -74,7 +74,7 @@ setup; echo '*.py -diff' > .gitattributes; seq 500 > big.py; check "even if .git
 setup; echo g >> app.py; MERGE_RC=1 STATE_AFTER=OPEN; check "a failed merge is not reported as merged" 3
 setup; echo h >> app.py; MERGE_RC=1; check "merged, whatever gh says: merged" 0
 setup; echo h2 >> app.py; STATE_AFTER=OPEN; MAY_TRY=1; check "accepted by a merge queue: not merged yet" 3
-for f in AGENTS.override.md docs/CLAUDE.local.md .codex/config.toml .mcp.json; do
+for f in AGENT.md AGENTS.override.md docs/CLAUDE.local.md .codex/config.toml .mcp.json; do
 setup; mkdir -p docs .codex; echo x > "$f";          check "what instructs an agent goes to a person: $f" 5
 done
 setup; echo i >> app.py; echo stop > .team/PAUSE;    check "a paused loop does not merge" 6

@@ -77,7 +77,7 @@ PAYLOAD=$(cat 2>/dev/null) || exit 0
 # cache below is scoped to the session, and reading it here costs no extra
 # process.
 EXTRACT_PY='
-import json, sys
+import hashlib, json, sys
 ALLOWED = {"edit", "write", "multiedit", "notebookedit"}
 KEYS = {"file_path", "filePath", "notebook_path", "notebookPath"}
 found = []
@@ -112,7 +112,8 @@ except Exception:
 session = data.get("session_id") or data.get("sessionId") or ""
 if not isinstance(session, str):
     session = ""
-session = "".join(c for c in session if c.isalnum() or c in "-_")[:64]
+if session:
+    session = hashlib.sha256(session.encode("utf-8")).hexdigest()
 sys.stdout.write(session + "\n")
 seen = set()
 for p in found:
@@ -132,7 +133,9 @@ PATHS=$(printf '%s\n' "$EXTRACTED" | tail -n +2)
 # has already read. The directory is per session so two concurrent doers never
 # silence each other, and it lives under TMPDIR so nothing in the repo moves.
 CACHE_DIR="${TMPDIR:-/tmp}/kb_route.${SESSION:-$PPID}"
-mkdir -p "$CACHE_DIR" 2>/dev/null || CACHE_DIR=""
+# TMPDIR may be shared: use only a real directory of ours, closed to others.
+mkdir -m 700 -p "$CACHE_DIR" 2>/dev/null && [ ! -L "$CACHE_DIR" ] && [ -O "$CACHE_DIR" ] \
+	&& chmod 700 "$CACHE_DIR" 2>/dev/null || CACHE_DIR=""
 
 # seen_before <path> — exit 0 if this file was already routed in this session,
 # and RECORD it otherwise. Fail-open: no cache dir ⇒ never suppress.

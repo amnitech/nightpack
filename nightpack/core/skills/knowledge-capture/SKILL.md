@@ -75,6 +75,7 @@ Never write a secret, a key, a customer name or personal data. In a public repo 
 Add `knowledge/log.d/YYYY-MM-DD-<slug>.md`, whose first line is exactly `## YYYY-MM-DD — title`, then:
 
 ```bash
+python3 scripts/knowledge/kb.py privacy  # review findings before indexing or committing
 python3 scripts/knowledge/kb.py reindex
 python3 scripts/knowledge/kb.py validate --strict      # must end with 0 errors, 0 warnings
 python3 scripts/knowledge/kb.py route <one of its code_paths>   # it must come back

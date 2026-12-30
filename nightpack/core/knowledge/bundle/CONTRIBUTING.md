@@ -42,3 +42,16 @@ Then add a log entry in `log.d/` and run `kb.py reindex`, which updates the area
 - `kb.py drift` lists concepts older than the code they describe. Older is not wrong: the
   `knowledge-curator` agent reads the commits and tells the two apart.
 - When a concept and the code disagree, the code wins, and the concept gets fixed.
+
+## Before sharing
+
+Run `python3 scripts/knowledge/kb.py privacy` before indexing or committing. This local check
+flags common email addresses and absolute home directory paths in Markdown, including filenames, logs
+and generated pages. For customer names or project identifiers, add `--terms /path/to/private-list`.
+Keep that UTF-8 file outside the repository, with one literal phrase per line. Matching ignores case.
+The command returns 1 for possible matches and 2 for an incomplete scan.
+
+Review findings locally. Replace personal details with roles, relative paths and synthetic examples.
+Rebuild the indexes after edits and scan again. A clean scan can still miss names, secrets and other
+identifiers. The check does not inspect Git history or prevent a push. Text in a description can
+reach the editing agent, and a diff containing a note can reach the external reviewer.

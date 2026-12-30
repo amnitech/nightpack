@@ -45,6 +45,7 @@ Make the smallest correct edit. Verify the whole concept, then set `timestamp` t
 `knowledge/log.d/YYYY-MM-DD-<slug>.md` saying what was wrong and which commit made it so. Then:
 
 ```bash
+python3 scripts/knowledge/kb.py privacy  # review findings before indexing or committing
 python3 scripts/knowledge/kb.py reindex
 python3 scripts/knowledge/kb.py validate --strict
 ```
