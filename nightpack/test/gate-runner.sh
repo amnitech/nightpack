@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # gate-runner.sh — does a pull request get the verdict it deserves, and only that one?
 # Hermetic: a scratch repo, a fake `gh` with real state, stub reviewer and stub fixer. Needs jq.
-# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times]   (default: all, in parallel)
+# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times | race]   (default: all, in parallel)
 set -uo pipefail
-GROUPS_="verdicts limits waits config packet hidden wake times"
+GROUPS_="verdicts limits waits config packet hidden wake times race"
 if [ $# = 0 ]; then
 	out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT; rc=0
 	for g in $GROUPS_; do bash "$0" "$g" > "$out/$g" 2>&1 & eval "pid_$g=$!"; done
@@ -275,6 +275,45 @@ ok "times: a retry after a timeout is not the base's fault" "$(bash .team/gate_r
 close 72; config; rm .team/journal/stages.tsv; mkdir .team/journal/stages.tsv; pr 73 src/t4.txt x; run
 ok "times: a clock that cannot write changes no verdict" "$(got 73)" "MERGED gate:green"
 }
+race() {
+T0='race:'
+moves() {  # file content: someone else's commit, ready to land during the next merge
+	git fetch -q; git checkout -q -B other origin/trunk; mkdir -p src; echo "$2" > "$1"; git add -f "$1"; git commit -qm other; git push -q -f origin other; git checkout -q trunk
+	jq '.race = "other"' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"
+}
+has_mark() { [ -e .team/journal/unproven ] && echo unproven || echo proven; }
+pr 80 src/r1.txt x; moves src/o1.txt fine; run
+ok "$T0 merged on a base that moved: not deployed"    "$(got 80) $(has_mark) $(lines "$tmp/deploys")" "MERGED gate:green unproven 0"
+ok "$T0 no other path deploys it either"              "$(bash .team/deploy.sh > "$tmp/out" 2>&1; echo $?) $(grep -c 'DEPLOY HELD' "$tmp/out")" "1 1"
+bash .team/gate_runner.sh --status > "$tmp/out"; ok "$T0 the status says so" "$(grep -c 'unproven since #80' "$tmp/out")" 1
+run; ok "$T0 the base is tested, then deployed"       "$(has_mark) $(lines "$tmp/deploys") $(awk -F'\t' '$7 == "proof" {print $9}' .team/journal/stages.tsv)" "proven 1 0"
+ok "$T0 exactly what was tested"                      "$(git rev-parse HEAD)" "$(git -C "$ORIGIN" rev-parse trunk)"
+
+pr 81 src/r2.txt x; moves src/o2.txt BUG; run; run
+ok "$T0 the result is broken: said on the pull request, not deployed" "$(has_mark) $(lines "$tmp/deploys") $(said 81 'fails its checks since')" "unproven 1 1"
+run; ok "$T0 not again at once"                       "$(grep -c 'testing it' "$tmp/out")" 0
+later() { sed -i -E "s/[0-9]+\$/1/" .team/journal/unproven.tried; }
+later; run; ok "$T0 later, in case it was the setup, and said once" "$(grep -c 'testing it' "$tmp/out") $(said 81 'fails its checks since')" "1 1"
+git fetch -q; git checkout -q -B b82 origin/trunk; git rm -q src/o2.txt; git commit -qm repair; git push -q origin b82; git checkout -q trunk; git -C "$ORIGIN" symbolic-ref refs/pull/82/head refs/heads/b82
+git push -q origin b82:trunk; run
+ok "$T0 repaired: tested again and deployed"          "$(has_mark) $(lines "$tmp/deploys")" "proven 2"
+
+config "AUTOTEAM_VALIDATE_CMD='. $tmp/during'"; pr 83 src/r3.txt x; echo true > "$tmp/during"; moves src/o3.txt fine; run --once 83
+ok "$T0 --once finishes the job"                      "$(got 83) $(has_mark) $(lines "$tmp/deploys")" "MERGED gate:green proven 3"
+proven="$(git -C "$ORIGIN" rev-parse trunk)"; moves src/o4.txt untested; echo "git -C $ORIGIN update-ref refs/heads/trunk refs/heads/other" > "$tmp/during"; echo 83 > .team/journal/unproven; git reset -q --hard HEAD~1; run
+ok "$T0 a push during the test is not deployed with it" "$(git rev-parse HEAD) $(has_mark)" "$proven proven"
+echo "echo stop > $tmp/repo/.team/PAUSE" > "$tmp/during"; echo 83 > .team/journal/unproven; run
+ok "$T0 paused during the test: not deployed"         "$(git rev-parse HEAD) $(has_mark)" "$proven unproven"
+rm .team/PAUSE; echo false > "$tmp/during"; pr 84 src/r4.txt x '.labels = []'; echo 84 > .team/journal/unproven; run
+ok "$T0 a pull request that never merged is not accused" "$(has_mark) $(said 84 'fails')" "unproven 0"
+jq 'del(.race)' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; rm .team/journal/unproven*; git pull -q --ff-only origin trunk; close 84
+
+config 'AUTOTEAM_GATE_TIMEOUT=1' 'AUTOTEAM_VALIDATE_CMD="sleep 5"'; echo 80 > .team/journal/unproven; run
+ok "$T0 no answer in time is not a pass, and blames nobody" "$(has_mark) $(cut -d' ' -f2 .team/journal/unproven.tried) $(said 80 'fails its checks since')" "unproven unavailable 0"
+run; ok "$T0 it does not try again at once"           "$(grep -c 'testing it' "$tmp/out")" 0
+later; run; ok "$T0 but later it does" "$(grep -c 'testing it' "$tmp/out")" 1
+ok "$T0 and its worktree is gone"                     "$(git worktree list | wc -l | tr -d ' ')" 1
+}
 configs() {
 git fetch -q; git merge -q --ff-only origin/trunk; mkdir -p src; echo BUG > src/base.txt; git add -f src; git commit -qm "break trunk"; git push -q origin trunk
 pr 17 src/m.txt x; run
@@ -319,5 +358,5 @@ close 29
 config 'AUTOTEAM_PREPARE_CMD="echo ready > prepared"' 'AUTOTEAM_VALIDATE_CMD="test -f prepared"' 'AUTOTEAM_VALIDATE_FULL_CMD="false"'; pr 24 src/t.txt x; run
 ok "the setup command runs before the checks"         "$(got 24)" "MERGED gate:green"
 }
-case "$1" in verdicts|limits|waits|packet|hidden|wake|times) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
+case "$1" in verdicts|limits|waits|packet|hidden|wake|times|race) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
 exit "$failed"

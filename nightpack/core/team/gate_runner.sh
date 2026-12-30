@@ -57,7 +57,7 @@ case "${1:-}" in
 	--once) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "usage: gate_runner.sh --once <pr>" >&2; exit 2; }
 	        ensure_labels
 	        exec 8>"$TEAM/.gate.lock"; flock -n 8 || { say "a gate is already running, try again later"; exit 1; }
-	        gate_one "$2" ;;
+	        gate_one "$2"; rc=$?; prove_base; exit "$rc" ;;
 	*)      echo "usage: gate_runner.sh [--once <pr> | --status | --times]" >&2; exit 2 ;;
 esac
 }
@@ -121,6 +121,7 @@ status() {
 		seen=1; printf '#%-5s %-42s %s\n' "$n" "$(tr ',' '\n' <<< "$labels" | grep -E "^gate:|^($HUMAN|$HOLD)\$" | paste -sd' ' -)" "$(last "$n" 3) $(last "$n" 4)"
 	done < <(gh pr list --state open --limit 100 --json number,labels,headRefOid --jq 'sort_by(.number)[] | [.number, "," + ([.labels[].name] | join(",")) + ",", .headRefOid] | @tsv')
 	[ "$seen" = 1 ] || echo "no open pull request"
+	[ ! -e "$J/unproven" ] || echo "$B is unproven since #$(cat "$J/unproven") merged: nothing is deployed until it passes. Last try: $(cut -d' ' -f2 "$J/unproven.tried" 2>/dev/null || echo none yet)"
 }
 times() {
 	[ -s "$J/stages.tsv" ] || { echo "nothing measured yet"; return; }
@@ -142,6 +143,8 @@ gate_pass() {
 	# We hold the lock, so nobody is running these: a previous pass was killed.
 	list="$(prs gate:running)" || { say "cannot list pull requests"; return 1; }
 	while IFS=$'\t' read -r n labels head; do [ -n "$n" ] && conclude "$n" "$head" unavailable "the machine stopped in the middle of the gate" ""; done <<< "$list"
+
+	prove_base
 
 	# A verdict is about a commit. New commit, new verdict.
 	for due in gate:green gate:changes-required gate:unavailable; do
@@ -172,6 +175,40 @@ gate_pass() {
 		[ -n "$n" ] && ! has "$labels" "$HOLD" || continue
 		gate_one "$n"; break
 	done <<< "$list"
+}
+
+# ── A pull request was merged on a base that had just moved: is the result any good? ────────────
+prove_base() {
+	local mark="$J/unproven" pr round=0 sha base_sha tree_sha cmd rc=unavailable was result when out said=0 LOG="$J/gates/base-proof.log"
+	[ -e "$mark" ] || return 0
+	pr="$(cat "$mark")"; git fetch -q origin "$B" && base_sha="$(git rev-parse "origin/$B")" || return 0
+	read -r was result when < <(cat "$mark.tried" 2>/dev/null)
+	# Red is asked again too: the setup command may have failed on a registry that was down.
+	[ "${was:-}" != "$base_sha" ] || [ $(( $(now) - when )) -ge 7200 ] || return 0
+	[ "${was:-} ${result:-}" != "$base_sha red" ] || said=1
+	sha="$base_sha"; tree_sha="$(git rev-parse "$base_sha^{tree}")"; cmd="${AUTOTEAM_VALIDATE_FULL_CMD:-$AUTOTEAM_VALIDATE_CMD}"
+	say "$B is unproven since #$pr merged, testing it at ${base_sha:0:12}"; : > "$LOG"
+	if new_tree "$TREES-gate-base" "$base_sha" >>"$LOG"; then checks "$TREES-gate-base" "$cmd" proof; rc=$?; fi
+	drop_tree "$TREES-gate-base"
+	case "$rc" in 0) result=green ;; unavailable|124|137) result=unavailable ;; *) result=red ;; esac
+	say "$B at ${base_sha:0:12}: $result"
+	if [ "$result" = green ]; then
+		# It lifts the hold itself, under its own lock. Still held: paused, or a deploy is running. Next pass.
+		out="$("$HERE/deploy.sh" "$base_sha" 2>&1 8>&-)" || [ -e "$mark" ] || comment "$pr" "### Merged, but not deployed
+
+$(tail -1 <<< "$out")"
+		say "$(tail -1 <<< "$out")"; return
+	fi
+	echo "$base_sha $result $(now)" > "$mark.tried"
+	[ "$result" = red ] && [ "$said" = 0 ] || return 0
+	# The mark is older than the merge: after a crash, there may have been none to talk about.
+	[ "$(gh pr view "$pr" --json state --jq .state)" = MERGED ] || return 0
+	comment "$pr" "### \`$B\` fails its checks since this was merged
+
+\`$B\` moved between the test and the merge, so this exact result had never been tested. It has been now, at \`${base_sha:0:12}\`, and \`$cmd\` fails. This change may not be the one at fault.
+Next: a person repairs \`$B\`. Nothing is deployed until it passes.
+
+Full log, on the gate's machine: \`.team/journal/gates/base-proof.log\`"
 }
 
 # ── The gate ────────────────────────────────────────────────────────────────────────────────────
@@ -359,6 +396,7 @@ merge_one() {  # pr sha
 	out="$("$HERE/merge_pr.sh" "$pr" 2>&1)"; rc=$?
 	say "#$pr merge_pr.sh ($rc): $(tail -1 <<< "$out")"
 	case "$rc" in
+		9) record "$pr" "$sha" merged "on a base that had just moved, tested again before any deploy" ;;
 		0) record "$pr" "$sha" merged ""
 		   if out="$("$HERE/deploy.sh" 2>&1 8>&-)"; then say "$(tail -1 <<< "$out")"
 		   else say "$(tail -1 <<< "$out")"; comment "$pr" "### Merged, but not deployed

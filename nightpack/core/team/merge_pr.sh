@@ -7,7 +7,13 @@
 # Usage: merge_pr.sh <pr-number>     gate_runner.sh calls the copy that lives on the BASE branch.
 # Exit:  0 = merged · 2 = usage · 3 = could not check, nothing merged · 4 = CI is red ·
 #        5 = a person must merge (the PR gets the human label and a comment) · 6 = paused ·
-#        7 = CI is still running, ask again later · 8 = never tested against the current base
+#        7 = CI is still running, ask again later · 8 = never tested against the current base ·
+#        9 = merged, but the base moved in the last second: what is there now was never tested
+#
+# GitHub can refuse a merge if the pull request moved, not if the base did. So the merge is checked
+# afterwards. While .team/journal/unproven exists nothing is deployed, and gate_runner.sh tests the
+# base itself. The mark is written before the merge: a crash in between leaves it there.
+# With a GitHub merge queue, the merge comes later and GitHub tests the result itself: no mark.
 #
 # What it cannot do: stop an agent that holds your gh credentials from calling `gh pr merge` by
 # itself. Turn on branch protection for that.
@@ -42,7 +48,8 @@ if [ "$LANE" != 0 ] && grep -qx 'light lane' "$TEAM/journal/approvals/$SHA"; the
 	cannot "commit $SHA was approved as light, and it is not"
 fi
 TESTED="$TEAM/journal/tested/$SHA"
-[ -e "$TESTED" ] && [ "$(cat "$TESTED")" = "$(git rev-parse "$BASE")" ] || stop 8 "commit $SHA was not tested on top of the current $BRANCH"
+ON="$(cat "$TESTED" 2>/dev/null)"
+[ -n "$ON" ] && [ "$ON" = "$(git rev-parse "$BASE")" ] || stop 8 "commit $SHA was not tested on top of the current $BRANCH"
 
 CHECKS="$(gh pr view "$PR" --json statusCheckRollup --jq '
 	[.statusCheckRollup[]? | {n: (.name // .context), s: (if (.conclusion // "") != "" then .conclusion else (.state // .status // "") end)}
@@ -73,9 +80,24 @@ $(printf -- '- %s\n' "${why[@]}")" >/dev/null || echo "WARNING: could not commen
 fi
 
 gh pr ready "$PR" >/dev/null 2>&1 || true   # fails when it is not a draft
+MARK="$TEAM/journal/unproven"; mine=0
+exec 6>"$TEAM/.deploy.lock"   # until this script ends: nobody deploys between the merge and the check
+flock -w "${AUTOTEAM_LOCK_WAIT:-60}" 6 || cannot "a deploy is running"
+[ -e "$MARK" ] || { echo "$PR" > "$MARK" && mine=1; } || cannot "$MARK is not writable"
 gh pr merge "$PR" --squash --match-head-commit "$SHA"; rc=$?
 # Ask GitHub, not the exit code: with a merge queue, gh succeeds and nothing is merged yet.
-[ "$(gh pr view "$PR" --json state --jq .state)" = MERGED ] || cannot "$([ "$rc" = 0 ] && echo "GitHub accepted the merge but has not done it (a merge queue?)" || echo "gh pr merge failed")"
+after() { gh pr view "$PR" --json state,mergeCommit --jq '.state + " " + (.mergeCommit.oid // "")'; }
+AFTER="$(after)"
+# A request that timed out here may still be carried out there: ask once more before believing it was not.
+[ "$rc" = 0 ] || [ "${AFTER%% *}" != OPEN ] || { sleep "${AUTOTEAM_RECHECK_WAIT:-10}"; AFTER="$(after)"; }
+[ "${AFTER%% *}" != OPEN ] || [ "$mine" = 0 ] || rm -f "$MARK"   # no answer: it may be merged, the mark stays
+[ "${AFTER%% *}" = MERGED ] || cannot "$([ "$rc" = 0 ] && echo "GitHub accepted the merge but has not done it (a merge queue?)" || echo "gh pr merge failed")"
 # Not gh's --delete-branch: it also deletes the branch, and moves the checkout, on this machine.
-git push -q --force-with-lease="refs/heads/$HEAD_NAME:$SHA" origin ":refs/heads/$HEAD_NAME" 2>/dev/null || true
+git push -q --force-with-lease="refs/heads/$HEAD_NAME:$SHA" origin ":refs/heads/$HEAD_NAME" 2>/dev/null 6>&- 8>&- || true   # your hooks run here: they must not keep our locks
+git fetch -q origin "$BRANCH" 6>&- 8>&-; UNDER="$(git rev-parse -q --verify "${AFTER#* }^1" 2>/dev/null)"
+if [ "$UNDER" != "$ON" ]; then
+	echo "$PR" > "$MARK"
+	echo "MERGED PR #$PR at $SHA, but on ${UNDER:-an unknown commit}, and it was tested on $ON"; exit 9
+fi
+[ "$mine" = 0 ] || rm -f "$MARK"
 echo "MERGED PR #$PR at $SHA"

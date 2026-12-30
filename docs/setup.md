@@ -107,6 +107,7 @@ and `.team/`. Keep `knowledge/`: you wrote it.
 | `SKIP: cooldown` | Your plan's limit was reached | Wait, or delete `.team/.cooldown` |
 | `gate:unavailable` | The gate could not run | Read the comment on the pull request, then the log it names |
 | "waiting for `main`" | Your base branch fails its own checks | Repair it; the rest follows |
+| `DEPLOY HELD` | Someone pushed to your base branch in the seconds before a merge, so the result was never tested | Nothing: the gate tests it and deploys. If it fails, the pull request says so |
 | Nothing in the logs at all | Cron does not run, or cannot find a command | `arm.sh <repo> --print` |
 
 ## Local dashboard

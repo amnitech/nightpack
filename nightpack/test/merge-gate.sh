@@ -17,31 +17,33 @@ echo "$*" >> "$LOG"
 case "$*" in
 	*statusCheckRollup*) [ "$CHECKS" != unreadable ] && jq -r "${@: -1}" <<< "{\"statusCheckRollup\": [$CHECKS]}" ;;
 	*headRefOid*) echo "$SHA $TARGET OPEN work ,$LABELS," ;;
-	"pr view"*"--json state"*) echo "$STATE_AFTER" ;;
+	"pr view"*"--json state"*) [ "$(grep -c -- '--json state' "$LOG")" -lt 2 ] || STATE_AFTER="${STATE_LATER:-$STATE_AFTER}"; echo "$STATE_AFTER $MERGED_AS" ;;
 	"pr merge"*) exit "$MERGE_RC" ;;
 esac
 GH
 chmod +x "$tmp/bin/gh"; export PATH="$tmp/bin:$PATH"
-failed=0
+export AUTOTEAM_LOCK_WAIT=1 AUTOTEAM_RECHECK_WAIT=0; failed=0 MARK=.team/journal/unproven
 setup() {  # a new branch, every fact green
 	git checkout -q trunk; git checkout -q -B work
-	AUTO=1 MAY_TRY=0 APPROVED=1 TESTED="$(git rev-parse trunk)"; export LABELS=x CHECKS="" TARGET=trunk STATE_AFTER=MERGED MERGE_RC=0
+	AUTO=1 MAY_TRY=0 APPROVED=1 TESTED="$(git rev-parse trunk)"; export LABELS=x CHECKS="" TARGET=trunk STATE_AFTER=MERGED MERGE_RC=0 STATE_LATER="" MERGED_ON="$TESTED" MARKED=0; rm -f "$MARK"
 }
 check() {  # name, expected exit code
 	git add -A . ':!.team'; git commit -qm work; SHA="$(git rev-parse HEAD)"; export SHA
+	MERGED_AS="$([ -z "$MERGED_ON" ] || git commit-tree -p "$MERGED_ON" -m squash "HEAD^{tree}")"; export MERGED_AS
 	git push -q -f origin HEAD:refs/pull/7/head; : > "$LOG"
 	[ "$APPROVED" = 0 ] || : > ".team/journal/approvals/$SHA"
 	[ "$APPROVED" != light ] || echo "light lane" > ".team/journal/approvals/$SHA"
 	echo "$TESTED" > ".team/journal/tested/$SHA"
 	{ grep -E '^AUTOTEAM_(SENSITIVE_PATHS|MAX_DIFF_LINES)=' "$KIT/core/team/autoteam.config.example.sh"
 	  echo "AUTOTEAM_BASE_BRANCH=trunk; AUTOTEAM_HUMAN_LABEL=human; AUTOTEAM_AUTOMERGE=$AUTO; AUTOTEAM_LIGHT_PATHS='docs/*'"; } > "$tmp/base/autoteam.config.sh"
-	bash "$tmp/base/merge_pr.sh" 7 >"$tmp/out" 2>&1; local rc=$? ok=ok tried=0
+	bash "$tmp/base/merge_pr.sh" 7 >"$tmp/out" 2>&1; local rc=$? ok=ok tried=0 marked
 	grep -q '^pr merge' "$LOG" && tried=1
 	[ "$rc" = "$2" ] || ok=FAIL
 	# Whatever the exit code says: a merge is attempted if and only if it was allowed.
 	if [ "$2" = 0 ] || [ "$MERGE_RC$MAY_TRY" != 00 ]; then
 		[ "$tried" = 1 ] && grep -q -- "--match-head-commit $SHA" "$LOG" || ok=FAIL
 	else [ "$tried" = 0 ] || ok=FAIL; fi
+	[ -e "$MARK" ] && marked=1 || marked=0; [ "$marked" = "$MARKED" ] || { ok=FAIL; echo "unproven mark: $marked" >> "$tmp/out"; }
 	[ "$2" != 5 ] || { grep -q -- '--add-label human' "$LOG" && grep -q '^pr comment' "$LOG"; } || ok=FAIL
 	printf '%-5s exit %-3s %s\n' "$ok" "$rc" "$1"
 	[ "$ok" = ok ] || { failed=1; sed 's/^/      /' "$tmp/out"; }
@@ -58,6 +60,14 @@ setup; echo d5 >> app.py; APPROVED=light;            check "code cannot pass as 
 setup; mkdir -p docs; echo x > docs/a.md; APPROVED=light; check "a light change can" 0
 setup; mkdir -p docs; ln -s /etc/hosts docs/b.md; APPROVED=light; check "a symlink is not a document" 3
 setup; echo d6 >> app.py; LABELS=human;              check "the human label is obeyed" 5
+setup; echo j1 >> app.py; git commit -q --allow-empty -m moved; MERGED_ON="$(git rev-parse HEAD)" MAY_TRY=1 MARKED=1; check "the base moved during the merge: said, and marked" 9
+setup; echo j2 >> app.py; MERGED_ON="" MAY_TRY=1 MARKED=1; check "GitHub does not say on what it merged: the same" 9
+setup; echo j3 >> app.py; STATE_AFTER="" MAY_TRY=1 MARKED=1; check "GitHub does not say if it merged: marked" 3
+setup; echo j4 >> app.py; echo 6 > "$MARK"; MARKED=1; check "an earlier mark survives a good merge" 0
+setup; echo j6 >> app.py; MERGE_RC=1 STATE_AFTER=OPEN STATE_LATER=MERGED; check "a request that timed out, and was carried out: merged" 0
+setup; echo j7 >> app.py; printf '#!/bin/sh\nsleep 4 &\n' > .git/hooks/pre-push; chmod +x .git/hooks/pre-push; check "a push hook that stays in the background" 0
+flock -n .team/.deploy.lock true && echo "ok    it does not keep the lock" || { echo "FAIL  it keeps the lock"; failed=1; }; rm .git/hooks/pre-push
+setup; echo j5 >> app.py; exec 5>.team/.deploy.lock; flock 5; check "not while a deploy is running" 3; exec 5>&-
 setup; echo d8 >> app.py; LABELS=Human;             check "whatever its case" 5
 setup; echo d7 >> app.py; LABELS=paused;             check "so is the pause label" 6
 setup; mkdir -p .github; echo x > .github/ci.yml;    check "a change to the gate goes to a person" 5
