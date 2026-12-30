@@ -66,15 +66,16 @@ sends it back to the queue. `.team/gate_runner.sh --status` shows where everythi
 `--once <pr>` judges one now. The gate's scripts run from the copy on `{{AUTOTEAM_BASE_BRANCH}}`, so a branch cannot
 change its own judge.
 
-## Human-required classes (NEVER auto-merge, even if the gate is green)
-{{AUTOTEAM_HUMAN_REQUIRED_CLASSES}}. These get a PR labeled `{{AUTOTEAM_HUMAN_LABEL}}` and wait for a human merge.
+## Human-required classes
+{{AUTOTEAM_HUMAN_REQUIRED_CLASSES}}. These get a PR labeled `{{AUTOTEAM_HUMAN_LABEL}}` and wait for a human merge. With
+`AUTOTEAM_AUTOMERGE=all`, only when the issue did not ask for it, or when it cannot be undone.
 
 ## Protected paths (doers must NEVER modify)
 {{AUTOTEAM_PROTECTED_PATHS}}.
 
 ## Git discipline
 Worktree per task (never the shared checkout) · squash-merge · no force-push · no rebase of `{{AUTOTEAM_BASE_BRANCH}}` ·
-`git push --no-verify` (repo policy) on the agent branch only · merge via `.team/merge_pr.sh`, which only the gate runner calls. No `--reload`; one
+never `--no-verify`: the repo's own hooks hold for agents too · merge via `.team/merge_pr.sh`, which only the gate runner calls. No `--reload`; one
 strategic service restart after merge if needed.
 
 ## Kill-switch

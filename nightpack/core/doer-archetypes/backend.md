@@ -61,7 +61,7 @@ Trace the real code path before editing.
 
 ## Step 4: HARD STOP — human-required classes
 
-If your change touches ANY of these, do NOT frame it for auto-merge — finish the work, open the PR,
+Unless the task you were given says how to treat them: if your change touches ANY of these, do NOT frame it for auto-merge — finish the work, open the PR,
 and label it `{{HUMAN_LABEL}}`, stating why in the body:
 
 > {{HUMAN_REQUIRED_CLASSES}}
@@ -96,7 +96,7 @@ fix(<scope>): <concise summary>
 Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
-git push -u origin HEAD --no-verify
+git push -u origin HEAD   # a hook refuses: fix what it says. Never --no-verify
 gh pr create --title "fix(<scope>): <title>" --body "<Summary / Root cause / Changes / Test plan>
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)"

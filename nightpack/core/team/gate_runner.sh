@@ -138,6 +138,7 @@ set_state() {  # pr, gate:<state> or "" -> exactly that one gate: label
 		case "$l" in "$2") ;; gate:*) gh pr edit "$1" --remove-label "$l" >/dev/null || say "WARNING: could not remove $l from #$1" ;; esac
 	done <<< "$now"
 }
+last_review() { ls -1 "$J/gates/$1"-*.review.md 2>/dev/null | sort -V | while IFS= read -r f; do [ ! -s "$f" ] || echo "$f"; done | tail -1; }   # pr
 round_of() { local r=0; while [ -e "$J/gates/$1-$((r+1)).log" ]; do r=$((r+1)); done; echo "$r"; }   # pr -> its latest round
 ensure_labels() {
 	[ -e "$J/gates/.labels" ] && return 0
@@ -295,6 +296,9 @@ night_run() {
 	local pr=night round=0 sha base_sha tree_sha t0 rc=unavailable result held=1 LOG="$J/gates/night.log"
 	git fetch -q origin "$B" && base_sha="$(git rev-parse "origin/$B")" || return 0
 	sha="$base_sha"; tree_sha="$(git rev-parse "$base_sha^{tree}")"; t0="$(now)"
+	# The one before may be the only trace of a failure: it is kept, the last fourteen of them.
+	[ ! -s "$LOG" ] || mv "$LOG" "$J/gates/night-$(date -r "$LOG" +%Y%m%d-%H%M%S).log"
+	ls -1 "$J/gates"/night-*.log 2>/dev/null | sort -r | tail -n +15 | while IFS= read -r old; do rm -f "$old"; done
 	say "night run of $B at ${base_sha:0:12}"; : > "$LOG"
 	night_record() { printf '%s\t%s\t%s\t%s\n' "$(now)" "$base_sha" "$1" $(( $(now) - t0 )) >> "$J/nights.tsv"; }
 	# The hold comes first and is lifted by an answer: killed at any point, nothing merges until it has run again.
@@ -332,6 +336,7 @@ night_issue() {  # commit: one issue per red night, which the loop picks like an
 
 - Command: \`$AUTOTEAM_NIGHTLY_CMD\`
 - Full log, on the gate's machine: \`$J/gates/night.log\`
+- The run before it: \`$(ls -1 "$J/gates"/night-*.log 2>/dev/null | sort | tail -1)\`
 
 Until it passes, nothing else is merged and nothing is deployed. The pull request that repairs it must say that it closes this issue: the gate then runs the night's tests on it before merging.
 Repair the cause. A test that is removed, skipped or loosened is not a repair.
@@ -368,7 +373,7 @@ gate_one() {  # pr
 }
 
 judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
-	local pr="$1" sha="$2" review="$3" out rc tree="$TREES-gate-$1" base_sha tree_sha t0 cmd merged own="" read f HOLDOUT=""
+	local pr="$1" sha="$2" review="$3" out rc tree="$TREES-gate-$1" base_sha tree_sha t0 cmd merged own="" read f HOLDOUT="" earlier
 	result=unavailable note=""; t0="$(now)"
 	git fetch -q origin "$B" "pull/$pr/head" || { note="git fetch failed"; return; }
 	base_sha="$(git rev-parse "origin/$B")"
@@ -447,8 +452,9 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 		echo "=== already approved at this commit, only the base moved" >> "$LOG"
 	else
 		git -C "$tree" checkout -q -f --detach "$sha" >>"$LOG" 2>&1 || { note="git checkout failed"; return; }
+		earlier="$(last_review "$pr")"; [ -n "$earlier" ] && grep -qx '_verdict: CHANGES_REQUIRED_' "$earlier" || earlier=""
 		t0="$(now)"
-		( cd "$tree" && timeout -k 60 "${AUTOTEAM_REVIEW_TIMEOUT:-1800}" "$HERE/codex_review.sh" --base "origin/$B" --result "$merged" --out "$review" ) >>"$LOG" 2>&1 8>&-; rc=$?
+		( cd "$tree" && timeout -k 60 "${AUTOTEAM_REVIEW_TIMEOUT:-1800}" "$HERE/codex_review.sh" --base "origin/$B" --result "$merged" --out "$review" ${earlier:+--earlier "$earlier"} ) >>"$LOG" 2>&1 8>&-; rc=$?
 		tree_sha="$(git rev-parse "$sha^{tree}")" timed review "$t0" "$rc"
 		[ "$rc" != 0 ] || echo "$read" > "$J/approvals/$sha.read"
 		case "$rc" in
@@ -567,7 +573,7 @@ merge_one() {  # pr sha
 	local pr="$1" sha="$2" out rc LANE="" LANE_WHY=""
 	out="$("$HERE/merge_pr.sh" "$pr" 2>&1)"; rc=$?
 	say "#$pr merge_pr.sh ($rc): $(tail -1 <<< "$out")"
-	case "$rc" in 0|9) did ;; esac
+	case "$rc" in 0|9) did; left_for_later "$pr" ;; esac
 	case "$rc" in
 		9) record "$pr" "$sha" merged "on a base that had just moved, tested again before any deploy" ;;
 		0) record "$pr" "$sha" merged ""
@@ -581,6 +587,14 @@ $(tail -1 <<< "$out")"; fi ;;
 		10) ! repairs_night "$pr" || set_state "$pr" gate:requested ;;   # judged before the night went red
 		3|7) [ $(( $(date +%s) - $(last "$pr" 1) )) -lt 86400 ] || conclude "$pr" "$sha" human "green for a day and still not mergeable: $(tail -1 <<< "$out")" "" ;;
 	esac
+}
+
+left_for_later() {  # pr: what the reviewer noted without refusing. One issue, not for the loop: whether it is worth doing is for a person
+	local f list url; f="$(last_review "$1")"; [ -n "$f" ] || return 0
+	grep -qx '_verdict: PASS_' "$f" || return 0
+	list="$(sed -n 's/^[[:space:]]*[-*]*[[:space:]]*LATER: */- /p' "$f" | head -20 | cut -c1-600)"; [ -n "$list" ] || return 0
+	url="$(printf '%s\n' "Noted by the external reviewer of #$1, which is merged. None of it was a reason to refuse it. Nobody has checked these, and the loop does not pick them up: close this, or label what is worth doing." "" "$list" \
+		| sed "s/@/@$(printf '\342\200\213')/g" | gh issue create --title "Left for later by #$1" --body-file -)" && say "#$1 left for later: ${url##*/}" || say "WARNING: could not open an issue for what #$1 left"
 }
 
 # ── One pass of the fixer: a fresh agent, one attempt per red verdict ───────────────────────────

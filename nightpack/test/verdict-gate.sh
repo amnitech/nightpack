@@ -41,6 +41,14 @@ check "an approval followed by a doubt does not pass"  4 'cat >/dev/null; echo "
 check "a validator that crashes does not pass"         4 "$OK; exit 1"
 check "a silent validator does not pass"               4 'cat >/dev/null'
 
+printf 'app.py:1 major: it swallows the error\n_verdict: CHANGES_REQUIRED_\n' > "$tmp/earlier.md"
+again() { printf '#!/usr/bin/env bash\n%s\n' "$3" > "$tmp/validator"; chmod +x "$tmp/validator"; AUTOTEAM_VALIDATOR_CMD="$tmp/validator" bash "$tmp/judge.sh" --out "$tmp/out.md" --earlier "$4" >/dev/null 2>&1; report "$1" "$2" $?; }
+again "a second reading is given what was refused"     0 'cat >/dev/null; case "$1" in *"swallows the error"*) echo "VERDICT: PASS" ;; esac' "$tmp/earlier.md"
+again "what is left for later refuses nothing"         0 'cat >/dev/null; echo "LATER: a better name"; echo "VERDICT: PASS"' "$tmp/earlier.md"
+again "a second reading can still refuse"              1 "$NO" "$tmp/earlier.md"
+again "an earlier report that is gone: no verdict"     3 "$OK" "$tmp/nowhere.md"
+check "a first reading is not told of one"             0 'cat >/dev/null; case "$1" in *"EARLIER REPORT"*) ;; *) echo "VERDICT: PASS" ;; esac'
+
 git worktree add -q "$tmp/wt" -b in-worktree HEAD
 ( cd "$tmp/wt" && AUTOTEAM_VALIDATOR_CMD="$tmp/validator" bash "$tmp/judge.sh" >/dev/null 2>&1 )
 git worktree remove --force "$tmp/wt"

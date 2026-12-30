@@ -36,7 +36,7 @@ check() {  # name, expected exit code
 	echo "$TESTED" > ".team/journal/tested/$SHA"; git commit-tree -p trunk -m tested "HEAD^{tree}" > ".team/journal/tested/$SHA.merged"
 	[ -z "$OTHER" ] || MERGED_AS="$(git commit-tree -p "$MERGED_ON" -m other "trunk^{tree}")"
 	{ grep -E '^AUTOTEAM_(SENSITIVE_PATHS|MAX_DIFF_LINES)=' "$KIT/core/team/autoteam.config.example.sh"
-	  echo "AUTOTEAM_BASE_BRANCH=trunk; AUTOTEAM_HUMAN_LABEL=human; AUTOTEAM_AUTOMERGE=$AUTO; AUTOTEAM_LIGHT_PATHS='docs/*'; AUTOTEAM_NIGHTLY_CMD=$NIGHTLY; AUTOTEAM_MORNING=1"; } > "$tmp/base/autoteam.config.sh"
+	  echo "AUTOTEAM_BASE_BRANCH=trunk; AUTOTEAM_HUMAN_LABEL=human; AUTOTEAM_AUTOMERGE=$AUTO; AUTOTEAM_LIGHT_PATHS='docs/*'; AUTOTEAM_NIGHTLY_CMD=$NIGHTLY; AUTOTEAM_MORNING=1; AUTOTEAM_REQUIRED_CHECKS='${REQUIRED:-}'"; } > "$tmp/base/autoteam.config.sh"
 	bash "$tmp/base/merge_pr.sh" 7 >"$tmp/out" 2>&1; local rc=$? ok=ok tried=0 marked
 	grep -q '^pr merge' "$LOG" && tried=1
 	[ "$rc" = "$2" ] || ok=FAIL
@@ -56,6 +56,12 @@ setup; echo d >> app.py; CHECKS='{"name":"ci","status":"COMPLETED","conclusion":
 setup; echo d1 >> app.py; CHECKS='{"context":"ci","state":"ERROR"}'; check "whatever kind of check it is" 4
 setup; echo d2 >> app.py; CHECKS='{"name":"ci","status":"IN_PROGRESS","conclusion":""}'; check "running CI does not merge yet" 7
 setup; echo d3 >> app.py; CHECKS='{"name":"a","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"b","status":"COMPLETED","conclusion":"SKIPPED"}'; check "green and skipped checks do" 0
+REQUIRED="build, test (20)"; B='{"name":"build","status":"COMPLETED","conclusion":"SUCCESS"}'
+setup; echo r1 >> app.py; CHECKS="$B,{\"context\":\"test (20)\",\"state\":\"SUCCESS\"}"; check "every required check passed" 0
+setup; echo r2 >> app.py; CHECKS="$B,{\"name\":\"test (20)\",\"status\":\"COMPLETED\",\"conclusion\":\"SKIPPED\"}"; check "a required check was skipped" 7
+setup; echo r3 >> app.py; CHECKS="$B,{\"name\":\"test (200)\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}"; check "a required check never ran, another looks like it" 7
+setup; echo r4 >> app.py;                            check "no check at all, and some are required" 7
+REQUIRED=""
 setup; echo d4 >> app.py; TESTED=0123;               check "tested on an older base: not enough" 8
 setup; echo d5 >> app.py; APPROVED=light;            check "code cannot pass as a light change" 3
 setup; mkdir -p docs; echo x > docs/a.md; APPROVED=light; check "a light change can" 0

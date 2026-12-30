@@ -158,6 +158,10 @@
       "type": "string",
       "description": "Heavier checks for lane 2, e.g. integration tests. -> AUTOTEAM_VALIDATE_FULL_CMD. Default '' (same as validate_cmd)."
     },
+    "required_checks": {
+      "type": "string",
+      "description": "Names of the GitHub checks that must have passed before a merge, separated by commas, as `gh pr checks` shows them on a recent pull request. A skipped or missing one stops the merge. -> AUTOTEAM_REQUIRED_CHECKS. Default '' (none: only red checks stop it)."
+    },
     "nightly_cmd": {
       "type": "string",
       "description": "Tests too slow for every pull request, run once a night on the base branch. A failure stops merges and deploys until it is repaired. -> AUTOTEAM_NIGHTLY_CMD. Default '' (no night run)."
