@@ -52,8 +52,9 @@ opened() {  # number, body, labels: a pull request
 	git fetch -q; git checkout -q -B "b$1" origin/trunk; mkdir -p src; echo "$1" > "src/$1.txt"; git add src; git commit -qm "$1"; git push -q -f origin "b$1"; git checkout -q trunk
 	state ".prs[\"$1\"] = {state: \"OPEN\", isDraft: false, isCrossRepository: false, baseRefName: \"trunk\", headRefName: \"b$1\", labels: $3, body: \"$2\", statusCheckRollup: []}"
 }
+links() { state ".prs[\"$1\"].closingIssuesReferences = [$(grep -oE '[0-9]+' <<< "$2" | sed 's/.*/{number: &}/' | paste -sd, -)]"; }
 lands() {  # number, body: a pull request, merged. Its issues are closed as GitHub would
-	opened "$1" "$2" '[]'; gh pr merge "$1" --match-head-commit "$(git rev-parse "b$1")"
+	opened "$1" "$2" '[]'; links "$1" "$2"; gh pr merge "$1" --match-head-commit "$(git rev-parse "b$1")"
 	for i in $(grep -oE '[0-9]+' <<< "$2"); do state ".issues[\"$i\"].state = \"CLOSED\""; done
 }
 tip() { git -C "$ORIGIN" rev-parse trunk; }
@@ -102,10 +103,14 @@ state '.prs["11"].state = "CLOSED"'
 lands 12 "Closes #1"; ok "half a batch is not a batch" "$(next) $(is)" "batch 1: #1 #2 working 0 0"
 state '.prs["80"] = {state: "MERGED", isDraft: false, isCrossRepository: false, baseRefName: "trunk", headRefName: "b80", labels: [], body: "Closes #2", statusCheckRollup: []}'
 ok "said to be merged, but not in the base: not done" "$(next)" "batch 1: #1 #2"
+state '.prs["80"].mergeCommit = {oid: "'"$(tip)"'"} | .issues["2"].state = "CLOSED"'; ok "its words alone, and an issue closed by hand: not done" "$(next) $(is) $(why 'issue #2 was closed')" " blocked 0 0 1"
+state 'del(.prs["80"]) | .issues["2"].state = "OPEN"'
 lands 13 "fixes #2"; state '.issues["2"].state = "OPEN"'
 ok "it says so, GitHub does not: a person"  "$(next) $(is) $(why 'has not closed it')" " blocked 0 0 1"
 state '.default = "main"'; ok "GitHub never does on another branch: closed here, the next one" "$(next) $(jq -r '.issues["2"].state' "$GH_STATE")" "batch 2: #3 CLOSED"
 state 'del(.default)'; ok "all of it: the next one"  "$(next)" "batch 2: #3"
+state '.issues["1"] |= (.state = "OPEN" | .stateReason = "REOPENED")'; ok "reopened after its merge: done again" "$(next)" "batch 1: #1 #2"
+state '.issues["1"] |= (.state = "CLOSED" | .stateReason = "COMPLETED")'
 state '.issues["3"].state = "CLOSED"'; ok "closed by hand is not done" "$(next) $(is) $(why 'issue #3 was closed')" " blocked 0 0 1"
 state '.issues["3"] |= (.state = "OPEN" | .labels = ["paused"])'; ok "paused: said" "$(next) $(why 'carries the label paused')" " 1"
 state '.issues["3"].labels = []'; w retry; for _ in 1 2 3 4 5; do next >/dev/null; done
@@ -115,6 +120,8 @@ for _ in 1 2 3; do next > /dev/null; w refund; done; ok "a wake cut off by a lim
 kept() { jq 'del(.error, .at)' .team/journal/campaign/state.json; }
 before="$(kept)"; ok "GitHub down: nothing changes, and it is said" "$(GH_DOWN=1 next) $([ "$(kept)" = "$before" ]; echo $?) $(jq -r .error .team/journal/campaign/state.json | grep -c 'pr list failed')" "rc 1 0 1"
 echo "$(tip) 900" > .team/journal/night-red; state '.issues["900"] = {state: "OPEN", labels: ["team-auto"]}'
+tip > .team/journal/night-red; night red; ok "a red night, no issue for it yet: nothing starts" "$(next) $(why 'has no issue yet')" " 1"
+echo "$(tip) 900" > .team/journal/night-red
 ok "a red night: its repair, and nothing else" "$(next)" "repair of the night run: #900"
 opened 14 "Closes #900" '["gate:requested"]'; ok "once"  "$(next) $(is)" " working 0 0"
 state '.prs["14"].labels = ["human-required"]'; ok "a person has it: said" "$(next) $(is) $(why '#14 waits for you')" " blocked 0 0 1"
@@ -123,6 +130,11 @@ rm .team/journal/night-red
 git clone -q "$ORIGIN" "$tmp/x" 2>/dev/null; git -C "$tmp/x" push -q -f origin "$B0:trunk"; before="$(tip)"
 ok "the history was rewritten: a person"    "$(next) $(is) $(why 'history was rewritten')" " blocked 0 0 1"
 git push -q -f origin "$(git rev-parse b14~1):trunk"; w stop; for i in 1 2 3 4; do state ".issues[\"$i\"].state = \"OPEN\""; done
+plan '.waves[0].batches[0].id = "A\nbatch 9: #87" | .waves[0].batches[1].depends_on = [.waves[0].batches[0].id]'; w start "$tmp/plan.json"
+lands 20 "Closes #1, closes #2"; plan '.waves[0].batches |= reverse'; w stop; for i in 1 2; do state ".issues[\"$i\"].state = \"OPEN\""; done; w start "$tmp/plan.json"; opened 21 "Closes #1, closes #2" '[]'
+ok "the order of the plan does not matter"  "$(next)" "batch 2: #1 #2 (continue pull request #21)"; state '.prs["21"].state = "CLOSED"'; lands 22 "Closes #1, closes #2"; ok "it goes on at once" "$(next)" "batch 1: #3"
+w stop; for i in 1 2 3; do state ".issues[\"$i\"].state = \"OPEN\""; done; plan '.waves[0].batches[1].depends_on = []'; w start "$tmp/plan.json"; opened 23 "Closes #2, closes #3" '[]'; ok "one pull request, one agent" "$(next)" "batch 1: #1 #2 (continue pull request #23)"
+state '.prs["23"].state = "CLOSED"'; w stop
 plan '.waves[0].batches[0].id = "A\nbatch 9: #87" | .waves[0].batches[1].depends_on = [.waves[0].batches[0].id]'; w start "$tmp/plan.json"; ok "a name in the plan gives no orders" "$? $(next)" "0 batch 1: #1 #2"
 echo '{' > .team/journal/campaign/state.json; ok "a damaged state stops everything, and says so" "$(next) $(grep -c 'is damaged' "$tmp/out")" "rc 1 1"
 }
@@ -131,7 +143,7 @@ review() {
 plan; w start "$tmp/plan.json"; night green; lands 11 "Closes #1, closes #2"; lands 12 "Closes #3"
 says 3 | answers
 ok "all merged: the full tests first"       "$(next) $(is) $(reads) $(cat .team/journal/night-wanted)" " testing 0 0 0 $(tip)"
-night red; echo "$(tip)" > .team/journal/night-red; ok "they fail: no review" "$(next) $(is) $(reads)" " testing 0 0 0"
+night red; echo "$(tip)" > .team/journal/night-red; ok "they fail: no review" "$(next) $(is) $(reads)" " working 0 0 0"
 rm .team/journal/night-red; night green; : > .team/journal/unproven; ok "not on a base nobody tested either" "$(next) $(reads)" " 0"; rm .team/journal/unproven
 echo 'exit 1' > "$tmp/answer"; next >/dev/null; next >/dev/null; next >/dev/null
 ok "no usable answer, three times: a person" "$(next) $(is) $(reads) $(why 'no usable answer')" " blocked 0 0 3 1"
@@ -141,6 +153,7 @@ what="one is missing" bad 2; what="one too many" bad 4; what="yes and no" bad 3 
 what="the same one twice" bad 3 "TOGETHER: MET - fine"; what="something after it" bad 3 "I could not read the product."
 raw() { answers; w retry; next >/dev/null; ok "not an answer: $what" "$(jq '.review.answers' .team/journal/campaign/state.json) $(reads)" "null 1"; }
 says 3 | sed 's/MET - .*/MET|NOT MET|CANNOT TELL - <reason>/' | what="the template" raw; says 3 | sed 's/C1: MET - seen/C1: MET -/' | what="no reason" raw
+{ echo "CRITERION C2: NOT MET - no"; says 3; } | what="another opinion before it" raw
 says 3 | answers; echo 'printf "1\t%s\tred\t1\n" "$(git -C "$ORIGIN" rev-parse trunk)" >> "$T/repo/.team/journal/nights.tsv"' >> "$tmp/answer"; w retry
 ok "the night fails while it reads: not passed" "$(next) $(is)" " testing 0 0"; night green
 says 3 | sed 's/C2: MET/C2: NOT MET/' | answers; state '.no_issues = true'; w retry; next >/dev/null
@@ -150,10 +163,12 @@ says 3 | sed 's/C2: MET/C2: NOT MET/; s/- seen/- see @boss/' | answers; w retry
 ok "not met: one correction, handed out"    "$(next) $(is)" "batch 3: #900 working 0 1"
 ok "the reviewer had the product, the criteria and the merges" "$(grep -c 'thing [123] works' "$tmp/stdin") $(grep -c '^- #1[12] change' "$tmp/stdin") $(grep -c '^+11' "$tmp/stdin") $(grep -c "$tmp/repo" "$tmp/where")" "3 2 1 0"
 ok "it names what is not met, and nobody"   "$(jq -r '.issues["900"].body' "$GH_STATE" | grep -c 'thing 2 works') $(jq -r '.issues["900"].body' "$GH_STATE" | grep -c 'thing 1 works') $(jq -r '.issues["900"].body' "$GH_STATE" | grep -c '@boss') $(jq -r '.issues["900"].labels | join(",")' "$GH_STATE")" "1 0 0 team-auto,P1"
-jq '.corrections = [] | .merged = {}' .team/journal/campaign/state.json > "$tmp/s"; jq --argjson m "$(jq .merged .team/journal/campaign/state.json)" '.merged = $m' "$tmp/s" > .team/journal/campaign/state.json
+mark="$(jq -r '.issues["900"].body' "$GH_STATE" | sed -n 's/^<!-- nightpack \(.*\) -->$/\1/p')"
+jq --arg m "$mark" '.corrections = [] | .merged = {} | .pending = $m' .team/journal/campaign/state.json > "$tmp/s"; jq --argjson m "$(jq .merged .team/journal/campaign/state.json)" '.merged = $m' "$tmp/s" > .team/journal/campaign/state.json
 ok "stopped before writing it down: not opened twice" "$(next) $(jq '.issues | has("901")' "$GH_STATE")" "batch 3: #900 false"
 lands 13 "Closes #900"; night green; rm -f "$tmp/stdin"; ok "corrected: ALL is read again, on the new commit" "$(next) $(is) $(grep -c 'thing [123] works' "$tmp/stdin")" "batch 4: #901 working 0 2 3"
 lands 14 "Closes #901"; night green; ok "two corrections were not enough: a person" "$(next) $(is) $(why 'thing 2 works')" " blocked 0 2 1"
+lands 71 "nothing"; night green; says 3 | answers; ok "a merge from elsewhere does not buy a third" "$(next) $(is) $(reads) $(why 'were not enough')" " blocked 0 2 0 1"
 says 3 | sed 's/C[23]: MET/C2: CANNOT TELL/' | answers
 printf 'cat <<A\nCRITERION C1: MET - a\nCRITERION C2: CANNOT TELL - needs a week\nCRITERION C3: CANNOT TELL - b\nTOGETHER: CANNOT TELL - c\nA\n' > "$tmp/answer"; w retry
 ok "mostly unknown is not a review"         "$(next) $(is) $(why '3 of 4')" " blocked 0 2 1"
@@ -177,6 +192,8 @@ opened 11 "Closes #1, closes #2" '["gate:requested"]'; ok "all in the gate: no m
 touch "$tmp/limit"; state '.prs["11"].labels = []'; wake >/dev/null; rm .team/.cooldown "$tmp/limit"; ok "a usage limit is not a try" "$(jq '.offered.A' .team/journal/campaign/state.json)" 2
 state '.prs["11"].state = "CLOSED"'; gate() { bash .team/gate_runner.sh > "$tmp/out" 2>&1; [ -e "$tmp/nights" ] && wc -l < "$tmp/nights" | tr -d ' ' || echo 0; }
 ok "the first night"                        "$(gate)" 1
+c=.team/journal/campaign; touch "$c/wake"; ( flock 9; gate >/dev/null; ok "the loop is busy: it is asked again" "$([ -e "$c/wake" ]; echo $?)" 0; exit "$failed" ) 9> .team/.orchestrator.lock || failed=1
+gate >/dev/null; ok "until it has looked"   "$([ -e "$c/wake" ]; echo $?)" 1
 lands 12 "Closes #1, closes #2"; lands 13 "Closes #3"; ok "not again for each merge" "$(gate)" 1
 says 3 | answers; wake > /dev/null; ok "the wave is over: the full tests run now, not tonight" "$(is) $(gate) $(gate)" "testing 0 0 2 2"
 ok "and the next wave starts, without the clock" "$(grep -c '^batch 1: #4$' "$tmp/orders") $(is)" "1 working 1 0"

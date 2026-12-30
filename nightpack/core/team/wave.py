@@ -86,7 +86,7 @@ class Campaign:
         os.chdir(self.repo)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.lock = open(self.repo / ".team/.campaign.lock", "w")
-        self.plan = self.state = None
+        self.plan = self.state = self.main = None
 
     def claim(self):
         try:
@@ -122,7 +122,7 @@ class Campaign:
 
     def stuck(self, *why):
         """Stopped until a person says retry, accept or stop: nothing that happens elsewhere restarts it."""
-        self.state["stuck"] = True
+        self.state["stuck"] = list(why)
         self.save("blocked", *why)
 
     # ── What is known: the plan, git, GitHub ────────────────────────────────────────────────────
@@ -161,7 +161,7 @@ class Campaign:
         closes = "".join(line for line in (HERE / "closes.jq").read_text().splitlines(True) if not line.startswith("#"))
         out = run("gh", "pr", "list", "--state", state, "--base", self.base, "--limit", "500", "--json",
                   "number,isDraft,isCrossRepository,labels,body,closingIssuesReferences,mergeCommit", "--jq",
-                  ".[] | {number, draft: .isDraft, fork: .isCrossRepository, labels: [.labels[].name | ascii_downcase], commit: (.mergeCommit.oid // \"\"), closes: (%s)} | tojson" % closes)
+                  ".[] | {number, draft: .isDraft, fork: .isCrossRepository, labels: [.labels[].name | ascii_downcase], commit: (.mergeCommit.oid // \"\"), linked: [.closingIssuesReferences[]?.number], closes: (%s)} | tojson" % closes)
         found = [json.loads(line) for line in out.split("\n") if line]
         if state == "open":
             if len(found) >= 500:
@@ -177,18 +177,24 @@ class Campaign:
         return next((l for l in (self.cfg["HUMAN_LABEL"] or "human-required", self.cfg["PAUSE_LABEL"] or "paused") if l.lower() in labels), None)
 
     # ── One look at the current wave ────────────────────────────────────────────────────────────
+    def default(self):
+        if not self.main:
+            self.main = run("gh", "repo", "view", "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name")
+        return self.base == self.main
+
     def assess(self, batch, opened, landed):
         """merged, with the proof · todo, with the pull request to continue · busy · person, with the reasons"""
         why, proof = [], []
         for n in batch["issues"]:
             issue = self.issue(n)
-            pr = next((pr for pr in landed if n in pr["closes"]), None)
-            if pr and issue["state"] == "OPEN" and not issue["reopened"]:
-                if self.base != run("gh", "repo", "view", "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"):
-                    # GitHub closes an issue only when its pull request reaches the default branch.
+            # On the default branch GitHub says what a pull request closes. Elsewhere there are only its own words.
+            pr = next((pr for pr in landed if n in pr["linked" if self.default() else "closes"]), None)
+            again = issue["reopened"] and n not in self.state["reopened"]
+            if pr and issue["state"] == "OPEN" and not again and not self.held(issue["labels"]):
+                if not self.default():   # GitHub leaves it open
                     run("gh", "issue", "close", str(n), "--comment", "Its pull request is merged into `%s`." % self.base)
                     issue["state"] = "CLOSED"
-                else:   # the words may be an example in its description
+                else:
                     why.append("#%d says that it closes issue #%d, and GitHub has not closed it" % (pr["number"], n))
             if issue["state"] == "OPEN":
                 if self.held(issue["labels"]):
@@ -224,14 +230,15 @@ class Campaign:
         red = self.journal / "night-red"
         words = red.read_text().split() if red.exists() else []
         if len(words) < 2 or not words[1].isdigit():
-            return None
+            if not red.exists() or self.night()[1] != "red":   # none, or it is running: go on, it all waits in the gate
+                return None
+            self.save("blocked" if self.state["stuck"] else "working", "the night run failed, and its repair has no issue yet", *self.state["stuck"])
+            return []
         batch = dict(id="repair-" + words[1], issues=[int(words[1])])
         what, detail = self.assess(batch, opened, landed)
         why = ["the night run failed: its repair, #%s, comes before the campaign" % words[1]] + (detail if what == "person" else [])
         out = [self.offer(batch, detail, "repair of the night run")] if what == "todo" else []
-        if self.state["stuck"]:
-            why += [x for x in self.state["why"] if x not in why]
-        self.save("blocked" if what == "person" or self.state["stuck"] else "working", *why)
+        self.save("blocked" if what == "person" or self.state["stuck"] else "working", *why, *self.state["stuck"])
         return out
 
     def next(self):
@@ -251,24 +258,33 @@ class Campaign:
             if out is not None:
                 return out
             if self.state["stuck"]:
-                self.save()
+                self.save("blocked", *self.state["stuck"])
                 return []
             merged, busy, todo, person, later = self.state["merged"], 0, [], [], []
             batches = self.batches()
             here = {batch["id"] for batch in batches}   # an earlier wave is over: it holds nothing back
+            found = {}
+            for batch in batches:   # all of them first: the plan may name one before what it waits for
+                proof = merged.pop(batch["id"], None)
+                if proof and all(self.issue(n)["state"] != "OPEN" for n in batch["issues"]):
+                    found[batch["id"]] = "merged", proof
+                else:   # new, or an issue of it was reopened
+                    found[batch["id"]] = self.assess(batch, opened, landed)
+                if found[batch["id"]][0] == "merged":
+                    merged[batch["id"]] = found[batch["id"]][1]
             for number, batch in enumerate(batches, 1):
-                if batch["id"] in merged:
-                    continue
-                what, detail = self.assess(batch, opened, landed)
+                what, detail = found[batch["id"]]
                 waits = [name for name in batch["depends_on"] if name in here and name not in merged]
                 if what == "merged":
-                    merged[batch["id"]] = detail
-                elif what == "person":
+                    continue
+                if what == "person":
                     person += detail
                 elif what == "busy":
                     busy += 1
                 elif waits:
                     later.append("batch %s waits for %s" % (batch["id"], ", ".join(waits)))
+                elif detail and any(detail == pr for _, pr, _ in todo):
+                    busy += 1   # one pull request, one agent: it comes back if this one is not settled with it
                 else:
                     todo.append((batch, detail, "batch %d" % number))
             most = int(self.cfg["K"]) if self.cfg["K"].isdigit() and int(self.cfg["K"]) else 3
@@ -298,16 +314,19 @@ class Campaign:
         wanted.unlink(missing_ok=True)
         seen = self.state["review"]
         if seen.get("commit") != tip:   # the tries go on: merges from elsewhere must not buy reviews for ever
-            seen = self.state["review"] = dict(commit=tip, tries=seen.get("tries", 0), answers=None)
+            seen = self.state["review"] = dict(commit=tip, tries=seen.get("tries", 0), refused=seen.get("refused", 0), answers=None)
+        spent = "this wave was reviewed %d times without a result: no usable answer, or %s kept moving" % (TRIES, self.base)
         if seen["answers"] is None:
             if seen["tries"] >= TRIES:
-                self.stuck("this wave was reviewed %d times without a result: no usable answer, or %s kept moving" % (TRIES, self.base))
+                self.stuck(spent)
                 return False
             seen["tries"] += 1
             self.save("reviewing")
             seen["answers"] = self.ask(tip)
             self.save()
             if seen["answers"] is None:
+                if seen["tries"] >= TRIES:
+                    self.stuck(spent)
                 return False
         if self.tip() != tip or not self.proven(tip):   # it took a while: what was reviewed is not what is there now
             return True
@@ -321,12 +340,12 @@ class Campaign:
             try:
                 issue = self.correction(bad)
             except Stop as problem:
-                seen["refused"] = seen.get("refused", 0) + 1
+                seen["refused"] += 1
                 why = "the correction issue could not be opened: %s" % problem
                 self.stuck(why) if seen["refused"] >= TRIES else self.save("working", why)
                 return False
             self.state["corrections"].append(issue)
-            self.state["review"] = {}
+            self.state.update(review={}, pending=None)
             self.save("working")
             return True
         if len(unknown) * 2 > len(answers):
@@ -341,7 +360,7 @@ class Campaign:
         self.state["done"].append(dict(
             id=self.wave["id"], baseline=self.state["baseline"], end=tip, at=int(time.time()), accepted=accepted,
             corrections=self.state["corrections"], merged=self.state["merged"], answers=(seen.get("answers") or []) if seen.get("commit") == tip else []))
-        self.state.update(wave=self.state["wave"] + 1, baseline=tip, merged={}, offered={}, last=[], corrections=[], limit=ROUNDS, review={}, stuck=False)
+        self.state.update(wave=self.state["wave"] + 1, baseline=tip, merged={}, offered={}, last=[], corrections=[], limit=ROUNDS, review={}, stuck=[], pending=None)
         self.save("finished" if self.state["wave"] >= len(self.plan["waves"]) else "working")
 
     def criteria(self):
@@ -391,7 +410,10 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
     def correction(self, bad):
         number = len(self.state["corrections"]) + 1
         title = " ".join(("%s, wave %s: correction %d" % (self.plan["campaign"], self.wave["id"], number)).split())[:200]
-        mark = "<!-- nightpack %s %d %d -->" % (self.state["id"], self.state["wave"] + 1, number)
+        if not self.state["pending"]:   # written down before it is published
+            self.state["pending"] = secrets.token_hex(16)
+            self.save()
+        mark = "<!-- nightpack %s -->" % self.state["pending"]
         # Opened, and stopped before writing its number down?
         out = run("gh", "issue", "list", "--state", "all", "--limit", "500", "--json", "number,body", "--jq", ".[] | [.number, .body] | tojson")
         found = [n for n, text in (json.loads(line) for line in out.split("\n") if line) if mark in (text or "")]
@@ -449,8 +471,10 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
         tip = self.tip()
         if not self.within(plan["base"], tip):
             raise Refused("the plan was made on %s, which is not in %s" % (plan["base"][:12], self.base))
+        reopened = []
         for n in members:
             issue = self.issue(n)
+            reopened += [n] if issue["reopened"] else []
             if issue["state"] != "OPEN" or self.held(issue["labels"]):
                 raise Refused("issue #%d is %s" % (n, "closed" if issue["state"] != "OPEN" else "labelled " + self.held(issue["labels"])))
         for pr in self.pull_requests("open"):
@@ -459,7 +483,7 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
         self.archive()
         self.plan = plan
         self.write("plan.json", plan)
-        self.state = dict(version=1, id=secrets.token_hex(8), wave=0, begin=tip, baseline=tip, status="working", why=[], merged={}, offered={}, last=[], corrections=[], limit=ROUNDS, review={}, stuck=False, done=[])
+        self.state = dict(version=1, reopened=reopened, wave=0, begin=tip, baseline=tip, status="working", why=[], merged={}, offered={}, last=[], corrections=[], limit=ROUNDS, review={}, stuck=[], pending=None, done=[])
         self.save()
 
     def archive(self):
@@ -520,7 +544,7 @@ def main(args):
     elif command == "retry":
         if campaign.state["status"] == "finished":
             raise Refused("it is finished")
-        campaign.state.update(offered={}, review={}, stuck=False, limit=len(campaign.state["corrections"]) + ROUNDS)
+        campaign.state.update(offered={}, review={}, stuck=[], limit=len(campaign.state["corrections"]) + ROUNDS)
         campaign.save("working")
     elif command == "refund":
         for name in campaign.state["last"]:

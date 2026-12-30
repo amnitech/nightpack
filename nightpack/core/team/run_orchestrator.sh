@@ -39,6 +39,7 @@ fi
 # Single-flight
 exec 9>"$REPO/.team/.orchestrator.lock"
 if ! flock -n 9; then echo "$(ts) SKIP: previous iteration still running" >> "$LOG"; exit 0; fi
+rm -f "$REPO/.team/journal/campaign/wake"   # gate_runner.sh asks again until somebody has looked
 
 # NOTE: no worktree-count cap here — flock above already guarantees single-flight
 # (one batch at a time; the next hourly fire skips while this one holds the lock).
@@ -63,8 +64,10 @@ esac
 if [ "$CAMPAIGN" = 1 ]; then
 	python3 "$REPO/.team/wave.py" status 2>&1 | sed "s/^/$(ts) /" >> "$LOG"
 	if [ -z "$BATCHES" ]; then "$REPO/.team/deploy.sh" 2>&1 | sed "s/^/$(ts) /" >> "$LOG"; exit 0; fi
-	# A review may have taken half an hour.
-	[ ! -e "$REPO/.team/PAUSE" ] || { python3 "$REPO/.team/wave.py" refund; echo "$(ts) PAUSED" >> "$LOG"; exit 0; }
+	# A review may have taken half an hour, and an agent of the gate may have hit the usage limit meanwhile.
+	if [ -e "$REPO/.team/PAUSE" ] || [ "$(cat "$COOLDOWN" 2>/dev/null || echo 0)" -gt "$(date +%s)" ] 2>/dev/null; then
+		python3 "$REPO/.team/wave.py" refund 2>>"$LOG"; echo "$(ts) SKIP: paused, or out of quota, since this wake began" >> "$LOG"; exit 0
+	fi
 fi
 
 # Waking a model to hear that there is nothing to do is not free. An issue is waiting if it carries the

@@ -59,7 +59,9 @@ if [ "${GATE_FROM_BASE:-}" != "$HERE" ]; then
 	done
 	rm -rf "$G"
 	# A campaign may have been waiting for just that. No lock is held here: the next wakes run the gate meanwhile.
-	[ $# = 0 ] && [ "${moved:-0}" = 1 ] && [ -e "$J/campaign/state.json" ] && "$TEAM/run_orchestrator.sh" --campaign >/dev/null 2>&1
+	# It may be busy: the mark stays until it has looked, and each wake asks again.
+	[ "${moved:-0}" = 0 ] || [ ! -e "$J/campaign/state.json" ] || : > "$J/campaign/wake"
+	[ $# != 0 ] || [ ! -e "$J/campaign/wake" ] || "$TEAM/run_orchestrator.sh" --campaign >/dev/null 2>&1
 	exit "$rc"
 fi
 WAKE="${GATE_WAKE:-}"; unset GATE_FROM_BASE GATE_WAKE   # what the project's tests run must not see them
@@ -242,7 +244,7 @@ prove_base() {
 		out="$("$HERE/deploy.sh" "$base_sha" 2>&1 8>&-)" || [ -e "$mark" ] || comment "$pr" "### Merged, but not deployed
 
 $(tail -1 <<< "$out")"
-		say "$(tail -1 <<< "$out")"; return
+		say "$(tail -1 <<< "$out")"; [ -e "$mark" ] || did; return
 	fi
 	echo "$base_sha $result $(now)" > "$mark.tried"
 	[ "$result" = red ] && [ "$said" = 0 ] || return 0
@@ -565,6 +567,7 @@ merge_one() {  # pr sha
 	local pr="$1" sha="$2" out rc LANE="" LANE_WHY=""
 	out="$("$HERE/merge_pr.sh" "$pr" 2>&1)"; rc=$?
 	say "#$pr merge_pr.sh ($rc): $(tail -1 <<< "$out")"
+	case "$rc" in 0|9) did ;; esac
 	case "$rc" in
 		9) record "$pr" "$sha" merged "on a base that had just moved, tested again before any deploy" ;;
 		0) record "$pr" "$sha" merged ""
