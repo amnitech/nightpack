@@ -1,4 +1,4 @@
-# Step 1 — Read the repo
+# findings.json, value by value
 
 **Goal:** `.team/.bootstrap/findings.json`, true, and confirmed by the person. Everything written later comes
 from it. It is the only file you write in this step, and git must not see it:
@@ -40,7 +40,7 @@ what the team already trusts.
 - **`nightly_cmd`**: suites too slow even for that, run once a night on the base branch.
 - No test command at all → say it now, plainly: the loop would merge on lint alone, or on nothing
   (`validate_cmd` is then `""`). Recommend
-  **tools only**, and an issue to add tests first.
+  a first campaign that only adds tests (`"loop": "tests-first"` in the plan), or **tools only**.
 
 ## 3. The service, if there is one
 

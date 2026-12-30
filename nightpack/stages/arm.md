@@ -1,11 +1,11 @@
-# Step 4 — Start the loop
+# Start the loop
 
 **Goal:** a loop that runs, and a person who knows how to stop it. It writes labels in the GitHub repo and
 three lines in their own crontab.
 
 ## 1. Before
 
-1. **The rehearsal was green.** No trace of one in `.team/journal/` → do [step 3](rehearse.md) first.
+1. **Every step holds**: `steps.py . ready` says so, and how far the plan lets it go.
 2. **`.team/` is committed and pushed** on the base branch. The gate runs from there, never from the
    branch it judges. Propose the commit and wait for a yes.
 3. **Claude Code works under cron.** The loop runs `claude -p` as this user, with cron's bare environment.
@@ -13,13 +13,13 @@ three lines in their own crontab.
    crontab, or a file the shell sources). Detect and explain; never write a key anywhere yourself.
 4. **`autoteam_probe` is empty** → say it plainly: nothing will pull the brake after a bad deploy.
 
-## 2. Five decisions
+## 2. What the plan did not settle
 
-Ask them one at a time; never assume. A yes is a value in `.team/autoteam.config.sh`,
+The plan answers most of these; show its answers. Ask the others one at a time; never assume. A yes is a value in `.team/autoteam.config.sh`,
 committed and pushed to the base branch: the gate reads it there.
 
 1. **May it merge without you?** Suggest no for the first week: it opens tested, reviewed pull requests
-   and you merge. For yes: `AUTOTEAM_AUTOMERGE="1"`; risky changes still wait.
+   and you merge. After a fast setup it is no: `steps.py` refuses more until a thorough one. For yes: `AUTOTEAM_AUTOMERGE="1"`; risky changes still wait.
    `"all"` merges those too, and they review the next morning instead: it needs decisions 4 and 5, and real tests
    on what matters most. Say what it means: a sensitive change can be live for a night before a person reads it.
 2. **Is there anything so harmless that the second model can skip it?** Typically `docs/*`. Suggest none

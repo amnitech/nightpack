@@ -1,4 +1,4 @@
-# Step 2 — Write it into the repo
+# Write it into the repo
 
 **Goal:** the files, in a commit the person agreed to. Nothing runs yet: no label, no cron line.
 
@@ -26,8 +26,7 @@ updates the files that quote it.
 
 ## Commit
 
-The gate runs from the base branch, so all of this must be there before step 4. If `.claude/` is gitignored,
+The gate runs from the base branch, so all of this must be there before it starts. If `.claude/` is gitignored,
 say what it means (worktrees will not have the agents) and propose to un-ignore `.claude/agents` and
 `.claude/skills`. Propose the commit, or a pull request if their branch is protected, and wait for a yes.
 
-Then → [step 3](rehearse.md).

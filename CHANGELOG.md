@@ -14,6 +14,15 @@
 - The loop no longer wakes a model when no issue is waiting.
 - New [concepts](docs/concepts.md) and [setup](docs/setup.md) pages.
 
+### A setup that proves what it promises
+
+- `/nightpack` is now a chain of agents, one per step: four readers at once, an architect, a critic from another model, a builder, a verifier. A script, `core/steps.py`, holds their order: a step closes only on a complete file, made from what the others say today, and a plan that changes needs a new yes.
+- `core/prove.py` tries your checks where the loop will run them, twice on the same commit, breaks lines on purpose to see whether a test notices, and hides a break in an earlier commit of a branch.
+- You approve once, on a plan that shows what would become of your own issues. It asks before it reads anything outside the repo.
+- Fast and thorough setups. After a fast one the loop opens tested pull requests and merges none.
+- Few or no tests: it offers a first campaign that adds some, instead of a loop without a net.
+- `arm.sh` does not start a loop here for the first time, or again after `--disarm`, unless every step holds. A loop that runs is not concerned.
+
 ### Learned from running it on a large private repo
 
 - The reviewer no longer starts from nothing on each round. It settles what it refused last time, refuses again only for real damage, and lists the rest as `LATER:`. After the merge those lines become one issue, which the loop does not pick up.

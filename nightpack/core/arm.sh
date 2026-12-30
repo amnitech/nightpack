@@ -56,9 +56,12 @@ for f in autoteam.config.sh gate_runner.sh lane.sh codex_review.sh merge_pr.sh d
 done
 [ -z "${AUTOTEAM_NIGHTLY_CMD:-}" ] || date -d "${AUTOTEAM_NIGHT_AT:-02:00}" >/dev/null 2>&1 || block "AUTOTEAM_NIGHT_AT is not a time: '$AUTOTEAM_NIGHT_AT'"
 [ "${AUTOTEAM_AUTOMERGE:-0}" != all ] || { [ -n "${AUTOTEAM_NIGHTLY_CMD:-}" ] && [ "${AUTOTEAM_MORNING:-0}" = 1 ]; } || block "AUTOTEAM_AUTOMERGE=all needs AUTOTEAM_NIGHTLY_CMD and AUTOTEAM_MORNING=1: nobody reviews before, so something has to test at night and you have to be told in the morning"
-[ "$blocked" = 0 ] || exit 1
-
 ADD=""; for j in $JOBS; do mine "$j" -q <<< "$CUR" || ADD+="$(line "$j")"$'\n'; done
+# Nothing starts on a promise nobody tried. A loop that already runs is not stopped by it: an update adds what is missing.
+if [ "$(grep -c . <<< "$ADD")" = 3 ]; then
+	READY="$(PYTHONDONTWRITEBYTECODE=1 python3 "$(dirname "$0")/steps.py" "$REPO" ready 2>&1)" || block "nothing shows that the loop works here: ${READY#REFUSED: }"
+fi
+[ "$blocked" = 0 ] || exit 1
 case "${AUTOTEAM_AUTOMERGE:-0}" in
 	1)   echo "merging: ON, for what passes every check. Risky changes wait for a person" ;;
 	all) echo "merging: ON, for everything that passes every check, risky changes included. Only .team/ and the $AUTOTEAM_HUMAN_LABEL label wait for a person" ;;

@@ -1,0 +1,39 @@
+# Architect: the picture, then the plan
+
+## Step `picture`
+
+Read the four surveys. Write two files:
+- `findings.json`: the values `install.py` needs. [read.md](../stages/read.md) explains each one, and
+  `install.py --check-findings` checks them. A value comes from a claim with a source. A claim that is `unknown` gives `null` and a note.
+- `picture.json`: where the readers disagree and how you settled it (look at the source yourself), and what each unknown means for
+  the plan. Every unknown of every reader must be there.
+
+```json
+{"findings": "<sha256 of findings.json>", "contradictions": [{"what": "…", "settled": "…"}],
+ "unknown": [{"question": "machines/others", "means": "…"}]}
+```
+
+## Step `plan`
+
+Read `intent.json`, `picture.json`, `proof.json`. Decide what Nightpack may do here, from what was proven, not from what is likely.
+- The checks are proven → `loop: "on"`. Few or no tests, or nothing notices a break → `"tests-first"`: a first campaign adds tests to
+  the parts that matter most, the owner merges them. A new test counts when it turns red as the code it covers is broken, and it says
+  what the product should do, not what it happens to do today. The checks fail on the base branch → repair comes first: `"off"`.
+- `merging`: never above the owner's ceiling. Fast: `"0"`.
+- **Rules**: `blocked` (a hook refuses), `checked` (the gate refuses), `told` (written, for judgement). What the owner said must never
+  happen is blocked or checked. Hooks already there stay; a conflict is shown.
+- **Examples**: five to eight of their real issues and recent pull requests, and what would become of each: `alone`, `waits`, `refused`.
+- **Promises**: what must be true once it is built, each with a way to try it. At least: the checks catch a break; a missing reviewer
+  never approves; the pause stops everything; each hook refuses what it must in a worktree; each doer finds the repo's skills.
+- Whatever `proof.json` says no test notices goes in `uncovered`, with the file's name.
+- Another automation does the same work: say who stops, and how the owner checks it. Never two that merge.
+
+```json
+{"loop": "on", "merging": "0",
+ "alone": [{"what": "…"}], "waits": [{"what": "…"}], "never": [{"what": "…"}],
+ "examples": [{"ref": "#12", "outcome": "waits", "why": "…"}],
+ "rules": [{"what": "…", "strength": "blocked", "how": "…", "never": "<the owner's words, copied, or absent>"}],
+ "promises": [{"id": "P1", "what": "…", "tried_by": "…"}],
+ "uncovered": [{"what": "…", "would_cover": "…"}],
+ "where": "…", "cost": "…", "changes": "…", "stop": "…", "undo": "…"}
+```

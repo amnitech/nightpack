@@ -41,6 +41,8 @@ touch "$tmp/signed-out"; arm; ok "signed out of GitHub: refused" "$?" 1; rm "$tm
 sed -i 's|=reviewer|=missing-reviewer|' .team/autoteam.config.sh; arm; ok "no reviewer installed: refused" "$?" 1; grep -q "cron will not find" "$tmp/out"; ok "and it says where cron looks" "$?" 0; git checkout -q .team
 ok "nothing was touched by a refusal"                     "$(ls "$tmp/cron" "$tmp/labels" 2>/dev/null | wc -l | tr -d ' ')" 0
 
+arm; ok "nobody tried it: refused"                        "$? $(grep -c 'nothing shows that the loop works here' "$tmp/out")" "1 1"
+python3 "$KIT/test/lib/ready.py" . > "$tmp/out" 2>&1 || ok "ready.py" 1 0
 arm --print; ok "--print passes"                          "$?" 0
 ok "and changes nothing"                                  "$(ls "$tmp/cron" "$tmp/labels" 2>/dev/null | wc -l | tr -d ' ')" 0
 printf '# mine\n0 2 * * * /usr/bin/backup.sh\n0 * * * * /srv/other/.team/run_orchestrator.sh >> /x 2>&1\n' > "$tmp/cron"; cp "$tmp/cron" "$tmp/before"
@@ -49,7 +51,7 @@ ok "three lines, next to those of another repo"           "$(n my) $(n backup) $
 ok "a path with a space survives"                         "$(bash -c "$(grep gate_runner "$tmp/cron" | cut -d' ' -f6- | sed 's/>>.*//') --nonsense" >/dev/null 2>&1; echo $?)" 2
 ok "an existing label is not an error"                    "$(wc -l < "$tmp/labels" | tr -d ' ')" 6
 ok "the brake was tested, and nothing ran"                "$(grep -c 'kill-switch: works' "$tmp/out") $([ -e "$tmp/claude-ran" ]; echo $?) $([ -e .team/PAUSE ]; echo $?)" "1 1 1"
-cp "$tmp/cron" "$tmp/once"; arm; cmp -s "$tmp/cron" "$tmp/once"; ok "arming twice changes nothing" "$?" 0
+mv .team/.bootstrap "$tmp/kept"; cp "$tmp/cron" "$tmp/once"; arm; cmp -s "$tmp/cron" "$tmp/once"; ok "arming twice changes nothing, and asks for no proof of what runs" "$?" 0; mv "$tmp/kept" .team/.bootstrap
 
 echo "on holiday" > .team/PAUSE; arm; ok "your own pause is kept" "$(cat .team/PAUSE)" "on holiday"
 arm --disarm; cmp -s "$tmp/cron" "$tmp/before"; ok "disarming gives your crontab back, the other repo included" "$?" 0
