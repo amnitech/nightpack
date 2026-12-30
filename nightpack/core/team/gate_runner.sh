@@ -53,9 +53,9 @@ fi
 unset GATE_FROM_BASE
 
 case "${1:-}" in
-	"")     ensure_labels; ( gate_pass ); ( fix_pass ); ( packet_pass ) ;;   # subshells: leaving one always frees its lock
+	"")     ensure_labels; morning_start || { say "cannot start the morning page, nothing done"; exit 1; }; ( gate_pass ); ( fix_pass ); ( packet_pass ); ( morning_pass ) ;;   # subshells: leaving one always frees its lock
 	--once) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "usage: gate_runner.sh --once <pr>" >&2; exit 2; }
-	        ensure_labels
+	        ensure_labels; morning_start || { say "cannot start the morning page, nothing done"; exit 1; }
 	        exec 8>"$TEAM/.gate.lock"; flock -n 8 || { say "a gate is already running, try again later"; exit 1; }
 	        gate_one "$2"; rc=$?; prove_base; exit "$rc" ;;
 	*)      echo "usage: gate_runner.sh [--once <pr> | --status | --times]" >&2; exit 2 ;;
@@ -599,7 +599,7 @@ cut_at() {  # bytes; says so when it cuts, or half a change would be described a
 }
 
 packet_one() {  # pr sha
-	local pr="$1" sha="$2" tree="$TREES-packet-$1" out log issue page h rc
+	local pr="$1" sha="$2" tree="$TREES-packet-$1" out log issue page rc missing=""
 	log="$J/gates/$pr-$(round_of "$pr").log"; out="${log%.log}.packet.md"
 	failed() { record "$pr" "$sha" packet-failed "$1"; say "#$pr page not posted: $1 (see $out and $out.log)"; }
 	say "#$pr writing the page for the person who decides"
@@ -607,32 +607,95 @@ packet_one() {  # pr sha
 	issue="$("$HERE/holdout.sh" issues "$pr" | cut -d' ' -f2)"
 	{ cat "$HERE/packet_prompt.md"
 	  printf '\n## Why a person is asked\n'; "$HERE/lane.sh" "origin/$B" "$sha" 2>/dev/null | sed -n 's/^WHY=/- /p' | cut_at 4000
-	  # The first such line only: after it, the log is what the project's own tests print.
-	  printf '\n## What the script ran\n'; grep -m1 '^=== ' "$log" | sed 's/^=== [^:]*: //; s/$/ — passed, on the result of the merge/'
-	  printf '\n## What the external reviewer wrote\n'
-	  if [ -s "${log%.log}.review.md" ]; then cut_at 20000 < "${log%.log}.review.md"; else echo "No machine review: this change was not shown to it, or it had approved this commit before."; fi
-	  printf '\n## The pull request\n'; gh pr view "$pr" --json title,body --jq '.title + "\n\n" + (.body // "")' | cut_at 8000
-	  printf '\n## The issue\n'
-	  if [ -n "$issue" ]; then gh issue view "$issue" --json title,body --jq '.title + "\n\n" + (.body // "")' | cut_at 8000; else echo "none linked"; fi
-	  printf '\n## The diff\n'; git diff "origin/$B...$sha" | cut_at 100000
+	  material "$pr" "$issue" "$log" "origin/$B...$sha"
 	} > "$out.prompt"
-	# It can read this worktree and nothing else, and takes no instructions from the CLAUDE.md in it.
-	( cd "$tree" && timeout -k 60 900 env -u CLAUDECODE claude -p --restricted --safe-mode --strict-mcp-config --tools "Read,Grep,Glob" \
-		--model "$AUTOTEAM_MODEL" --max-turns 40 --output-format text ) < "$out.prompt" > "$out" 2>"$out.log" 7>&-; rc=$?
+	reader "$tree" "$out"; rc=$?
 	rm -f "$out.prompt"; drop_tree "$tree"
-	if [ "$rc" != 0 ] && grep -qiE "$LIMIT_RE" "$out" "$out.log"; then
-		echo $(( $(date +%s) + ${AUTOTEAM_COOLDOWN_SECONDS:-18000} )) > "$TEAM/.cooldown"; say "usage limit reached, the page waits"; return
-	fi
+	[ "$rc" != 75 ] || return
 	[ "$rc" = 0 ] || { failed "its author stopped with exit $rc"; return; }
 	page="$(sed -n '/^### A decision is needed/,$p' "$out")"
-	for h in "The question." "What is wrong today." "If you merge." "If you do not." "What was checked." "What could still go wrong."; do
-		grep -qF "**$h**" <<< "$page" || { failed "it has no \"$h\""; return; }
-	done
-	[ "${#page}" -le 8000 ] || { failed "too long"; return; }
+	headings "$page" "The question." "What is wrong today." "If you merge." "If you do not." "What was checked." "What could still go wrong." || { failed "$missing"; return; }
 	comment "$pr" "$page
 
 <sub>Written by an agent from commit \`${sha:0:12}\`. It read the change, it did not run it.</sub>" || { failed "GitHub refused the comment"; return; }
 	record "$pr" "$sha" packet ""; say "#$pr page posted"
+}
+
+material() {  # pr or "", issue or "", log, range -> what somebody who has to describe a change is given
+	local pr="$1" issue="$2" log="$3"
+	# The first such line only: after it, the log is what the project's own tests print.
+	printf '\n## What the script ran\n'; grep -sm1 '^=== ' "$log" | sed 's/^=== [^:]*: //; s/$/ — passed, on the result of the merge/' | grep . || echo "Unknown: nothing shows that the gate tested this commit as it was merged."
+	printf '\n## What the external reviewer wrote\n'
+	if [ -s "${log%.log}.review.md" ]; then cut_at 20000 < "${log%.log}.review.md"; else echo "Nothing to show: it did not read this change, or it had approved this commit in an earlier round."; fi
+	printf '\n## The pull request\n'; [ -z "$pr" ] || gh pr view "$pr" --json title,body --jq '.title + "\n\n" + (.body // "")' | cut_at 8000
+	printf '\n## The issue\n'
+	if [ -n "$issue" ]; then gh issue view "$issue" --json title,body --jq '.title + "\n\n" + (.body // "")' | cut_at 8000; else echo "none linked"; fi
+	printf '\n## The diff\n'; git diff "$4" | cut_at 100000
+}
+
+headings() {  # text, headings... -> are they all there? Else says why in $missing
+	local text="$1" h; shift
+	for h; do grep -qF "**$h**" <<< "$text" || { missing="it has no \"$h\""; return 1; }; done
+	[ "${#text}" -le 8000 ] || { missing="too long"; return 1; }
+}
+
+reader() {  # worktree, output file; the prompt is beside it. Exit 75: usage limit, ask later
+	local tree="$1" out="$2" rc
+	# It can read this worktree and nothing else, and takes no instructions from the CLAUDE.md in it.
+	( cd "$tree" && timeout -k 60 900 env -u CLAUDECODE claude -p --restricted --safe-mode --strict-mcp-config --tools "Read,Grep,Glob" \
+		--model "$AUTOTEAM_MODEL" --max-turns 40 --output-format text ) < "$out.prompt" > "$out" 2>"$out.log" 7>&-; rc=$?
+	if [ "$rc" != 0 ] && grep -qiE "$LIMIT_RE" "$out" "$out.log"; then
+		echo $(( $(date +%s) + ${AUTOTEAM_COOLDOWN_SECONDS:-18000} )) > "$TEAM/.cooldown"; say "usage limit reached, the page waits"; return 75
+	fi
+	return "$rc"
+}
+
+# ── The text the owner reads the next morning, one for each change on the base branch ───────────
+morning_start() {  # before anything merges, or the first changes would never be shown
+	[ "${AUTOTEAM_MORNING:-0}" = 1 ] || return 0
+	mkdir -p "$J/changes" || return 1
+	# Up to this commit, the owner has read. The dashboard moves it. The first day starts here.
+	[ -s "$J/reviewed" ] || { git fetch -q origin "$B" && git rev-parse "origin/$B" > "$J/reviewed"; } || return 1
+	# What this gate goes by. The dashboard must not guess it from a checkout that may be older. Its date says when the gate last ran.
+	printf 'base=%s\nnights=%s\n' "$B" "${AUTOTEAM_NIGHTLY_CMD:+on}" > "$J/effective.new" && mv "$J/effective.new" "$J/effective"
+}
+morning_pass() {
+	[ "${AUTOTEAM_MORNING:-0}" = 1 ] && [ -s "$J/reviewed" ] && [ ! -e "$TEAM/PAUSE" ] || return 0
+	exec 7>"$TEAM/.fix.lock"; flock -n 7 || return 0
+	[ "$(cat "$TEAM/.cooldown" 2>/dev/null || echo 0)" -le "$(date +%s)" ] 2>/dev/null || return 0
+	git fetch -q origin "$B" || return 1
+	local c f
+	for c in $(git rev-list --first-parent --reverse "$(cat "$J/reviewed")..origin/$B" ); do
+		f="$J/changes/$c"
+		[ ! -e "$f.md" ] && [ "$(cat "$f.tries" 2>/dev/null)" != xxx ] || continue
+		change_one "$c" "$f"; break
+	done
+}
+change_one() {  # commit, file without its extension
+	local c="$1" f="$2" tree="$TREES-change" pr issue="" page rc missing="" head log=/dev/null
+	pr="$(git log -1 --format=%s "$c" | sed -nE 's/^Merge pull request #([0-9]+) .*/\1/p; s/.*\(#([0-9]+)\)$/\1/p')"
+	if [ -s "$f.gate" ]; then pr="$(cat "$f.gate")"; log="$J/gates/$pr-$(round_of "$pr").log"   # merge_pr.sh wrote it
+	elif [ -n "$pr" ]; then   # anybody can write "(#7)" in a commit: GitHub says which commit #7 became
+		head="$(gh pr view "$pr" --json mergeCommit --jq '.mergeCommit.oid // "-"')" || gh repo view --json defaultBranchRef >/dev/null || return   # GitHub is down: later
+		[ "$head" = "$c" ] || pr=""
+	fi
+	"$HERE/lane.sh" "$c^1" "$c" > "$f.lane" 2>/dev/null; [ -z "$pr" ] || echo "PR=$pr" >> "$f.lane"
+	say "describing ${c:0:12}${pr:+ (#$pr)} for the morning"
+	new_tree "$tree" "$c" >/dev/null || return
+	[ -z "$pr" ] || issue="$("$HERE/holdout.sh" issues "$pr" | cut -s -d' ' -f2)"
+	{ cat "$HERE/change_prompt.md"
+	  printf '\n## The commit\n'; git log -1 --format=%B "$c" | cut_at 4000
+	  material "$pr" "$issue" "$log" "$c^1...$c"
+	} > "$f.out.prompt"
+	reader "$tree" "$f.out"; rc=$?
+	rm -f "$f.out.prompt"; drop_tree "$tree"
+	[ "$rc" != 75 ] || return
+	page="$(sed -n '/^### /,$p' "$f.out")"
+	if [ "$rc" != 0 ]; then missing="its author stopped with exit $rc"
+	elif headings "$page" "What changed." "What was checked." "What is missing." "What could go wrong." "Worth a look."; then
+		printf '%s\n' "$page" > "$f.new" && mv "$f.new" "$f.md" && rm -f "$f.out" "$f.out.log" "$f.tries"; return
+	fi
+	printf x >> "$f.tries"; say "${c:0:12} not described: $missing (see $f.out)"
 }
 
 main "$@"; exit $?

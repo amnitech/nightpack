@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # gate-runner.sh — does a pull request get the verdict it deserves, and only that one?
 # Hermetic: a scratch repo, a fake `gh` with real state, stub reviewer and stub fixer. Needs jq.
-# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times | race | night]   (default: all, in parallel)
+# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times | race | night | morning]   (default: all, in parallel)
 set -uo pipefail
-GROUPS_="verdicts limits waits config packet hidden wake times race night"
+GROUPS_="verdicts limits waits config packet hidden wake times race night morning"
 if [ $# = 0 ]; then
 	out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT; rc=0
 	for g in $GROUPS_; do bash "$0" "$g" > "$out/$g" 2>&1 & eval "pid_$g=$!"; done
@@ -391,6 +391,36 @@ cut -d' ' -f1 $J/night-red > "$tmp/n"; cat "$tmp/n" > $J/night-red; run
 ok "$T0 opened, but its number was lost: found again, not opened twice" "$(cut -d' ' -f2 $J/night-red) $(jq -r .next "$GH_STATE")" "902 903"
 git pull -q --ff-only origin trunk; config; run; ok "$T0 turned off: the hold goes with it" "$(held)" free
 }
+morning() {
+T0='morning:'
+cat > "$tmp/page" <<'P'
+Here it is.
+### Files say more
+**What changed.** x
+**What was checked.** x
+**What is missing.** x
+**What could go wrong.** x
+**Worth a look.** x
+P
+J=.team/journal
+tip() { git -C "$ORIGIN" rev-parse trunk; }
+pr 95 src/m1.txt x; run; ok "$T0 off by default"      "$(got 95) $(lines "$tmp/pages") $(ls $J | grep -c -e reviewed -e effective)" "MERGED gate:green 0 0"
+config 'AUTOTEAM_MORNING=1'; first="$(tip)"; pr 98 src/m0.txt x; run
+ok "$T0 the first day starts before the first merge"  "$(cat $J/reviewed) $(got 98) $(lines "$tmp/pages")" "$first MERGED gate:green 1"
+ok "$T0 the gate tested it, and says so"              "$(cat "$J/changes/$(tip).gate") $(tail -1 "$J/changes/$(tip).lane") $(grep -c 'check.sh — passed' "$tmp/asked") $(cat $J/effective | paste -sd' ' -)" "98 PR=98 1 base=trunk nights="
+git fetch -q; git checkout -q -B h origin/trunk; echo forged > src/f.txt; git add -f src; git commit -qm "Trust me (#98)"; git push -q origin h:trunk; git checkout -q trunk; run
+ok "$T0 a commit cannot borrow the tests of another"  "$(grep -c PR= "$J/changes/$(tip).lane") $(grep -c 'check.sh — passed' "$tmp/asked") $(grep -c '^change 98' "$tmp/asked")" "0 0 0"
+git fetch -q; git checkout -q -B h origin/trunk; echo f2 > src/f.txt; git commit -qam "No such one (#99999)"; git push -q origin h:trunk; git checkout -q trunk; run
+ok "$T0 a number that does not exist blocks nothing" "$(ls "$J/changes/$(tip).md" | wc -l)" 1
+pr 96 src/auth/m2.txt x '.title = "Second change"'; edit 96 '.labels = []'
+git fetch -q; git checkout -q -B h origin/trunk; git merge -q --squash b96 2>/dev/null; git commit -qm "Second change (#96)"; git push -q origin h:trunk; git checkout -q trunk; edit 96 '.state = "MERGED" | .mergeCommit = {oid: "'"$(tip)"'"}'; mkdir -p $J/gates; echo "=== x: bash scripts/check.sh" > $J/gates/96-1.log; run
+ok "$T0 a merged change is described, even one merged by hand" "$(lines "$tmp/pages") $(head -1 "$J/changes/$(tip).md") $(sed -n 1p "$J/changes/$(tip).lane")" "1 ### Files say more LANE=2"
+ok "$T0 from the facts, and none is made up"          "$(grep -c -e '^Second change$' -e '^Unknown: nothing shows that the gate' "$tmp/asked")" 2
+run; ok "$T0 once"                                    "$(lines "$tmp/pages")" 0
+sed -i '/is missing/d' "$tmp/page"; pr 97 src/m3.txt x; run; run; run; run
+ok "$T0 an incomplete text is not kept, three tries at most" "$(ls "$J/changes/$(tip)".* | sed 's/.*[.]//' | sort | paste -sd' ' -) $(cat "$J/changes/$(tip).tries") $(lines "$tmp/pages")" "gate lane log out tries xxx 0"
+ok "$T0 and its worktree is gone"                     "$(git worktree list | wc -l | tr -d ' ')" 1
+}
 configs() {
 git fetch -q; git merge -q --ff-only origin/trunk; mkdir -p src; echo BUG > src/base.txt; git add -f src; git commit -qm "break trunk"; git push -q origin trunk
 pr 17 src/m.txt x; run
@@ -435,5 +465,5 @@ close 29
 config 'AUTOTEAM_PREPARE_CMD="echo ready > prepared"' 'AUTOTEAM_VALIDATE_CMD="test -f prepared"' 'AUTOTEAM_VALIDATE_FULL_CMD="false"'; pr 24 src/t.txt x; run
 ok "the setup command runs before the checks"         "$(got 24)" "MERGED gate:green"
 }
-case "$1" in verdicts|limits|waits|packet|hidden|wake|times|race|night) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
+case "$1" in verdicts|limits|waits|packet|hidden|wake|times|race|night|morning) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
 exit "$failed"

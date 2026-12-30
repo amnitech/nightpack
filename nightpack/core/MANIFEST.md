@@ -17,7 +17,8 @@ is in one file, `.team/autoteam.config.sh`.
 | `holdout.sh` | Hidden acceptance tests: writes them before the work, judges them after | orchestrator, gate |
 | `pr_overlap.sh` | Is an open pull request already changing these files? | orchestrator, `/dev-workflow pr` |
 | `closes.jq` | Which issues a pull request says it closes | the scripts that need it |
-| `fix_prompt.md`, `packet_prompt.md` | Fixed instructions of the fixer, and of the author of the decision page | `gate_runner.sh` |
+| `dashboard.py`, `morning.html`, `dashboard.html` | The morning page and the gate monitor, on this machine only | you |
+| `fix_prompt.md`, `packet_prompt.md`, `change_prompt.md` | Fixed instructions of the fixer, and of the authors of the decision page and the morning page | `gate_runner.sh` |
 | `orchestrator.md.tmpl` | The playbook of the agent that hands out the work | filled in from the config |
 | `README.md.tmpl` | The rules everybody follows, people included | filled in from the config |
 | `autoteam.config.example.sh` | The settings and their defaults | becomes `autoteam.config.sh`, once |

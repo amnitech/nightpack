@@ -70,7 +70,7 @@ elif cmd == ["pr", "merge"]:
     if state.get("race"): git("update-ref", "refs/heads/" + pr["baseRefName"], "refs/heads/" + state.pop("race"))   # someone pushes just before
     base, head = "refs/heads/" + pr["baseRefName"], "refs/heads/" + pr["headRefName"]
     tree = git("merge-tree", "--write-tree", base, head).split("\n")[0]
-    git("update-ref", base, git("-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", tree, "-p", base, "-m", "merge #" + args[2]))
+    git("update-ref", base, git("-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", tree, "-p", base, "-m", "%s (#%s)" % (view(args[2])["title"], args[2])))
     pr["headRefOid"] = git("rev-parse", head); "--delete-branch" in args and git("update-ref", "-d", head)
     pr["mergeCommit"] = {"oid": git("rev-parse", base)}; pr["state"] = "MERGED"
     for i in view(args[2])["closingIssuesReferences"]: state["issues"][str(i["number"])]["state"] = "CLOSED"
