@@ -54,10 +54,12 @@ as_cron env GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes" git -C 
 for f in autoteam.config.sh gate_runner.sh lane.sh codex_review.sh merge_pr.sh deploy.sh holdout.sh closes.jq fix_prompt.md packet_prompt.md; do
 	git -C "$REPO" show "origin/$B:.team/$f" 2>/dev/null | cmp -s - "$TEAM/$f" || block ".team/$f is not on $B as it is here: the gate runs from there, commit and push it first"
 done
+[ -z "${AUTOTEAM_NIGHTLY_CMD:-}" ] || date -d "${AUTOTEAM_NIGHT_AT:-02:00}" >/dev/null 2>&1 || block "AUTOTEAM_NIGHT_AT is not a time: '$AUTOTEAM_NIGHT_AT'"
 [ "$blocked" = 0 ] || exit 1
 
 ADD=""; for j in $JOBS; do mine "$j" -q <<< "$CUR" || ADD+="$(line "$j")"$'\n'; done
 echo "merging: $([ "${AUTOTEAM_AUTOMERGE:-0}" = 1 ] && echo "ON, for what passes every check" || echo "off, every pull request waits for a person")"
+echo "night run: $([ -n "${AUTOTEAM_NIGHTLY_CMD:-}" ] && echo "at ${AUTOTEAM_NIGHT_AT:-02:00}, and a first one now" || echo "off, only the checks of each pull request run (AUTOTEAM_NIGHTLY_CMD)")"
 if [ "$MODE" = --print ]; then
 	echo "every check passes"; [ -n "$ADD" ] && printf 'would add to your crontab:\n%s' "$ADD" || echo "the cron lines are already there"; exit 0
 fi

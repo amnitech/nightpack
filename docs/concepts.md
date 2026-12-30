@@ -88,7 +88,22 @@ the pull request waits for the repair, and is not blamed.
 
 *Where: the exit codes of every script; each one is documented at the top of its file.*
 
-## 5. A person decides what matters, with what they need to decide
+## 5. What is merged is tested again, once a night
+
+Some tests are too slow, or need too much around them, to run on every pull request. With
+`AUTOTEAM_NIGHTLY_CMD`, they run once a night on the exact commit that is on the base branch.
+
+If they fail, they run once more, because some tests fail one time in ten. Merges stop at the first failure.
+After the second, the gate opens an issue that lists what was merged since the last good night, and the loop
+picks it up like any other. From then on only a pull request that closes that issue is judged, and it must pass the
+night's tests itself before it merges. No label opens that door. Once the merged result has passed too,
+everything starts again.
+
+A night that did not finish is neither. It is said, it is tried again, and it is never counted as passed.
+
+*Where: `night_pass` in `gate_runner.sh`, `AUTOTEAM_NIGHTLY_CMD`, `AUTOTEAM_NIGHT_AT`.*
+
+## 6. A person decides what matters, with what they need to decide
 
 "A human in the loop" often means someone clicking *Approve* on something they do not have time to
 read. When a risky change reaches you, an agent that did not write it and can only read leaves a page on the pull
@@ -98,7 +113,7 @@ diff, and to open it when the page makes you want to.
 
 *Where: `packet_prompt.md`. Turn it off with `AUTOTEAM_PACKET="0"`.*
 
-## 6. Correct is not the same as asked for
+## 7. Correct is not the same as asked for
 
 Tests, reviewers and the gate all start from the diff. They can tell that a change is well made. They are
 poor at noticing that it answers another question, because the diff itself tells them what the question was.
@@ -110,7 +125,7 @@ scenario 2 fails, never what it says, or it would build exactly that and nothing
 
 *Where: `holdout.sh`, `AUTOTEAM_HOLDOUT="1"`. It is only as good as your issues: see `/issue-grooming`.*
 
-## 7. Nothing is learned twice
+## 8. Nothing is learned twice
 
 An agent starts each session knowing nothing. Without help it finds again the trap the last one found, or
 does not. The bundle in `knowledge/` holds what the code does not say by itself: why it is
@@ -127,7 +142,7 @@ code goes stale and stops being read.
 
 *Where: `knowledge/CONTRIBUTING.md` in your repo, `/knowledge`, `/knowledge-capture`.*
 
-## 8. It must be easy to stop
+## 9. It must be easy to stop
 
 `touch .team/PAUSE` stops everything: new work, checks, fixes, merges. It is a file and not a command
 so that anything can do it, including the watchdog when your service stops answering. Before the

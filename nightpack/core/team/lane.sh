@@ -45,7 +45,7 @@ for pat in ${AUTOTEAM_GATE_PATHS:-}; do
 done
 
 # Files the commands name (`bash scripts/validate.sh`), or run through a task runner.
-COMMANDS="${AUTOTEAM_VALIDATE_CMD:-} ; ${AUTOTEAM_VALIDATE_LIGHT_CMD:-} ; ${AUTOTEAM_VALIDATE_FULL_CMD:-} ; ${AUTOTEAM_PREPARE_CMD:-}"
+COMMANDS="${AUTOTEAM_VALIDATE_CMD:-} ; ${AUTOTEAM_VALIDATE_LIGHT_CMD:-} ; ${AUTOTEAM_VALIDATE_FULL_CMD:-} ; ${AUTOTEAM_PREPARE_CMD:-} ; ${AUTOTEAM_NIGHTLY_CMD:-}"
 WORDS="$(tr -s '();&|<>"'"'"' \t' '\n' <<< "$COMMANDS" | sed 's|^\./||')"
 for w in $WORDS; do
 	case "$w" in
