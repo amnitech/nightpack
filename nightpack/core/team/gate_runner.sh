@@ -47,7 +47,7 @@ if [ "${GATE_FROM_BASE:-}" != "$HERE" ]; then
 	G="$(mktemp -d)" || exit 1
 	git archive "origin/$B" .team | tar -x -C "$G" && [ -f "$G/.team/gate_runner.sh" ] \
 		|| { say "the gate is not committed on $B, nothing done"; rm -rf "$G"; exit 1; }
-	GATE_FROM_BASE="$G/.team" bash "$G/.team/gate_runner.sh" "$@"; rc=$?
+	GATE_TEAM="$(git rev-parse "origin/$B:.team")" GATE_FROM_BASE="$G/.team" bash "$G/.team/gate_runner.sh" "$@"; rc=$?
 	rm -rf "$G"; exit "$rc"
 fi
 unset GATE_FROM_BASE
@@ -320,6 +320,7 @@ gate_one() {  # pr
 	judge "$pr" "$sha" "$review"
 	drop_tree "$TREES-gate-$pr" || say "WARNING: could not remove $TREES-gate-$pr"
 	timed round "$began" "$result"
+	if [ "$result" = restart ]; then say "#$pr .team/ has just changed on $B: judged again by the new rules"; rm -f "$LOG"; set_state "$pr" gate:requested; return; fi
 	conclude "$pr" "$sha" "$result" "$note" "$review"
 }
 
@@ -328,11 +329,8 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 	result=unavailable note=""; t0="$(now)"
 	git fetch -q origin "$B" "pull/$pr/head" || { note="git fetch failed"; return; }
 	base_sha="$(git rev-parse "origin/$B")"
-	out="$("$HERE/lane.sh" "origin/$B" "$sha" 2>>"$LOG")"; rc=$?
-	LANE="$(sed -n 's/^LANE=//p' <<< "$out")"; LANE_WHY="$(sed -n 's/^WHY=//p' <<< "$out" | paste -sd';' -)"
-	[ "$rc" = 0 ] || { note="$LANE_WHY"; return; }
-
-	! grep -qx ALONE=1 <<< "$out" || own="$("$HERE/lane.sh" --gate-files "origin/$B" "$sha" 2>>"$LOG")" || { note="lane.sh failed"; return; }
+	# These scripts are a copy of .team/, made when this pass started. The owner may have changed the rules since.
+	[ "$(git rev-parse "$base_sha:.team")" = "$GATE_TEAM" ] || { result=restart; return; }
 
 	# Test what the base branch would become, not the branch on its own.
 	out="$(new_tree "$tree" "$sha")" || { note="could not create a worktree: $(head -1 <<< "$out")"; return; }
@@ -344,6 +342,11 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 	fi
 	merged="$(git -C "$tree" rev-parse HEAD)"; tree_sha="$(git -C "$tree" rev-parse "HEAD^{tree}")"
 	timed merge "$t0" 0
+	# The lane is that of the result, not of the branch: git can carry an edit into a file the base has renamed.
+	out="$("$HERE/lane.sh" "$base_sha" "$merged" 2>>"$LOG")"; rc=$?
+	LANE="$(sed -n 's/^LANE=//p' <<< "$out")"; LANE_WHY="$(sed -n 's/^WHY=//p' <<< "$out" | paste -sd';' -)"
+	[ "$rc" = 0 ] || { note="$LANE_WHY"; return; }
+	! grep -qx ALONE=1 <<< "$out" || own="$("$HERE/lane.sh" --gate-files "$base_sha" "$merged" 2>>"$LOG")" || { note="lane.sh failed"; return; }
 	cmd="$AUTOTEAM_VALIDATE_CMD"
 	[ "$LANE" != 0 ] || cmd="${AUTOTEAM_VALIDATE_LIGHT_CMD:-$cmd}"
 	[ "$LANE" != 2 ] || cmd="${AUTOTEAM_VALIDATE_FULL_CMD:-$cmd}"
@@ -372,8 +375,8 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 		while IFS= read -r f; do
 			if git cat-file -e "$base_sha:$f" 2>/dev/null; then git -C "$tree" checkout -q "$base_sha" -- "$f"; else rm -rf "${tree:?}/$f"; fi || { note="could not restore $f"; return; }
 		done <<< "$own"
-		out="$cmd"; [ ! -f "$tree/scripts/knowledge/kb_gate.sh" ] || out="$(printf '{ %s\n} && bash scripts/knowledge/kb_gate.sh origin/%q' "$cmd" "$B")"
-		checks "$tree" "$out" old-checks; rc=$?
+		checks "$tree" "$cmd" old-checks; rc=$?
+		[ "$rc" != 0 ] || [ ! -f "$tree/scripts/knowledge/kb_gate.sh" ] || { checks "$tree" "bash scripts/knowledge/kb_gate.sh $base_sha" old-checks; rc=$?; }
 		new_tree "$tree" "$merged" >>"$LOG" || { note="could not create a worktree"; return; }
 		case "$rc" in
 			0) ;;
@@ -394,13 +397,15 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 
 	if [ "$LANE" = 0 ]; then
 		echo "light lane" > "$J/approvals/$sha"
-	elif [ -e "$J/tested/$sha" ] && [ -e "$J/approvals/$sha" ] && ! grep -qx "light lane" "$J/approvals/$sha"; then
+	elif [ -e "$J/tested/$sha" ] && [ -e "$J/approvals/$sha" ] && ! grep -qx "light lane" "$J/approvals/$sha" \
+		&& [ "$own" = "$(cat "$J/approvals/$sha.own" 2>/dev/null)" ]; then   # the reviewer was asked about these very checks
 		echo "=== already approved at this commit, only the base moved" >> "$LOG"
 	else
 		git -C "$tree" checkout -q -f --detach "$sha" >>"$LOG" 2>&1 || { note="git checkout failed"; return; }
 		t0="$(now)"
-		( cd "$tree" && timeout -k 60 "${AUTOTEAM_REVIEW_TIMEOUT:-1800}" "$HERE/codex_review.sh" --base "origin/$B" --out "$review" ) >>"$LOG" 2>&1 8>&-; rc=$?
+		( cd "$tree" && timeout -k 60 "${AUTOTEAM_REVIEW_TIMEOUT:-1800}" "$HERE/codex_review.sh" --base "origin/$B" --result "$merged" --out "$review" ) >>"$LOG" 2>&1 8>&-; rc=$?
 		tree_sha="$(git rev-parse "$sha^{tree}")" timed review "$t0" "$rc"
+		if [ "$rc" = 0 ]; then if [ -n "$own" ]; then echo "$own" > "$J/approvals/$sha.own"; else rm -f "$J/approvals/$sha.own"; fi; fi
 		case "$rc" in
 			0) ;;
 			1) result=red note="the external reviewer asks for changes"; return ;;
@@ -426,7 +431,7 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 			*) result=red note="it says it repairs the night run, which still fails with it: \`$AUTOTEAM_NIGHTLY_CMD\`"; return ;;
 		esac
 	fi
-	echo "$base_sha" > "$J/tested/$sha" || { note="cannot write to $J"; return; }
+	echo "$merged" > "$J/tested/$sha.merged" && echo "$base_sha" > "$J/tested/$sha" || { note="cannot write to $J"; return; }
 	result=green note="tested on top of \`$B\` at ${base_sha:0:12}$HOLDOUT"
 }
 

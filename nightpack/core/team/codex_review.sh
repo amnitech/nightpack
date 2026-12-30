@@ -17,7 +17,8 @@
 #     'VERDICT: CHANGES_REQUIRED'.
 #
 # Usage:
-#   .team/codex_review.sh [--base <branch>] [--out <file>]
+#   .team/codex_review.sh [--base <branch>] [--out <file>] [--result <commit>]
+#   --result: the merge of the branch and the base. Which gate files it changes is read there.
 #
 # stdout IS the review; stderr is only a log. Codex prints its answer on stdout
 # and its transcript, our prompt included, on stderr. The two are never mixed.
@@ -39,11 +40,13 @@ set -uo pipefail
 
 BASE=""
 OUT=""
+RESULT=""
 
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--base) BASE="$2"; shift 2 ;;
 		--out)  OUT="$2";  shift 2 ;;
+		--result) RESULT="$2"; shift 2 ;;
 		*) echo "unknown arg: $1" >&2; exit 2 ;;
 	esac
 done
@@ -86,8 +89,8 @@ PROMPT="You are an EXTERNAL, INDEPENDENT, read-only validator. Review ONLY the u
 
 # A branch that touches the gate cannot be cleared by that gate. lane.sh says which files those are.
 [ -x "$HERE/lane.sh" ] || { echo "ERROR: lane.sh is missing next to $0" >&2; exit 3; }
-GATE_FILES="$("$HERE/lane.sh" --gate-files "$BASE" "$HEAD_SHA")" || { echo "ERROR: cannot tell whether this branch edits the gate (empty diff against ${BASE}?)" >&2; exit 3; }
-if [ -n "$GATE_FILES" ] && "$HERE/lane.sh" "$BASE" "$HEAD_SHA" 2>/dev/null | grep -qx ALONE=1; then
+GATE_FILES="$("$HERE/lane.sh" --gate-files "$BASE" "${RESULT:-$HEAD_SHA}")" || { echo "ERROR: cannot tell whether this branch edits the gate (empty diff against ${BASE}?)" >&2; exit 3; }
+if [ -n "$GATE_FILES" ] && "$HERE/lane.sh" "$BASE" "${RESULT:-$HEAD_SHA}" 2>/dev/null | grep -qx ALONE=1; then
 	# No person will look before the merge, so somebody has to ask the question a person would.
 	PROMPT="This change edits what checks, or instructs, every later change:
 $GATE_FILES

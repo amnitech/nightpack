@@ -25,7 +25,7 @@ chmod +x "$tmp/bin/gh"; export PATH="$tmp/bin:$PATH"
 export AUTOTEAM_LOCK_WAIT=1 AUTOTEAM_RECHECK_WAIT=0; failed=0 MARK=.team/journal/unproven
 setup() {  # a new branch, every fact green
 	git checkout -q trunk; git checkout -q -B work
-	AUTO=1 NIGHTLY=slow MAY_TRY=0 APPROVED=1 TESTED="$(git rev-parse trunk)"; export LABELS=x CHECKS="" TARGET=trunk STATE_AFTER=MERGED MERGE_RC=0 STATE_LATER="" MERGED_ON="$TESTED" MARKED=0; rm -f "$MARK"
+	OTHER="" AUTO=1 NIGHTLY=slow MAY_TRY=0 APPROVED=1 TESTED="$(git rev-parse trunk)"; export LABELS=x CHECKS="" TARGET=trunk STATE_AFTER=MERGED MERGE_RC=0 STATE_LATER="" MERGED_ON="$TESTED" MARKED=0; rm -f "$MARK"
 }
 check() {  # name, expected exit code
 	git add -A . ':!.team'; git commit -qm work; SHA="$(git rev-parse HEAD)"; export SHA
@@ -33,7 +33,8 @@ check() {  # name, expected exit code
 	git push -q -f origin HEAD:refs/pull/7/head; : > "$LOG"
 	[ "$APPROVED" = 0 ] || : > ".team/journal/approvals/$SHA"
 	[ "$APPROVED" != light ] || echo "light lane" > ".team/journal/approvals/$SHA"
-	echo "$TESTED" > ".team/journal/tested/$SHA"
+	echo "$TESTED" > ".team/journal/tested/$SHA"; git commit-tree -p trunk -m tested "HEAD^{tree}" > ".team/journal/tested/$SHA.merged"
+	[ -z "$OTHER" ] || MERGED_AS="$(git commit-tree -p "$MERGED_ON" -m other "trunk^{tree}")"
 	{ grep -E '^AUTOTEAM_(SENSITIVE_PATHS|MAX_DIFF_LINES)=' "$KIT/core/team/autoteam.config.example.sh"
 	  echo "AUTOTEAM_BASE_BRANCH=trunk; AUTOTEAM_HUMAN_LABEL=human; AUTOTEAM_AUTOMERGE=$AUTO; AUTOTEAM_LIGHT_PATHS='docs/*'; AUTOTEAM_NIGHTLY_CMD=$NIGHTLY; AUTOTEAM_MORNING=1"; } > "$tmp/base/autoteam.config.sh"
 	bash "$tmp/base/merge_pr.sh" 7 >"$tmp/out" 2>&1; local rc=$? ok=ok tried=0 marked
@@ -61,6 +62,7 @@ setup; mkdir -p docs; echo x > docs/a.md; APPROVED=light; check "a light change 
 setup; mkdir -p docs; ln -s /etc/hosts docs/b.md; APPROVED=light; check "a symlink is not a document" 3
 setup; echo d6 >> app.py; LABELS=human;              check "the human label is obeyed" 5
 setup; echo j1 >> app.py; git commit -q --allow-empty -m moved; MERGED_ON="$(git rev-parse HEAD)" MAY_TRY=1 MARKED=1; check "the base moved during the merge: said, and marked" 9
+setup; echo j8 >> app.py; OTHER=1 MAY_TRY=1 MARKED=1; check "something else was merged under the same number: said, and marked" 9
 setup; echo j2 >> app.py; MERGED_ON="" MAY_TRY=1 MARKED=1; check "GitHub does not say on what it merged: the same" 9
 setup; echo j3 >> app.py; STATE_AFTER="" MAY_TRY=1 MARKED=1; check "GitHub does not say if it merged: marked" 3
 setup; echo j4 >> app.py; echo 6 > "$MARK"; MARKED=1; check "an earlier mark survives a good merge" 0
@@ -76,6 +78,7 @@ setup; AUTO=all; mkdir -p auth; echo x > auth/a.py;  check "all: a sensitive one
 setup; AUTO=all; git rm -q old.py;                   check "all: so does a deletion" 0
 setup; AUTO=all; mkdir -p .github; echo y > .github/ci.yml; check "all: so does a change to CI" 0
 setup; AUTO=all; mkdir -p .team; echo x > .team/lane.sh; git add -f .team/lane.sh; check "all: never .team/, the brakes" 5
+setup; AUTO=all; mkdir -p .team/journal/changes; echo 9 > .team/journal/changes/x.gate; git add -f .team/journal/changes/x.gate; check "all: nor its journal, where the proofs are" 5; git checkout -q trunk; mkdir -p .team/journal/changes
 setup; AUTO=all; echo x > 'a"b';                     check "all: nor a name that hides a path" 5
 setup; AUTO=all; mkdir -p auth; echo z > auth/a.py; LABELS=human; check "all: the human label is obeyed" 5
 setup; AUTO=all; mkdir -p auth; echo w > auth/a.py; APPROVED=0; check "all: not without an approval" 3

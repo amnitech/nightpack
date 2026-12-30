@@ -47,7 +47,7 @@ autoteam_deploy() { echo deployed >> "$tmp/deploys"; }
 $*
 C
 	} > .team/autoteam.config.sh
-	git add -f .team scripts docs app.txt; git commit -q --allow-empty -m config; git push -q origin trunk
+	git add -f .team scripts docs app.txt ':!.team/journal' ':!.team/*lock'; git commit -q --allow-empty -m config; git push -q origin trunk
 }
 printf '.team/journal/\n.team/.*lock\n.team/.cooldown\n.team/PAUSE\n' > .gitignore; git add .gitignore
 export PATH="$tmp/bin:$PATH"
@@ -445,6 +445,27 @@ n="$(cut -s -d' ' -f2 .team/journal/night-red)"
 pr 107 scripts/check.sh "echo repaired" ".closingIssuesReferences = [{number: ${n:-0}}]"; git checkout -q b107; echo ok > src/leak.txt; git commit -qam repair; git push -q origin b107; git checkout -q trunk; run
 ok "$T0 a repair of the night that also changes checks: a person" "${n:+red} $(got 107)" "red OPEN gate:green,human-required"
 close 107
+git pull -q --ff-only origin trunk; rm -f .team/journal/night-red; echo green > src/leak.txt; git add -f src; git commit -qm clean; git push -q origin trunk; run
+seq 40 > src/helper.sh; git add -f src/helper.sh; git commit -qm helper; git push -q origin trunk; pr 109 src/helper.sh "disarm"
+git mv src/helper.sh .team/helper.sh 2>/dev/null || { cp src/helper.sh .team/; git rm -qf src/helper.sh; git add -f .team/helper.sh; }; git commit -qm "move it"; git push -q origin trunk; run
+ok "$T0 an edit that git carries into .team/: a person" "$(got 109)" "OPEN human-required"
+close 109
+config 'AUTOTEAM_VALIDATE_CMD="exec bash scripts/check.sh"' 'AUTOTEAM_GATE_PATHS=""'; pr 110 tools/t.sh "x" '.statusCheckRollup = [{context: "ci", state: "PENDING"}]'; run
+all 'AUTOTEAM_VALIDATE_CMD="exec bash scripts/check.sh"' 'AUTOTEAM_GATE_PATHS="tools/*"'; edit 110 '.statusCheckRollup = []'; run
+ok "$T0 approved before its file became a check: reviewed again" "$(got 110) $(lines "$tmp/reviews") $(grep -c '^tools/t.sh' "$tmp/prompt")" "MERGED gate:green 1 1"
+all "AUTOTEAM_VALIDATE_CMD='. $tmp/during'"; pr 111 src/w.txt x; pr 112 src/auth/w.txt x '.labels = []'
+echo "[ -e $tmp/once ] || { touch $tmp/once; git -C $tmp/repo pull -q --ff-only origin trunk; }" > "$tmp/during"
+run; ok "$T0 an ordinary pass"                         "$(got 111)" "MERGED gate:green"
+cat > "$tmp/bin/git" <<S
+#!/usr/bin/env bash
+if [ -e $tmp/arm ] && [[ "\$*" == "fetch -q origin trunk pull/112/head" ]]; then rm $tmp/arm; $(command -v git) -C $ORIGIN update-ref refs/heads/trunk refs/heads/rules; fi
+exec $(command -v git) "\$@"
+S
+chmod +x "$tmp/bin/git"; git pull -q --ff-only origin trunk; git checkout -q -B rules origin/trunk; sed -i 's/AUTOMERGE=all/AUTOMERGE=0/' .team/autoteam.config.sh; git commit -qam "no more merging"; git push -q -f origin rules; git checkout -q trunk
+edit 112 '.labels = ["gate:requested"]'; touch "$tmp/arm"; run
+ok "$T0 the rules change during a pass: not judged by the old ones" "$(got 112) $(grep -c 'judged again by the new rules' "$tmp/out")" "OPEN gate:requested 1"
+run; ok "$T0 but by the new ones"                     "$(got 112)" "OPEN gate:green,human-required"
+rm "$tmp/bin/git"; git pull -q --ff-only origin trunk; close 112
 all 'AUTOTEAM_NIGHTLY_CMD=""'; pr 108 src/auth/b.txt x; run
 ok "$T0 without a night run, a risky change waits"    "$(got 108) $(said 108 'needs a night run')" "OPEN gate:green,human-required 2"
 ok "$T0 and the worktrees are gone"                   "$(git worktree list | wc -l | tr -d ' ')" 1

@@ -40,17 +40,18 @@ low() { tr "[:upper:]" "[:lower:]" <<< "$1"; }; LABELS="$(low "$LABELS")"; HOLD=
 case "$LABELS" in *",$HOLD,"*) stop 6 "PR #$PR carries the ${AUTOTEAM_PAUSE_LABEL:-paused} label" ;; esac
 git fetch -q origin "$BRANCH" "pull/$PR/head" || cannot "git fetch failed"
 
-# The lane is computed again here, not taken from whoever called.
-LANE_OUT="$("$HERE/lane.sh" "$BASE" "$SHA")" || cannot "lane.sh failed: $(sed -n 's/^WHY=//p' <<< "$LANE_OUT")"
-LANE="$(sed -n 's/^LANE=//p' <<< "$LANE_OUT")"
-
 [ -e "$TEAM/journal/approvals/$SHA" ] || cannot "commit $SHA has no recorded approval (a push after the review needs a new review)"
-if [ "$LANE" != 0 ] && grep -qx 'light lane' "$TEAM/journal/approvals/$SHA"; then
-	cannot "commit $SHA was approved as light, and it is not"
-fi
 TESTED="$TEAM/journal/tested/$SHA"
 ON="$(cat "$TESTED" 2>/dev/null)"
 [ -n "$ON" ] && [ "$ON" = "$(git rev-parse "$BASE")" ] || stop 8 "commit $SHA was not tested on top of the current $BRANCH"
+
+# The lane is computed again here, not taken from whoever called, and on what was tested: the merged result.
+RESULT="$(git rev-parse -q --verify "$(cat "$TESTED.merged" 2>/dev/null)^{commit}")" || cannot "the result that was tested is not known any more"
+LANE_OUT="$("$HERE/lane.sh" "$BASE" "$RESULT")" || cannot "lane.sh failed: $(sed -n 's/^WHY=//p' <<< "$LANE_OUT")"
+LANE="$(sed -n 's/^LANE=//p' <<< "$LANE_OUT")"
+if [ "$LANE" != 0 ] && grep -qx 'light lane' "$TEAM/journal/approvals/$SHA"; then
+	cannot "commit $SHA was approved as light, and it is not"
+fi
 [ ! -e "$TEAM/journal/night-red" ] || [ "$(cat "$TESTED.night" 2>/dev/null)" = "$ON" ] || stop 10 "the last night run failed or is not finished, only what repairs it merges"
 
 CHECKS="$(gh pr view "$PR" --json statusCheckRollup --jq '
@@ -97,9 +98,10 @@ AFTER="$(after)"
 # Not gh's --delete-branch: it also deletes the branch, and moves the checkout, on this machine.
 git push -q --force-with-lease="refs/heads/$HEAD_NAME:$SHA" origin ":refs/heads/$HEAD_NAME" 2>/dev/null 6>&- 8>&- || true   # your hooks run here: they must not keep our locks
 git fetch -q origin "$BRANCH" 6>&- 8>&-; UNDER="$(git rev-parse -q --verify "${AFTER#* }^1" 2>/dev/null)"
-if [ "$UNDER" != "$ON" ]; then
+# The same base is not enough: somebody may have pushed, then merged by hand, while GitHub refused ours.
+if [ "$UNDER" != "$ON" ] || [ "$(git rev-parse -q --verify "${AFTER#* }^{tree}")" != "$(git rev-parse "$RESULT^{tree}")" ]; then
 	echo "$PR" > "$MARK"
-	echo "MERGED PR #$PR at $SHA, but on ${UNDER:-an unknown commit}, and it was tested on $ON"; exit 9
+	echo "MERGED PR #$PR at $SHA, but the result is not the one that was tested (on ${UNDER:-an unknown commit}, tested on $ON)"; exit 9
 fi
 [ "$mine" = 0 ] || rm -f "$MARK"
 # The proof of this very merge, for the morning page: what is on the base now is what was tested.

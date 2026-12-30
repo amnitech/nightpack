@@ -35,7 +35,7 @@ CHANGED="$(git -c core.quotePath=false diff --name-only --no-renames "$RANGE")" 
 # validate commands run. Git puts a name with a quote, a tab or a backslash between quotes, where no
 # pattern below would match it: such a name counts as well. A branch that rewrites the entry point of
 # its own tests can always turn them green.
-GATE_FILES="$(grep -iE '^"|^(\.team|\.github|scripts/knowledge)/|(^|/)\.(claude|codex|agents|gemini|cursor)/|(^|/)(\.gitattributes|\.mcp\.json|\.cursorrules)$|(^|/)(CLAUDE|AGENTS?|GEMINI)(\.[a-z]+)?\.md$' <<< "$CHANGED" | grep -vE '^\.team/journal/' || true)"
+GATE_FILES="$(grep -iE '^"|^(\.team|\.github|scripts/knowledge)/|(^|/)\.(claude|codex|agents|gemini|cursor)/|(^|/)(\.gitattributes|\.mcp\.json|\.cursorrules)$|(^|/)(CLAUDE|AGENTS?|GEMINI)(\.[a-z]+)?\.md$' <<< "$CHANGED" || true)"
 add_gate_file() { grep -qxF -- "$1" <<< "$GATE_FILES" || GATE_FILES="${GATE_FILES:+$GATE_FILES$'\n'}$1"; }
 
 set -f   # the lists below are shell patterns to match, not files to expand
