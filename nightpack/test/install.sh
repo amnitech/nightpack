@@ -98,6 +98,7 @@ mkdir "$tmp/bin"; for c in claude codex gh; do printf '#!/bin/sh\nexit 0\n' > "$
 sed -i.bak "s|^AUTOTEAM_PATH_PREPEND=.*|AUTOTEAM_PATH_PREPEND='$tmp/bin'|" .team/autoteam.config.sh; rm .team/*.bak
 PATH="$tmp/bin:$PATH" bash "$tmp/kit/core/arm.sh" . --print > "$tmp/out" 2>&1; ok "a setting that was not pushed is noticed" "$? $(said 'autoteam.config.sh is not on main as it is here')" "1 1"
 git add -A; git commit -qm path; git push -q origin main
+python3 "$KIT/test/lib/ready.py" . > "$tmp/out" 2>&1 || ok "ready.py" 1 0
 PATH="$tmp/bin:$PATH" bash "$tmp/kit/core/arm.sh" . --print > "$tmp/out" 2>&1; ok "arm.sh accepts what was installed" "$? $(said 'every check passes')" "0 1"
 
 [ "$failed" = 0 ] || { echo "INSTALL FAIL"; exit 1; }
