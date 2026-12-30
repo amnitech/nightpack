@@ -101,6 +101,8 @@ ok "a first review stands alone"                      "$(lines "$tmp/again")" 0
 run; ok "the next one settles what was refused, and it merges" "$(got 50) $(lines "$tmp/again") $(lines "$tmp/heard")" "MERGED gate:green 1 1"
 rm -f "$tmp/again" "$tmp/heard"; pr 51 src/cut.txt SMELL; echo 'sed -i s/SMELL/ok/ src/cut.txt; git commit -qam fix; git push -q origin HEAD:b51; echo "I left the second one"' > "$tmp/fixer"; run; : > "$tmp/reviewer-down"; run; rm "$tmp/reviewer-down"; age 51 8000; run
 ok "a review that broke off hides no refusal"         "$(got 51) $(lines "$tmp/again") $(lines "$tmp/heard")" "MERGED gate:green 1 1"
+rm -f "$tmp/again" "$tmp/heard"; pr 52 src/own.txt SMELL; echo 'sed -i s/SMELL/ok/ src/own.txt; git commit -qam fix; git push -q origin HEAD:b52; echo "I left the second one"' > "$tmp/fixer"; run; git checkout -q b52; git pull -q --ff-only origin b52; echo mine >> src/own.txt; git commit -qam mine; git push -q origin b52; git checkout -q trunk
+ok "a later commit by somebody else: the fixer does not speak for it" "$(run; lines "$tmp/again") $(lines "$tmp/heard")" "1 0"; close 52
 ok "what it left is one issue, not for the loop, and names nobody" "$(jq -r '[.issues[]? | select(.title == "Left for later by #50")] | "\(length) \(.[0].labels | length) \(.[0].body | contains("tidy it up")) \(.[0].body | contains("@somebody"))"' "$GH_STATE")" "1 0 true false"
 
 pr 6 src/h.txt SMELL; echo 'git commit -q --amend -m rewritten; git push -q -f origin HEAD:b6' > "$tmp/fixer"; run

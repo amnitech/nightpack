@@ -456,7 +456,7 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 		git -C "$tree" checkout -q -f --detach "$sha" >>"$LOG" 2>&1 || { note="git checkout failed"; return; }
 		earlier="$(last_review "$pr")"; [ -n "$earlier" ] && [ "$(tail -1 "$earlier")" = "_verdict: CHANGES_REQUIRED_" ] || earlier=""
 		answer="${earlier%.review.md}.fix.log"   # what the fixer of that report said, if this commit is its work
-		[ -n "$earlier" ] && [ -s "$answer" ] && [ "$(count "$pr" "$sha" fixed)" -gt 0 ] || answer=""
+		[ -n "$earlier" ] && [ -s "$answer" ] && [ "$(cut -d' ' -f2 "${answer%.fix.log}.fixed" 2>/dev/null)" = "$sha" ] || answer=""
 		t0="$(now)"
 		( cd "$tree" && timeout -k 60 "${AUTOTEAM_REVIEW_TIMEOUT:-1800}" "$HERE/codex_review.sh" --base "origin/$B" --result "$merged" --out "$review" ${earlier:+--earlier "$earlier"} ${answer:+--answer "$answer"} ) >>"$LOG" 2>&1 8>&-; rc=$?
 		tree_sha="$(git rev-parse "$sha^{tree}")" timed review "$t0" "$rc"
@@ -660,7 +660,7 @@ $1"; }
 	[ -n "$new" ] || { give_up "The branch \`$branch\` disappeared."; return; }
 	[ "$new" != "$sha" ] || { give_up "The fixer pushed nothing. If it left a comment, its reason is there."; return; }
 	git fetch -q origin "$branch" && git merge-base --is-ancestor "$sha" "$new" || { give_up "The fixer rewrote the history of \`$branch\`, which it must never do."; return; }
-	drop_tree "$tree"; record "$pr" "$new" fixed "$note"; say "#$pr fixed at ${new:0:12}, back to the gate"
+	echo "$sha $new" > "${log%.log}.fixed"; drop_tree "$tree"; record "$pr" "$new" fixed "$note"; say "#$pr fixed at ${new:0:12}, back to the gate"
 	set_state "$pr" gate:requested
 }
 

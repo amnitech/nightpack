@@ -65,6 +65,8 @@ setup; echo r6 >> app.py; CHECKS="{\"context\":\"test (20)\",\"state\":\"SUCCESS
 two='{"name":"build","workflowName":"CI","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"build","workflowName":"Docs","status":"COMPLETED","conclusion":"SUCCESS"}'
 REQUIRED=build; setup; echo r7 >> app.py; CHECKS="$two"; check "two workflows have it: which one is required?" 7
 REQUIRED="CI / build"; setup; echo r8 >> app.py; CHECKS="$two"; check "said which one" 0
+REQUIRED=build; setup; echo s1 >> app.py; CHECKS='{"name":"build","workflowName":"Docs","status":"COMPLETED","conclusion":"SUCCESS"}'; check "required without its workflow: another one is not taken for it" 7
+REQUIRED="CI / build"; setup; echo s2 >> app.py; CHECKS='{"name":"CI / build","workflowName":"Docs","status":"COMPLETED","conclusion":"SUCCESS"}'; check "a job of another workflow named like it" 7
 REQUIRED="Release / build"; setup; echo r9 >> app.py; CHECKS="$two"; check "that one never ran" 7; REQUIRED="build, test (20)"
 setup; echo r4 >> app.py;                            check "no check at all, and some are required" 7
 REQUIRED=""
