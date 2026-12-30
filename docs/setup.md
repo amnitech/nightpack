@@ -123,7 +123,8 @@ To have the loop work through a list you chose, instead of whatever carries the 
 The morning page says where it is. `.team/wave.py status` too. If it stopped: `retry` once you have removed the obstacle,
 `accept` to go on as it is, `stop` to end it. `.team/PAUSE` stops it like everything else.
 
-The plan is copied when you start it. Editing it, or the issues, afterwards does not change what is checked.
+The plan is copied when you start it: the criteria checked at the end of a wave are the ones in that copy. The agents,
+and the hidden scenarios, still read the issues as they are on GitHub.
 
 ## Local dashboard
 

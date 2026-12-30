@@ -29,7 +29,7 @@ def view(n):
         pr["files"] = [{"path": f} for f in changed[:100]]
         pr["changedFiles"] = len(changed)
     pr.setdefault("title", "change " + n); pr.setdefault("body", ""); pr.setdefault("closingIssuesReferences", [])
-    pr.setdefault("createdAt", "2099-01-01T00:00:00Z")
+    pr.setdefault("isDraft", False); pr.setdefault("isCrossRepository", False); pr.setdefault("mergeCommit", None); pr.setdefault("createdAt", "2099-01-01T00:00:00Z")
     pr["labels"] = [{"name": l} for l in pr["labels"]]
     return pr
 
@@ -76,7 +76,7 @@ elif cmd == ["pr", "merge"]:
     for i in view(args[2])["closingIssuesReferences"]: state["issues"][str(i["number"])]["state"] = "CLOSED"
     save()
 elif cmd == ["issue", "list"]:
-    answer([{"number": int(n), "title": i.get("title", ""), "labels": [{"name": l} for l in i.get("labels", [])], "stateReason": i.get("stateReason", "")} for n, i in state.get("issues", {}).items() if opt("--label") in i.get("labels", []) and i.get("state") != "CLOSED"])
+    answer([{"number": int(n), "title": i.get("title", ""), "body": i.get("body", ""), "labels": [{"name": l} for l in i.get("labels", [])], "stateReason": i.get("stateReason", "")} for n, i in state.get("issues", {}).items() if (opt("--label") is None or opt("--label") in i.get("labels", [])) and (opt("--state") == "all" or i.get("state") != "CLOSED")])
 elif cmd in (["issue", "close"], ["issue", "reopen"]):
     state["issues"][args[2]]["state"] = "CLOSED" if args[1] == "close" else "OPEN"; save()
 elif cmd == ["issue", "create"]:
@@ -87,7 +87,7 @@ elif cmd == ["issue", "create"]:
 elif cmd == ["repo", "view"]:
     answer({"nameWithOwner": "o/r", "defaultBranchRef": {"name": state.get("default", "trunk")}})
 elif cmd == ["issue", "view"]:
-    issue = dict({"comments": [], "state": "OPEN"}, **state["issues"][args[2]])
+    issue = dict({"comments": [], "state": "OPEN", "stateReason": ""}, **state["issues"][args[2]])
     answer(dict(issue, labels=[{"name": l} for l in issue.get("labels", [])]))
 elif cmd[0] == "api":
     n = [a for a in args if a.startswith("repos/")][0].split("/issues/")[1].split("/")[0]

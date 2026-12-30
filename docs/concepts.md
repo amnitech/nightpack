@@ -139,8 +139,8 @@ closing a few issues. The loop works through it and does nothing else. When all 
 run on the result, and the external reviewer checks every criterion of every issue again, on the finished product. What
 is not met becomes one correction issue, twice at most. Then the next wave starts, and nobody was asked anything.
 
-It stops when something needs a person, and says what. What the reviewer could not tell does not stop it. It is kept,
-with the reason, and the morning page shows it first: it is not a pass.
+It stops when something needs a person, and says what. What the reviewer could not tell is not a pass: it stays on the
+morning page, with the reason. More than half of it, and the campaign stops: that was not a review.
 
 *Where: `wave.py`, `campaign_preview.py`.*
 

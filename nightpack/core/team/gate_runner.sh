@@ -53,10 +53,14 @@ if [ "${GATE_FROM_BASE:-}" != "$HERE" ]; then
 		git archive "origin/$B" .team | tar -x -C "$G" && [ -f "$G/.team/gate_runner.sh" ] \
 			|| { say "the gate is not committed on $B, nothing done"; rm -rf "$G"; exit 1; }
 		GATE_WAKE="$G" GATE_TEAM="$(git rev-parse "origin/$B:.team")" GATE_FROM_BASE="$G/.team" bash "$G/.team/gate_runner.sh" "$@"; rc=$?
+		[ ! -e "$G/did" ] || moved=1
 		[ $# = 0 ] && [ "$rc" = 0 ] && [ -e "$G/did" ] || break
 		git fetch -q origin "$B" || { say "cannot fetch $B, the rest waits for the next wake"; rc=1; break; }
 	done
-	rm -rf "$G"; exit "$rc"
+	rm -rf "$G"
+	# A campaign may have been waiting for just that. No lock is held here: the next wakes run the gate meanwhile.
+	[ $# = 0 ] && [ "${moved:-0}" = 1 ] && [ -e "$J/campaign/state.json" ] && "$TEAM/run_orchestrator.sh" --campaign >/dev/null 2>&1
+	exit "$rc"
 fi
 WAKE="${GATE_WAKE:-}"; unset GATE_FROM_BASE GATE_WAKE   # what the project's tests run must not see them
 
@@ -298,7 +302,7 @@ night_run() {
 	drop_tree "$TREES-gate-night"; rm -f "$J/night-wanted"
 	case "$rc" in 0) result=green ;; unavailable|124|137|143) result=unavailable ;; *) result=red ;; esac
 	night_record "$result" || { say "cannot write to $J, nothing done"; return 1; }
-	say "night run of $B at ${base_sha:0:12}: $result"
+	say "night run of $B at ${base_sha:0:12}: $result"; did
 	case "$result" in
 		green) if git fetch -q origin "$B" && [ "$(git rev-parse "origin/$B")" = "$base_sha" ]; then night_over "$base_sha"
 		       else say "$B moved during the night run, it is run again"; fi ;;

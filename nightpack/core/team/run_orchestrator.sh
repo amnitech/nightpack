@@ -5,7 +5,7 @@
 #
 # Controls: .team/PAUSE (kill-switch) · flock single-flight · adaptive cooldown
 # on Claude 5h-quota / out-of-credits. Logs to .team/journal/cron-orchestrator.log.
-# Optional forced issue number as $1.
+# Optional forced issue number as $1, or --campaign: only if a campaign is active (gate_runner.sh, when something moved).
 set -uo pipefail
 
 # Single source of truth for every repo-specific value (identity, model, deploy, …).
@@ -20,7 +20,7 @@ LOG="$REPO/.team/journal/cron-orchestrator.log"
 COOLDOWN="$REPO/.team/.cooldown"
 mkdir -p "$REPO/.team/journal"
 ts() { date -u +%FT%TZ; }
-FORCE_ISSUE="${1:-}"
+FORCE_ISSUE="${1:-}"; ONLY=0; [ "$FORCE_ISSUE" != --campaign ] || { FORCE_ISSUE=""; ONLY=1; }
 
 # Kill-switch
 if [ -e "$REPO/.team/PAUSE" ]; then
@@ -50,16 +50,21 @@ if ! flock -n 9; then echo "$(ts) SKIP: previous iteration still running" >> "$L
 
 # A campaign says what to do, whatever the labels say. It is asked even when nothing seems to wait:
 # this is also what closes a wave and starts the next one.
+if [ -n "$FORCE_ISSUE" ]; then
+	python3 "$REPO/.team/wave.py" active 2>>"$LOG"
+	[ $? = 3 ] || { echo "$(ts) REFUSED #$FORCE_ISSUE: a campaign is active, .team/wave.py stop ends it" >> "$LOG"; echo "a campaign is active: .team/wave.py stop ends it" >&2; exit 1; }
+fi
 BATCHES="$(python3 "$REPO/.team/wave.py" next 2>>"$LOG")"
 case $? in
 	0) CAMPAIGN=1 ;;
-	3) CAMPAIGN=0 ;;
+	3) CAMPAIGN=0; [ "$ONLY" = 0 ] || exit 0 ;;
 	*) echo "$(ts) SKIP: the campaign could not be read, see above" >> "$LOG"; exit 1 ;;
 esac
 if [ "$CAMPAIGN" = 1 ]; then
-	[ -z "$FORCE_ISSUE" ] || { python3 "$REPO/.team/wave.py" refund; echo "$(ts) REFUSED #$FORCE_ISSUE: a campaign is active, .team/wave.py stop ends it" >> "$LOG"; echo "a campaign is active: .team/wave.py stop ends it" >&2; exit 1; }
 	python3 "$REPO/.team/wave.py" status 2>&1 | sed "s/^/$(ts) /" >> "$LOG"
 	if [ -z "$BATCHES" ]; then "$REPO/.team/deploy.sh" 2>&1 | sed "s/^/$(ts) /" >> "$LOG"; exit 0; fi
+	# A review may have taken half an hour.
+	[ ! -e "$REPO/.team/PAUSE" ] || { python3 "$REPO/.team/wave.py" refund; echo "$(ts) PAUSED" >> "$LOG"; exit 0; }
 fi
 
 # Waking a model to hear that there is nothing to do is not free. An issue is waiting if it carries the
@@ -106,8 +111,8 @@ PROMPT_FILE=$(mktemp)
 	if [ "$CAMPAIGN" = 1 ]; then
 		echo "A CAMPAIGN IS ACTIVE. Do exactly the batches below and no other issue, whatever its labels or priority. Do not PICK."
 		echo "One batch = one doer = ONE pull request, whose body says 'Closes #n' for EVERY issue of the batch. Write the hidden"
-		echo "scenarios, when they are on, for every issue of the batch first. A batch that already has an open pull request without"
-		echo "a gate: label was cut off: finish that one. Batches that would edit the same files: one after the other, not in parallel."
+		echo "scenarios, when they are on, for every issue of the batch first. Where a pull request is named, that work was cut"
+		echo "off: finish it there. Batches that would edit the same files: one after the other, not in parallel."
 		printf '%s\n' "$BATCHES"
 	else
 		echo "PICK up to K=$AUTOTEAM_K highest-priority, non-conflicting (disjoint file sets) $AUTOTEAM_BACKLOG_LABEL issues."

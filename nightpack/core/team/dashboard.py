@@ -77,11 +77,13 @@ def campaign(team):
     state, plan = json.loads(text), json.loads(tail(folder / "plan.json", 1 << 22))
     waves = [w["id"] for w in plan["waves"]]
     return dict(
-        name=plan["campaign"], status=state["status"], why=state["why"][:20], at=state["at"], total=len(waves), number=min(state["wave"] + 1, len(waves)),
+        name=plan["campaign"], status=state["status"], why=state["why"][:50] + (["The last try did not get through: " + state["error"]] if state["error"] else []), at=state["at"], total=len(waves), number=min(state["wave"] + 1, len(waves)),
         wave=waves[min(state["wave"], len(waves) - 1)],
         done=[dict(id=w["id"], at=w["at"], accepted=w["accepted"], corrections=len(w["corrections"]), criteria=len(w["answers"]),
                    met=sum(a["answer"] == "MET" for a in w["answers"]), open=[a for a in w["answers"] if a["answer"] != "MET"],
-                   merged=sorted(pr for prs in w["merged"].values() for pr, _ in prs)) for w in state["done"][-3:]][::-1])
+                   merged=sorted(pr for prs in w["merged"].values() for pr, _ in prs)) for n, w in enumerate(state["done"])
+              # What nobody could tell stays, however old the wave.
+              if n >= len(state["done"]) - 3 or any(a["answer"] != "MET" for a in w["answers"])][::-1])
 
 
 def morning(team):

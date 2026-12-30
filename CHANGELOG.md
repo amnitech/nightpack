@@ -22,10 +22,11 @@
 ### Campaigns: a backlog, wave after wave
 
 - New `.team/wave.py`. You give it a plan: waves, each a few batches, each batch the issues of one pull request. The loop does those and nothing else, whatever the labels say.
-- When a wave is merged, the night's tests run on it at once, and the external reviewer checks every criterion of every issue on the finished product. Not met: a correction issue, twice at most, then a person. Met: the next wave starts by itself. What nobody could tell does not stop it, and is the first thing on the morning page.
+- When a wave is merged, the gate runs the night's tests on it without waiting for the night, and the external reviewer checks every criterion of every issue on the finished product. Not met: a correction issue, twice at most, then a person. Met: the next wave starts by itself. What the reviewer could not tell stays on the morning page, and stops the campaign only when it is more than half of the criteria.
 - It stops, and says why, when a pull request or an issue waits for a person, when an issue was closed without a merge, or when five tries brought no pull request.
 - `campaign_preview.py` moved from `nightpack/tools/` to `.team/`: `wave.py` checks plans with it.
-- The installer now keeps every private file of the journal out of git.
+- The installer now ignores all of `.team/journal/`. Files you had already committed stay tracked.
+- `gate_runner.sh` wakes the loop when something moved and a campaign is active: a wave does not wait for the hour.
 
 ### The queue does not wait for the clock
 
