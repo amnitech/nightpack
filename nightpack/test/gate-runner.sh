@@ -387,6 +387,8 @@ config "$nc" "$today"; push src/leak.txt LEAK again; back 90000; jq '.no_issues 
 ok "$T0 GitHub refuses the issue: still held"        "$(held)" held
 jq 'del(.no_issues)' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; run
 ok "$T0 and the issue is opened at the next pass"    "$(jq -r '.issues["902"].state' "$GH_STATE")" OPEN
+cut -d' ' -f1 $J/night-red > "$tmp/n"; cat "$tmp/n" > $J/night-red; run
+ok "$T0 opened, but its number was lost: found again, not opened twice" "$(cut -d' ' -f2 $J/night-red) $(jq -r .next "$GH_STATE")" "902 903"
 git pull -q --ff-only origin trunk; config; run; ok "$T0 turned off: the hold goes with it" "$(held)" free
 }
 configs() {

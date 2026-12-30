@@ -255,7 +255,8 @@ night_run() {
 	say "night run of $B at ${base_sha:0:12}"; : > "$LOG"
 	night_record() { printf '%s\t%s\t%s\t%s\n' "$(now)" "$base_sha" "$1" $(( $(now) - t0 )) >> "$J/nights.tsv"; }
 	# The hold comes first and is lifted by an answer: killed at any point, nothing merges until it has run again.
-	[ -e "$NIGHT" ] || { held=0; echo "$base_sha" > "$NIGHT"; } && night_record running || { say "cannot write to $J, nothing done"; return 1; }
+	# Under the deploy's lock: one that has already looked for the hold must finish before the tests start.
+	[ -e "$NIGHT" ] || { held=0; ( flock -w 600 6 && echo "$base_sha" > "$NIGHT" ) 6>"$TEAM/.deploy.lock"; } && night_record running || { say "cannot write to $J, nothing done"; return 1; }
 	if new_tree "$TREES-gate-night" "$base_sha" >>"$LOG"; then night_checks "$TREES-gate-night"; rc=$?; fi
 	drop_tree "$TREES-gate-night"
 	case "$rc" in 0) result=green ;; unavailable|124|137|143) result=unavailable ;; *) result=red ;; esac
@@ -271,10 +272,9 @@ night_run() {
 night_over() {  # commit
 	[ -e "$NIGHT" ] || return 0
 	local issue out; issue="$(cut -s -d' ' -f2 "$NIGHT")"
-	rm -f "$NIGHT"
+	rm -f "$NIGHT"; out="$("$HERE/deploy.sh" 2>&1 8>&-)"; say "$(tail -1 <<< "$out")"
 	[ -z "$issue" ] || [ "$(gh issue view "$issue" --json state --jq .state)" = CLOSED ] \
 		|| gh issue close "$issue" --comment "The night run passes again, at \`${1:0:12}\`." >/dev/null || say "WARNING: could not close #$issue"
-	out="$("$HERE/deploy.sh" 2>&1 8>&-)"; say "$(tail -1 <<< "$out")"
 }
 night_issue() {  # commit: one issue per red night, which the loop picks like any other
 	local issue text list good title; issue="$(cut -s -d' ' -f2 "$NIGHT")"
@@ -296,7 +296,8 @@ Repair the cause. A test that is removed, skipped or loosened is not a repair.
 Merged since the last night that passed:
 ${list:-unknown, no night has passed yet}"
 	title="The night run fails on $B"   # already opened, and stopped before writing its number down?
-	issue="$(gh issue list --state open --label "$AUTOTEAM_BACKLOG_LABEL" --limit 200 --json number,title --jq "[.[] | select(.title == \"$title\") | .number][0] // empty")" || { say "cannot list issues"; return 0; }
+	issue="$(gh issue list --state open --label "$AUTOTEAM_BACKLOG_LABEL" --limit 200 --json number,title --jq '.[] | "\(.number) \(.title)"')" || { say "cannot list issues"; return 0; }
+	issue="$(T="$title" awk '{n = $1; sub(/^[0-9]+ /, ""); if ($0 == ENVIRON["T"]) {print n; exit}}' <<< "$issue")"
 	[ -n "$issue" ] || issue="$(sed "s/@/@$(printf '\342\200\213')/g" <<< "$text" | gh issue create --title "$title" --body-file - --label "$AUTOTEAM_BACKLOG_LABEL" --label P0)"; issue="${issue##*/}"
 	[[ "$issue" =~ ^[0-9]+$ ]] && echo "$1 $issue" > "$NIGHT" || say "WARNING: could not open an issue for the red night, trying again at the next pass"
 }
