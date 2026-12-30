@@ -195,8 +195,13 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 			if [ ! -e "$J/gates/.base-ok-$base_sha-$LANE" ]; then
 				say "#$pr checks failed ($rc), trying $B alone"; echo "=== $B alone, for comparison" >> "$LOG"
 				new_tree "$TREES-gate-base" "$base_sha" >>"$LOG" || { note="could not create a worktree for $B"; return; }
-				if checks "$TREES-gate-base" "$cmd"; then : > "$J/gates/.base-ok-$base_sha-$LANE"; rc=red; else rc=base; fi
+				checks "$TREES-gate-base" "$cmd"; rc=$?
 				drop_tree "$TREES-gate-base"
+				case "$rc" in
+					0) : > "$J/gates/.base-ok-$base_sha-$LANE"; rc=red ;;
+					124|137) note="the checks fail, but on \`$B\` alone they did not finish in ${AUTOTEAM_GATE_TIMEOUT:-3600}s, so nothing says whose fault it is"; return ;;
+					*) rc=base ;;
+				esac
 			else rc=red; fi
 			if [ "$rc" = red ]; then result=red note="the checks fail: \`$cmd\`"
 			else result=base-red note="\`$B\` itself fails the same checks, at $base_sha"; fi
