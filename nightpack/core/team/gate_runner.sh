@@ -22,8 +22,10 @@
 # Usage: gate_runner.sh              one pass (cron)
 #        gate_runner.sh --once <pr>  gate this pull request now, whatever its labels
 #        gate_runner.sh --status     what every pull request is waiting for
+#        gate_runner.sh --times      where the gate's time goes, stage by stage
 #
 # Everything it did for PR 7 is in .team/journal/gates/7.tsv, with one log per round beside it.
+# How long each stage took, for all of them, is in .team/journal/stages.tsv.
 set -uo pipefail
 main() {
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -36,6 +38,7 @@ cd "$REPO" || exit 1
 export PATH="${AUTOTEAM_PATH_PREPEND:+$AUTOTEAM_PATH_PREPEND:}$PATH"
 mkdir -p "$J/gates" "$J/approvals" "$J/tested" || exit 1
 [ "${1:-}" != --status ] || { status; exit 0; }
+[ "${1:-}" != --times ] || { times; exit 0; }
 [ ! -e "$TEAM/PAUSE" ] || { say "PAUSED: $(head -1 "$TEAM/PAUSE")"; exit 0; }
 
 # Run the copy that is on the base branch, whatever this checkout looks like right now.
@@ -55,7 +58,7 @@ case "${1:-}" in
 	        ensure_labels
 	        exec 8>"$TEAM/.gate.lock"; flock -n 8 || { say "a gate is already running, try again later"; exit 1; }
 	        gate_one "$2" ;;
-	*)      echo "usage: gate_runner.sh [--once <pr> | --status]" >&2; exit 2 ;;
+	*)      echo "usage: gate_runner.sh [--once <pr> | --status | --times]" >&2; exit 2 ;;
 esac
 }
 
@@ -70,6 +73,17 @@ prs() {  # label -> "number<TAB>,labels,<TAB>head" of its open pull requests, ol
 low() { tr "[:upper:]" "[:lower:]" <<< "$1"; }   # GitHub label names ignore case
 has() { case "$(low "$1")" in *",$(low "$2"),"*) return 0 ;; *) return 1 ;; esac; }   # ,labels, label
 record() { printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$2" "$3" "$4" >> "$J/gates/$1.tsv"; }   # pr sha result note
+now() { date +%s; }
+timed() {  # stage, when it started, its exit code [, when it ended]. Reads the round from gate_one and judge. Never changes a verdict.
+	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$2" "$pr" "$round" "$sha" "${base_sha:--}" "${tree_sha:--}" "$1" $(( ${4:-$(now)} - $2 )) "$3" \
+		>> "$J/stages.tsv" || say "WARNING: could not write $J/stages.tsv"
+}
+asked_at() {  # pr -> since when it carries gate:requested, or nothing. Not updatedAt: any comment moves that one.
+	local out
+	out="$(gh api --paginate "repos/{owner}/{repo}/issues/$1/events?per_page=100" \
+		--jq '.[] | select((.event == "labeled" or .event == "unlabeled") and (.label.name | ascii_downcase) == "gate:requested") | "\(.event) \(.created_at | fromdateiso8601)"' 2>/dev/null)" || return 0
+	tail -1 <<< "$out" | sed -n 's/^labeled //p'
+}
 last() { tail -1 "$J/gates/$1.tsv" 2>/dev/null | cut -f"$2"; }     # pr, field: 1 time 2 sha 3 result 4 note
 count() { cat "$J/gates/$1.tsv" 2>/dev/null | awk -F'\t' -v s="$2" -v r="$3" '(s == "" || $2 == s) && $3 == r {n++} END {print n+0}'; }  # pr sha-or-"" result
 to_person() {
@@ -107,6 +121,17 @@ status() {
 		seen=1; printf '#%-5s %-42s %s\n' "$n" "$(tr ',' '\n' <<< "$labels" | grep -E "^gate:|^($HUMAN|$HOLD)\$" | paste -sd' ' -)" "$(last "$n" 3) $(last "$n" 4)"
 	done < <(gh pr list --state open --limit 100 --json number,labels,headRefOid --jq 'sort_by(.number)[] | [.number, "," + ([.labels[].name] | join(",")) + ",", .headRefOid] | @tsv')
 	[ "$seen" = 1 ] || echo "no open pull request"
+}
+times() {
+	[ -s "$J/stages.tsv" ] || { echo "nothing measured yet"; return; }
+	printf '%-11s %6s %9s %9s %9s\n' stage runs median "90%" "total"
+	sort -t$'\t' -k7,7 -k8,8n "$J/stages.tsv" | awk -F'\t' '
+		function show() { if (n) printf "%-11s %6d %8ds %8ds %8ds\n", stage, n, v[int((n + 1) / 2)], v[int(n * 0.9 + 0.999)], sum }
+		$7 != stage {show(); stage = $7; n = sum = 0} {v[++n] = $8; sum += $8} END {show()}'
+	# Only a green verdict that had to be earned again on another base. A retry after a timeout was needed anyway.
+	awk -F'\t' '{k = $2 FS $4} $7 == "tests" {all += $8; if ((k in green) && green[k] != $5) again += $8; base[k] = $5}
+		$7 == "round" && $9 == "green" {green[k] = base[k]}
+		END {if (all) printf "tests repeated only because the base moved: %d%%\n", 100 * again / all}' "$J/stages.tsv"
 }
 
 # ── One pass of the gate: finish what is started, then take the oldest request ──────────────────
@@ -151,25 +176,28 @@ gate_pass() {
 
 # ── The gate ────────────────────────────────────────────────────────────────────────────────────
 gate_one() {  # pr
-	local pr="$1" info sha base fork state round result note review="" LANE="" LANE_WHY=""
+	local pr="$1" info sha base fork state round result note review="" LANE="" LANE_WHY="" began asked
 	info="$(gh pr view "$pr" --json headRefOid,baseRefName,isCrossRepository,state --jq '[.headRefOid, .baseRefName, (.isCrossRepository | tostring), .state] | @tsv')" \
 		|| { say "cannot read #$pr"; return 1; }
 	IFS=$'\t' read -r sha base fork state <<< "$info"
 	[ "$state" = OPEN ] || { say "#$pr is $state"; return 1; }
 	if [ "$fork" != false ]; then conclude "$pr" "$sha" human "it comes from a fork, and gating it would run its code on the gate's machine" ""; return; fi
 	if [ "$base" != "$B" ]; then conclude "$pr" "$sha" human "it targets \`$base\`, and this gate only judges \`$B\`" ""; return; fi
+	began="$(now)"; asked="$(asked_at "$pr")"
 	set_state "$pr" gate:running || return 1
 	round=$(( $(round_of "$pr") + 1 ))
+	[[ ! "$asked" =~ ^[0-9]+$ ]] || [ "$asked" -gt "$began" ] || timed wait "$asked" 0 "$began"
 	LOG="$J/gates/$pr-$round.log"; : > "$LOG"; review="$J/gates/$pr-$round.review.md"
 	say "#$pr gate starts at ${sha:0:12} (round $round)"
 	judge "$pr" "$sha" "$review"
 	drop_tree "$TREES-gate-$pr" || say "WARNING: could not remove $TREES-gate-$pr"
+	timed round "$began" "$result"
 	conclude "$pr" "$sha" "$result" "$note" "$review"
 }
 
 judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
-	local pr="$1" sha="$2" review="$3" out rc tree="$TREES-gate-$1" base_sha cmd merged HOLDOUT=""
-	result=unavailable note=""
+	local pr="$1" sha="$2" review="$3" out rc tree="$TREES-gate-$1" base_sha tree_sha t0 cmd merged HOLDOUT=""
+	result=unavailable note=""; t0="$(now)"
 	git fetch -q origin "$B" "pull/$pr/head" || { note="git fetch failed"; return; }
 	base_sha="$(git rev-parse "origin/$B")"
 	out="$("$HERE/lane.sh" "origin/$B" "$sha" 2>>"$LOG")"; rc=$?
@@ -180,14 +208,16 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 	out="$(new_tree "$tree" "$sha")" || { note="could not create a worktree: $(head -1 <<< "$out")"; return; }
 	if ! git -C "$tree" -c user.name=gate -c user.email=gate@localhost -c merge.ff=true -c commit.gpgsign=false merge -q --no-edit "$base_sha" >>"$LOG" 2>&1; then
 		out="$(git -C "$tree" -c core.quotePath=false diff --name-only --diff-filter=U | paste -sd' ' -)"
+		timed merge "$t0" 1
 		[ -n "$out" ] || { note="git merge failed"; return; }
 		result=red note="it conflicts with \`$B\` in: $out"; return
 	fi
-	merged="$(git -C "$tree" rev-parse HEAD)"
+	merged="$(git -C "$tree" rev-parse HEAD)"; tree_sha="$(git -C "$tree" rev-parse "HEAD^{tree}")"
+	timed merge "$t0" 0
 	cmd="$AUTOTEAM_VALIDATE_CMD"
 	[ "$LANE" != 0 ] || cmd="${AUTOTEAM_VALIDATE_LIGHT_CMD:-$cmd}"
 	[ "$LANE" != 2 ] || cmd="${AUTOTEAM_VALIDATE_FULL_CMD:-$cmd}"
-	checks "$tree" "$cmd"; rc=$?
+	checks "$tree" "$cmd" tests; rc=$?
 	case "$rc" in
 		0) ;;
 		124|137) note="the checks did not finish in ${AUTOTEAM_GATE_TIMEOUT:-3600}s"; return ;;
@@ -195,7 +225,7 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 			if [ ! -e "$J/gates/.base-ok-$base_sha-$LANE" ]; then
 				say "#$pr checks failed ($rc), trying $B alone"; echo "=== $B alone, for comparison" >> "$LOG"
 				new_tree "$TREES-gate-base" "$base_sha" >>"$LOG" || { note="could not create a worktree for $B"; return; }
-				checks "$TREES-gate-base" "$cmd"; rc=$?
+				tree_sha="$(git rev-parse "$base_sha^{tree}")" checks "$TREES-gate-base" "$cmd" base-tests; rc=$?
 				drop_tree "$TREES-gate-base"
 				case "$rc" in
 					0) : > "$J/gates/.base-ok-$base_sha-$LANE"; rc=red ;;
@@ -208,7 +238,9 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 			return ;;
 	esac
 	if [ -f "$tree/scripts/knowledge/kb_gate.sh" ]; then
+		t0="$(now)"
 		( cd "$tree" && env -u GH_TOKEN -u GITHUB_TOKEN timeout -k 10 300 bash scripts/knowledge/kb_gate.sh "origin/$B" ) >>"$LOG" 2>&1 </dev/null 8>&-; rc=$?
+		timed knowledge "$t0" "$rc"
 		case "$rc" in
 			0) ;;
 			124|137) note="the knowledge check did not finish"; return ;;
@@ -222,7 +254,9 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 		echo "=== already approved at this commit, only the base moved" >> "$LOG"
 	else
 		git -C "$tree" checkout -q -f --detach "$sha" >>"$LOG" 2>&1 || { note="git checkout failed"; return; }
+		t0="$(now)"
 		( cd "$tree" && timeout -k 60 "${AUTOTEAM_REVIEW_TIMEOUT:-1800}" "$HERE/codex_review.sh" --base "origin/$B" --out "$review" ) >>"$LOG" 2>&1 8>&-; rc=$?
+		tree_sha="$(git rev-parse "$sha^{tree}")" timed review "$t0" "$rc"
 		case "$rc" in
 			0) ;;
 			1) result=red note="the external reviewer asks for changes"; return ;;
@@ -232,7 +266,11 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 			*) note="the external reviewer gave no verdict (exit $rc)"; return ;;
 		esac
 	fi
-	if [ "${AUTOTEAM_HOLDOUT:-0}" = 1 ] && [ "$LANE" != 0 ]; then holdout "$pr" "$sha" "$merged" || return; fi
+	if [ "${AUTOTEAM_HOLDOUT:-0}" = 1 ] && [ "$LANE" != 0 ]; then
+		t0="$(now)"; [ ! -e "$J/tested/$sha.holdout" ] || t0=""   # judged before: nothing runs, nothing to time
+		holdout "$pr" "$sha" "$merged"; rc=$?
+		[ -z "$t0" ] || timed hidden "$t0" "$rc"; [ "$rc" = 0 ] || return
+	fi
 	echo "$base_sha" > "$J/tested/$sha" || { note="cannot write to $J"; return; }
 	result=green note="tested on top of \`$B\` at ${base_sha:0:12}$HOLDOUT"
 }
@@ -259,11 +297,14 @@ holdout() {  # pr sha merged-commit -> 0 to go on; else sets result and note. It
 	echo "$HOLDOUT" > "$J/tested/$2.holdout"
 }
 
-checks() {  # directory, command -> its exit code
-	echo "=== $1: $2" >> "$LOG"
+checks() {  # directory, command, stage name -> its exit code
+	local rc t1; echo "=== $1: $2" >> "$LOG"; t1="$(now)"
 	# The project's tests have no use for these tokens. (They still run as your user.)
+	# Nothing of ours may run between the two commands, not even a clock: the second can see what the first left behind.
 	( cd "$1" && env -u GH_TOKEN -u GITHUB_TOKEN -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u CLAUDECODE \
-		timeout -k 60 "${AUTOTEAM_GATE_TIMEOUT:-3600}" bash -c "$(printf '{ %s\n} && { %s\n}' "${AUTOTEAM_PREPARE_CMD:-:}" "$2")" ) >>"$LOG" 2>&1 </dev/null 8>&-
+		timeout -k 60 "${AUTOTEAM_GATE_TIMEOUT:-3600}" bash -c "$(printf '{ %s\n} && { %s\n}' "${AUTOTEAM_PREPARE_CMD:-:}" "$2")" ) >>"$LOG" 2>&1 </dev/null 8>&-; rc=$?
+	timed "$3" "$t1" "$rc"
+	return "$rc"
 }
 
 conclude() {  # pr sha result note review-file
