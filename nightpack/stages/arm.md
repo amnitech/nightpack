@@ -19,7 +19,9 @@ Ask them one at a time; never assume. A yes is a value in `.team/autoteam.config
 committed and pushed to the base branch: the gate reads it there.
 
 1. **May it merge without you?** Suggest no for the first week: it opens tested, reviewed pull requests
-   and you merge. For yes: `AUTOTEAM_AUTOMERGE="1"`.
+   and you merge. For yes: `AUTOTEAM_AUTOMERGE="1"`; risky changes still wait.
+   `"all"` merges those too, and they review the next morning instead: it needs decisions 4 and 5, and real tests
+   on what matters most. Say what it means: a sensitive change can be live for a night before a person reads it.
 2. **Is there anything so harmless that the second model can skip it?** Typically `docs/*`. Suggest none
    to start with. For yes: `AUTOTEAM_LIGHT_PATHS`.
 3. **Hidden acceptance tests?** Before the work, scenarios are written from the issue alone; afterwards a

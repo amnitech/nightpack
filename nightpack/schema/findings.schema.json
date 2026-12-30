@@ -282,8 +282,12 @@
       "description": "One wake is stopped after this long. -> AUTOTEAM_RUN_TIMEOUT. Default 7200."
     },
     "automerge": {
+      "enum": [false, true, "all"],
+      "description": "May merge_pr.sh merge without a person? true: except risky changes. \"all\": those too, reviewed the next morning; needs nightly_cmd and morning. Operator decision, asked at ARM. -> AUTOTEAM_AUTOMERGE (1/0/all). Default false."
+    },
+    "morning": {
       "type": "boolean",
-      "description": "May merge_pr.sh merge without a person? Operator decision, asked at ARM. -> AUTOTEAM_AUTOMERGE (1/0). Default false."
+      "description": "Describe each merged change in plain words, for the morning page. -> AUTOTEAM_MORNING (1/0). Default false."
     },
     "max_diff_lines": {
       "type": "integer",

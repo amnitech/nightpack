@@ -69,7 +69,8 @@ touch .team/PAUSE
 | **2. The gate** | The full setup, with no issue labelled | Put `gate:requested` on your own pull requests: tested on the merged result, read by a second model |
 | **3. The night loop** | Label issues `team-auto` | Agents open pull requests while you sleep. You merge |
 | **4. Automatic merging** | `AUTOTEAM_AUTOMERGE="1"` | Ordinary changes that pass everything merge. Risky ones still wait for you |
-| **5. Hidden tests** | `AUTOTEAM_HOLDOUT="1"` | Scenarios written from the issue before the work check that it does what was *asked*, not only that it is well made |
+| **5. Review the next morning** | `AUTOTEAM_AUTOMERGE="all"`, with a night run and the morning page | Everything that passes merges. A failed night stops it all until it is repaired. You read one page in the morning |
+| **6. Hidden tests** | `AUTOTEAM_HOLDOUT="1"` | Scenarios written from the issue before the work check that it does what was *asked*, not only that it is well made |
 
 ## The skills
 

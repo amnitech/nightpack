@@ -40,7 +40,9 @@ AUTOTEAM_REVIEW_TIMEOUT="1800"                    # seconds, for one review
 AUTOTEAM_FIX_ROUNDS="3"                           # automatic fixes of a refused pull request, then a person. 0 = never
 
 # ── What goes to a person, and what skips the external reviewer ──
-AUTOTEAM_AUTOMERGE="0"                            # 1: what passes every check merges without you. 0: everything waits for you
+AUTOTEAM_AUTOMERGE="0"                            # 0: everything waits for you. 1: what passes every check merges, risky changes wait.
+                                                  # all: risky ones merge too, and you review the next morning. Needs the night
+                                                  # run and the morning page (AUTOTEAM_NIGHTLY_CMD, AUTOTEAM_MORNING). .team/ still waits
 AUTOTEAM_MAX_DIFF_LINES="400"                     # a larger diff goes to a person
 # Changed paths that go to a person: extended regex, case-insensitive.
 AUTOTEAM_SENSITIVE_PATHS='(^|[/_.-])(auth|oauth|login|session|permission|payment|billing|invoice|credit|wallet|secret|credential|crypto|migration)s?([/_.-]|$)|(^|/)\.env|\.sql$'

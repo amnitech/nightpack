@@ -113,6 +113,13 @@ diff, and to open it when the page makes you want to.
 
 *Where: `packet_prompt.md`. Turn it off with `AUTOTEAM_PACKET="0"`.*
 
+Or decide afterwards. With `AUTOTEAM_AUTOMERGE="all"`, everything that passes merges, the slow tests run at night,
+and the morning page tells you in plain words what is different, what is missing, and how to undo it. You trade
+a wait before each merge for a night during which a mistake can be live. Three things stay yours: whatever carries the
+`human-required` label, whatever the machine could not settle, and `.team/`, which holds its brakes.
+
+*Where: `lane.sh`, `morning.html`.*
+
 ## 7. Correct is not the same as asked for
 
 Tests, reviewers and the gate all start from the diff. They can tell that a change is well made. They are

@@ -31,7 +31,10 @@ the health sentinel is what protects `{{AUTOTEAM_BASE_BRANCH}}` — not manual P
 
 The lane comes from the diff, by rules (`.team/lane.sh`). "Your checks" is `{{AUTOTEAM_VALIDATE_CMD}}`, run on
 the pull request **merged with the current base**, then the knowledge bundle's own check if there is one.
-The script merges only when `AUTOTEAM_AUTOMERGE=1`; until then every lane waits for a person.
+The script merges only when `AUTOTEAM_AUTOMERGE` is `1`; until then every lane waits for a person. With `all`,
+lane 2 merges too and the owner reviews the next morning, on the page of `.team/dashboard.py`. A change to the
+gate's files must then pass the base's checks as well as its own, and the reviewer looks for anything it makes
+weaker. `.team/` itself always waits for a person: what stops the machine is not for the machine to change.
 
 | Label | Meaning | What happens next |
 |---|---|---|

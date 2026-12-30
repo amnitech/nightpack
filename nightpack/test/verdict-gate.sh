@@ -7,7 +7,7 @@ KIT="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 git init -q --bare "$tmp/o.git" 2>/dev/null; git init -q "$tmp/r" 2>/dev/null; cd "$tmp/r" || exit 1
-git checkout -q -b main; git remote add origin "$tmp/o.git"
+git checkout -q -b main; git remote add origin "$tmp/o.git"; echo .team/ >> .git/info/exclude
 cp "$KIT/core/team/codex_review.sh" "$tmp/judge.sh"; cp "$KIT/core/team/lane.sh" "$tmp/"
 echo 'AUTOTEAM_VALIDATE_CMD="bash scripts/validate.sh && cd web && npm run lint && make check"; AUTOTEAM_GATE_PATHS="tests/conftest.py *.toml"' > "$tmp/autoteam.config.sh"
 mkdir -p scripts web tests; echo 'exit 1' > scripts/validate.sh; echo '{"scripts":{"lint":"eslint ."},"dependencies":{}}' > web/package.json

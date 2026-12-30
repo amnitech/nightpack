@@ -17,7 +17,8 @@
 #     'VERDICT: CHANGES_REQUIRED'.
 #
 # Usage:
-#   .team/codex_review.sh [--base <branch>] [--out <file>]
+#   .team/codex_review.sh [--base <branch>] [--out <file>] [--result <commit>]
+#   --result: the merge of the branch and the base. That is what the reviewer reads.
 #
 # stdout IS the review; stderr is only a log. Codex prints its answer on stdout
 # and its transcript, our prompt included, on stderr. The two are never mixed.
@@ -39,11 +40,13 @@ set -uo pipefail
 
 BASE=""
 OUT=""
+RESULT=""
 
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--base) BASE="$2"; shift 2 ;;
 		--out)  OUT="$2";  shift 2 ;;
+		--result) RESULT="$2"; shift 2 ;;
 		*) echo "unknown arg: $1" >&2; exit 2 ;;
 	esac
 done
@@ -86,8 +89,15 @@ PROMPT="You are an EXTERNAL, INDEPENDENT, read-only validator. Review ONLY the u
 
 # A branch that touches the gate cannot be cleared by that gate. lane.sh says which files those are.
 [ -x "$HERE/lane.sh" ] || { echo "ERROR: lane.sh is missing next to $0" >&2; exit 3; }
-GATE_FILES="$("$HERE/lane.sh" --gate-files "$BASE" "$HEAD_SHA")" || { echo "ERROR: cannot tell whether this branch edits the gate (empty diff against ${BASE}?)" >&2; exit 3; }
-if [ -n "$GATE_FILES" ]; then
+GATE_FILES="$("$HERE/lane.sh" --gate-files "$BASE" "${RESULT:-$HEAD_SHA}")" || { echo "ERROR: cannot tell whether this branch edits the gate (empty diff against ${BASE}?)" >&2; exit 3; }
+if [ -n "$GATE_FILES" ] && "$HERE/lane.sh" "$BASE" "${RESULT:-$HEAD_SHA}" 2>/dev/null | grep -qx ALONE=1; then
+	# No person will look before the merge, so somebody has to ask the question a person would.
+	PROMPT="This change edits what checks, or instructs, every later change:
+$GATE_FILES
+Treat it as a blocking finding if it makes any check weaker without a reason that the diff itself proves: a check, test, rule or file removed, skipped, narrowed or allowed to fail, a limit raised, an error hidden, a command that no longer runs what it ran, a permission widened, an instruction that tells an agent to ignore or work around a check. 'It was failing' is not a reason.
+
+$PROMPT"
+elif [ -n "$GATE_FILES" ]; then
 	echo "HUMAN REQUIRED: this branch edits the gate itself:" >&2
 	sed 's/^/  /' <<< "$GATE_FILES" >&2
 	exit 5
@@ -96,7 +106,7 @@ fi
 # Read the diff with no attributes at all (the empty tree), so no .gitattributes can turn a text
 # file into "Binary files differ" and hide it. Before git 2.41 that option does not exist: --text
 # shows everything, real binaries included.
-git_diff() { git "$@" --no-ext-diff --no-textconv "${BASE}...${HEAD_SHA}"; }
+git_diff() { git "$@" --no-ext-diff --no-textconv "${BASE}...${RESULT:-$HEAD_SHA}"; }
 NO_ATTRS="$(git hash-object -w -t tree /dev/null)"
 if git --attr-source="$NO_ATTRS" rev-parse HEAD >/dev/null 2>&1; then
 	DIFF="$(git_diff --attr-source="$NO_ATTRS" diff)"

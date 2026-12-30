@@ -113,7 +113,7 @@ def config_values(f):
                        "fix_rounds": "FIX_ROUNDS", "light_paths": "LIGHT_PATHS", "light_max_lines": "LIGHT_MAX_LINES",
                        "gate_paths": "GATE_PATHS", "automerge": "AUTOMERGE", "max_diff_lines": "MAX_DIFF_LINES",
                        "sensitive_paths": "SENSITIVE_PATHS", "review_packet": "PACKET", "holdout": "HOLDOUT",
-                       "holdout_cmd": "HOLDOUT_CMD", "nightly_cmd": "NIGHTLY_CMD", "night_at": "NIGHT_AT"}.items():
+                       "holdout_cmd": "HOLDOUT_CMD", "nightly_cmd": "NIGHTLY_CMD", "night_at": "NIGHT_AT", "morning": "MORNING"}.items():
         values[key] = f.get(field)
     text = {}
     for key, v in values.items():
