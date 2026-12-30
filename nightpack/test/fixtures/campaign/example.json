@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "repository": "example/runner",
+  "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "complete": true,
+  "campaign": "C1",
+  "progression": "supervised",
+  "auto_merge": false,
+  "issues": [
+    {
+      "id": 101,
+      "title": "Separate queue and run clocks",
+      "revision": 1,
+      "readiness": "ready",
+      "acceptance": [
+        {
+          "id": "A101",
+          "criterion": "Queue wait does not count toward execution timeout"
+        }
+      ]
+    },
+    {
+      "id": 102,
+      "title": "Classify queue expiration",
+      "revision": 1,
+      "readiness": "ready",
+      "acceptance": [
+        {
+          "id": "A102",
+          "criterion": "Expired queue entries do not launch code repair"
+        }
+      ]
+    },
+    {
+      "id": 103,
+      "title": "Reserve test capacity",
+      "revision": 1,
+      "readiness": "ready",
+      "acceptance": [
+        {
+          "id": "A103",
+          "criterion": "A pending merge check can acquire a slot under sustained load"
+        }
+      ]
+    },
+    {
+      "id": 104,
+      "title": "Investigate intermittent slowdowns",
+      "revision": 1,
+      "readiness": "needs-evidence",
+      "acceptance": [
+        {
+          "id": "A104",
+          "criterion": "Reproduce under controlled load"
+        }
+      ]
+    }
+  ],
+  "waves": [
+    {
+      "id": "W1",
+      "batches": [
+        {
+          "id": "B1",
+          "issues": [
+            101,
+            102
+          ],
+          "depends_on": [],
+          "test_profile": "component",
+          "reason": "One change to queue timing and classification with a shared rollback"
+        }
+      ]
+    },
+    {
+      "id": "W2",
+      "batches": [
+        {
+          "id": "B2",
+          "issues": [
+            103
+          ],
+          "depends_on": [
+            "B1"
+          ],
+          "test_profile": "integration",
+          "reason": "Scheduling depends on trustworthy queue timings"
+        }
+      ]
+    }
+  ],
+  "deferred": [
+    104
+  ]
+}
