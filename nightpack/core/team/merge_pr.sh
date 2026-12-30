@@ -41,6 +41,17 @@ case "$LABELS" in *",$HOLD,"*) stop 6 "PR #$PR carries the ${AUTOTEAM_PAUSE_LABE
 git fetch -q origin "$BRANCH" "pull/$PR/head" || cannot "git fetch failed"
 
 [ -e "$TEAM/journal/approvals/$SHA" ] || cannot "commit $SHA has no recorded approval (a push after the review needs a new review)"
+# Before "was it tested on this base": while CI runs, a new test here would have to be done again.
+CHECKS="$(gh pr view "$PR" --json statusCheckRollup --jq '
+	[.statusCheckRollup[]? | {n: (.name // .context), s: (if (.conclusion // "") != "" then .conclusion else (.state // .status // "") end)}
+	 | select(.s | IN("SUCCESS","NEUTRAL","SKIPPED") | not)
+	 | (if (.s | IN("","PENDING","EXPECTED","QUEUED","IN_PROGRESS","WAITING","REQUESTED")) then "running: " else "red: " end) + .n]
+	| if length == 0 then "none pending" else join("\n") end')" || cannot "CI status unreadable"
+[ -n "$CHECKS" ] || cannot "CI status unreadable"
+grep -q '^red: ' <<< "$CHECKS" && stop 4 "CI is red: $(sed -n 's/^red: //p' <<< "$CHECKS" | paste -sd',' -)"
+grep -q '^running: ' <<< "$CHECKS" && stop 7 "CI is running: $(sed -n 's/^running: //p' <<< "$CHECKS" | paste -sd',' -)"
+[ "$CHECKS" = "none pending" ] || cannot "CI status unreadable"
+
 TESTED="$TEAM/journal/tested/$SHA"
 ON="$(cat "$TESTED" 2>/dev/null)"
 [ -n "$ON" ] && [ "$ON" = "$(git rev-parse "$BASE")" ] || stop 8 "commit $SHA was not tested on top of the current $BRANCH"
@@ -53,16 +64,6 @@ if [ "$LANE" != 0 ] && grep -qx 'light lane' "$TEAM/journal/approvals/$SHA"; the
 	cannot "commit $SHA was approved as light, and it is not"
 fi
 [ ! -e "$TEAM/journal/night-red" ] || [ "$(cat "$TESTED.night" 2>/dev/null)" = "$ON" ] || stop 10 "the last night run failed or is not finished, only what repairs it merges"
-
-CHECKS="$(gh pr view "$PR" --json statusCheckRollup --jq '
-	[.statusCheckRollup[]? | {n: (.name // .context), s: (if (.conclusion // "") != "" then .conclusion else (.state // .status // "") end)}
-	 | select(.s | IN("SUCCESS","NEUTRAL","SKIPPED") | not)
-	 | (if (.s | IN("","PENDING","EXPECTED","QUEUED","IN_PROGRESS","WAITING","REQUESTED")) then "running: " else "red: " end) + .n]
-	| if length == 0 then "none pending" else join("\n") end')" || cannot "CI status unreadable"
-[ -n "$CHECKS" ] || cannot "CI status unreadable"
-grep -q '^red: ' <<< "$CHECKS" && stop 4 "CI is red: $(sed -n 's/^red: //p' <<< "$CHECKS" | paste -sd',' -)"
-grep -q '^running: ' <<< "$CHECKS" && stop 7 "CI is running: $(sed -n 's/^running: //p' <<< "$CHECKS" | paste -sd',' -)"
-[ "$CHECKS" = "none pending" ] || cannot "CI status unreadable"
 
 why=()
 [[ "${AUTOTEAM_AUTOMERGE:-0}" =~ ^(1|all)$ ]] || why+=("automatic merging is off (AUTOTEAM_AUTOMERGE)")

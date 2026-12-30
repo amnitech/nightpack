@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # gate-runner.sh — does a pull request get the verdict it deserves, and only that one?
 # Hermetic: a scratch repo, a fake `gh` with real state, stub reviewer and stub fixer. Needs jq.
-# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times | race | night | morning | alone]   (default: all, in parallel)
+# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times | race | night | morning | alone | queue]   (default: all, in parallel)
 set -uo pipefail
-GROUPS_="verdicts limits waits config packet hidden wake times race night morning alone"
+GROUPS_="verdicts limits waits config packet hidden wake times race night morning alone queue"
 if [ $# = 0 ]; then
 	out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT; rc=0
 	for g in $GROUPS_; do bash "$0" "$g" > "$out/$g" 2>&1 & eval "pid_$g=$!"; done
@@ -62,7 +62,8 @@ pr() {
 	[ -z "${4:-}" ] || edit "$1" "$4"
 }
 edit() { jq --arg n "$1" ".prs[\$n] |= ($2)" "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; }
-run() { rm -f "$tmp/reviews" "$tmp/fixes" "$tmp/pages"; bash .team/gate_runner.sh "$@" > "$tmp/out" 2>&1; }
+run() { rm -f "$tmp/reviews" "$tmp/fixes" "$tmp/pages"; set -- "${@:---step}"; bash .team/gate_runner.sh "$@" > "$tmp/out" 2>&1; }
+drain() { rm -f "$tmp/reviews" "$tmp/fixes" "$tmp/pages"; timeout 90 bash .team/gate_runner.sh > "$tmp/out" 2>&1; }   # what cron starts
 got() { jq -r --arg n "$1" '.prs[$n] | .state + " " + (.labels | sort | join(","))' "$GH_STATE"; }
 said() { jq -r --arg n "$1" '.prs[$n].comments[]?' "$GH_STATE" | grep -c -- "$2"; }
 lines() { [ -e "$1" ] && wc -l < "$1" | tr -d ' ' || echo 0; }
@@ -523,5 +524,53 @@ close 29
 config 'AUTOTEAM_PREPARE_CMD="echo ready > prepared"' 'AUTOTEAM_VALIDATE_CMD="test -f prepared"' 'AUTOTEAM_VALIDATE_FULL_CMD="false"'; pr 24 src/t.txt x; run
 ok "the setup command runs before the checks"         "$(got 24)" "MERGED gate:green"
 }
-case "$1" in verdicts|limits|waits|packet|hidden|wake|times|race|night|morning|alone) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
+queue() {
+merged() { git -C "$ORIGIN" log --reverse --format=%s trunk | sed -nE 's/^change ([0-9]+) .*/\1/p' | paste -sd' ' -; }
+greens() { cut -f3 ".team/journal/gates/$1.tsv" | grep -c green; }
+state() { jq "$1" "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; }
+
+config 'AUTOTEAM_VALIDATE_CMD="test -z \"\${GATE_WAKE:-}\" && bash scripts/check.sh"'
+pr 122 src/u2.txt x; pr 123 src/u3.txt x; pr 121 src/u1.txt x '.labels += ["paused"]'; drain
+ok "one wake judges and merges all that wait"          "$(got 122) $(got 123) $(merged)" "MERGED gate:green MERGED gate:green 122 123"
+ok "each tested on top of the one before, once"        "$(greens 122) $(greens 123) $(lines "$tmp/reviews")" "1 1 2"
+ok "a paused one does not block the others"            "$(got 121)" "OPEN gate:requested,paused"
+close 121
+
+pr 125 src/u5.txt BUG; pr 126 src/u6.txt x; echo 'sleep 1; sed -i s/BUG/ok/ src/u5.txt; git commit -qam fix; git push -q origin HEAD:b125' > "$tmp/fixer"; drain
+ok "a refused one is fixed and judged again, same wake" "$(got 125) $(got 126) $(merged)" "MERGED gate:green MERGED gate:green 122 123 126 125"
+
+pr 131 src/v1.txt x '.labels += ["paused"]'; pr 132 src/v2.txt x; echo "132 $(( $(date +%s) - 50 ))" > .team/journal/queue; edit 131 '.labels -= ["paused"]'; drain
+ok "first asked, first judged, whatever its number"     "$(merged)" "122 123 126 125 132 131"
+
+pr 141 src/w1.txt x '.statusCheckRollup = [{context: "ci", state: "PENDING"}]'; pr 142 src/w2.txt x; drain
+ok "one that waits for CI is not tested again meanwhile" "$(got 141) $(got 142) $(greens 141)" "OPEN gate:green MERGED gate:green 1"
+pr 140 src/w0.txt x; edit 141 '.statusCheckRollup = []'; drain
+ok "then tested on the new base, and before the others" "$(merged) $(greens 141)" "122 123 126 125 132 131 142 141 140 2"
+ok "without paying for a second review"                 "$(lines "$tmp/reviews")" 1
+
+pr 151 src/x1.txt x; pr 152 src/x2.txt x; state '.no_label = ["gate:running"]'; drain; rc=$?
+ok "labels refused: the wake ends instead of turning"   "$rc $(got 151) $(grep -c 'cannot label #151 gate:running' "$tmp/out")" "0 OPEN gate:requested 1"
+state '.no_label = []'; drain
+ok "and the next one does them"                         "$(got 151) $(got 152)" "MERGED gate:green MERGED gate:green"
+
+pr 154 src/x4.txt BUG; echo true > "$tmp/fixer"; state '.no_label = ["gate:fixing"]'; drain; rc=$?
+ok "the same when a fixer cannot start"                 "$rc $(got 154) $(grep -c 'cannot label #154' "$tmp/out")" "0 OPEN gate:changes-required 2"
+state '.no_label = []'; close 154
+pr 155 src/x5.txt BUG; echo 'sed -i s/BUG/ok/ src/x5.txt; git commit -qam fix; git push -q origin HEAD:b155' > "$tmp/fixer"; run; edit 155 '.labels = ["gate:fixing"]'; drain
+ok "stopped just after a fix: it is judged, not redone" "$(got 155) $(lines "$tmp/fixes")" "MERGED gate:green 0"
+pr 156 src/x6.txt x '.statusCheckRollup = [{context: "ci", state: "PENDING"}]'; run; git fetch -q; git checkout -q -B else origin/trunk; git commit -q --allow-empty -m elsewhere; git push -q origin else:trunk; git checkout -q trunk; edit 156 '.labels = ["gate:requested"]'; pr 157 src/x7.txt x; drain
+ok "asked again while CI runs: not tested, blocks nobody" "$(got 156) $(greens 156) $(got 157)" "OPEN gate:requested 1 MERGED gate:green"
+edit 156 '.statusCheckRollup = []'; drain
+ok "and tested when CI is done"                         "$(got 156) $(greens 156)" "MERGED gate:green 2"
+
+pr 161 src/y1.txt x; pr 162 src/y2.txt x; config "autoteam_deploy() { echo stop > '$tmp/repo/.team/PAUSE'; }"; drain
+ok "the kill-switch stops it between two"               "$(got 161) $(got 162)" "MERGED gate:green OPEN gate:requested"
+rm .team/PAUSE; config
+( flock 9; drain; ok "somebody holds the gate: this one ends" "$? $(got 162)" "0 OPEN gate:requested" ) 9> .team/.gate.lock
+
+config 'AUTOTEAM_VALIDATE_CMD="bash scripts/check.sh # new rule"'; pr 163 src/y3.txt x; drain
+ok "each uses the rules on the base when its turn comes" "$(got 162) $(grep -c 'new rule' .team/journal/gates/163-1.log)" "MERGED gate:green 1"
+ok "nothing left behind"                                "$(git worktree list | wc -l | tr -d ' ') $(ls "$tmp" | grep -c '^tmp\.')" "1 0"
+}
+case "$1" in verdicts|limits|waits|packet|hidden|wake|times|race|night|morning|alone|queue) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
 exit "$failed"

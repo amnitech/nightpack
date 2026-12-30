@@ -3,7 +3,7 @@
 #
 # An agent that waits for a gate pays for the wait, can be cut off in the middle, and is the wrong
 # judge of its own work. So a doer stops at its pull request and labels it gate:requested. This
-# script, run by cron every five minutes, does the rest:
+# script does the rest. Cron starts it every five minutes; it then goes on until nothing is waiting:
 #
 #   gate:requested ──> gate:running ──> gate:green ────────────> merge_pr.sh merges, or a person does
 #                                  ├──> gate:changes-required ─> gate:fixing ──> gate:requested
@@ -19,7 +19,8 @@
 # stops the gate. A push to a judged pull request sends it back to the queue. Forks are refused:
 # gating one would run a stranger's code on this machine.
 #
-# Usage: gate_runner.sh              one pass (cron)
+# Usage: gate_runner.sh              until nothing is waiting (cron)
+#        gate_runner.sh --step       one step only: at most one gate, and one agent
 #        gate_runner.sh --once <pr>  gate this pull request now, whatever its labels
 #        gate_runner.sh --status     what every pull request is waiting for
 #        gate_runner.sh --times      where the gate's time goes, stage by stage
@@ -45,20 +46,27 @@ mkdir -p "$J/gates" "$J/approvals" "$J/tested" || exit 1
 if [ "${GATE_FROM_BASE:-}" != "$HERE" ]; then
 	git fetch -q origin "$B" || { say "cannot fetch $B, nothing done"; exit 1; }
 	G="$(mktemp -d)" || exit 1
-	git archive "origin/$B" .team | tar -x -C "$G" && [ -f "$G/.team/gate_runner.sh" ] \
-		|| { say "the gate is not committed on $B, nothing done"; rm -rf "$G"; exit 1; }
-	GATE_TEAM="$(git rev-parse "origin/$B:.team")" GATE_FROM_BASE="$G/.team" bash "$G/.team/gate_runner.sh" "$@"; rc=$?
+	# One step at a time, each with the rules as they are by then. The steps are short on purpose: the
+	# locks are free in between, so while one wake waits for an agent, the next one runs the gate.
+	while :; do
+		rm -rf "$G/.team" "$G/did"
+		git archive "origin/$B" .team | tar -x -C "$G" && [ -f "$G/.team/gate_runner.sh" ] \
+			|| { say "the gate is not committed on $B, nothing done"; rm -rf "$G"; exit 1; }
+		GATE_WAKE="$G" GATE_TEAM="$(git rev-parse "origin/$B:.team")" GATE_FROM_BASE="$G/.team" bash "$G/.team/gate_runner.sh" "$@"; rc=$?
+		[ $# = 0 ] && [ "$rc" = 0 ] && [ -e "$G/did" ] || break
+		git fetch -q origin "$B" || { say "cannot fetch $B, the rest waits for the next wake"; rc=1; break; }
+	done
 	rm -rf "$G"; exit "$rc"
 fi
-unset GATE_FROM_BASE
+WAKE="${GATE_WAKE:-}"; unset GATE_FROM_BASE GATE_WAKE   # what the project's tests run must not see them
 
 case "${1:-}" in
-	"")     ensure_labels; morning_start || { say "cannot start the morning page, nothing done"; exit 1; }; ( gate_pass ); ( fix_pass ); ( packet_pass ); ( morning_pass ) ;;   # subshells: leaving one always frees its lock
+	""|--step) ensure_labels; morning_start || { say "cannot start the morning page, nothing done"; exit 1; }; ( gate_pass ); ( fix_pass ); ( packet_pass ); ( morning_pass ) ;;   # subshells: leaving one always frees its lock
 	--once) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "usage: gate_runner.sh --once <pr>" >&2; exit 2; }
 	        ensure_labels; morning_start || { say "cannot start the morning page, nothing done"; exit 1; }
 	        exec 8>"$TEAM/.gate.lock"; flock -n 8 || { say "a gate is already running, try again later"; exit 1; }
 	        gate_one "$2"; rc=$?; prove_base; exit "$rc" ;;
-	*)      echo "usage: gate_runner.sh [--once <pr> | --status | --times]" >&2; exit 2 ;;
+	*)      echo "usage: gate_runner.sh [--step | --once <pr> | --status | --times]" >&2; exit 2 ;;
 esac
 }
 
@@ -74,6 +82,27 @@ low() { tr "[:upper:]" "[:lower:]" <<< "$1"; }   # GitHub label names ignore cas
 has() { case "$(low "$1")" in *",$(low "$2"),"*) return 0 ;; *) return 1 ;; esac; }   # ,labels, label
 record() { printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$2" "$3" "$4" >> "$J/gates/$1.tsv"; }   # pr sha result note
 now() { date +%s; }
+did() { [ -z "$WAKE" ] || : > "$WAKE/did"; }   # something moved: look again at once, do not wait for cron
+ci_runs() {  # pr. The same words as in merge_pr.sh. No answer: no
+	[ "$(gh pr view "$1" --json statusCheckRollup --jq 'any(.statusCheckRollup[]?; (.conclusion // "") == "" and ((.state // .status // "") | IN("","PENDING","EXPECTED","QUEUED","IN_PROGRESS","WAITING","REQUESTED")))' 2>/dev/null </dev/null)" = true ]
+}
+queue() {  # the open requests, the next one to judge first: number<TAB>,labels,<TAB>head
+	local list n labels head t first
+	list="$(prs gate:requested)" || return 1
+	: > "$J/queue.new" || return 1
+	while IFS=$'\t' read -r n labels head; do
+		[ -n "$n" ] || continue
+		# Its place is when this script first saw it ask. Pushing again and again must not keep it in front.
+		t="$(awk -v n="$n" '$1 == n {print $2}' "$J/queue" 2>/dev/null)"; [ -n "$t" ] || t="$(now)"
+		echo "$n $t" >> "$J/queue.new"
+		# Approved, and only its base moved: the tests alone, then it merges. Later it would only have to be tested again.
+		# Not while CI runs, for a day at most: by the time it may merge, the base can have moved again.
+		first=1; [ ! -e "$J/approvals/$head" ] || first=0
+		[ "$first" = 1 ] || [ $(( $(now) - t )) -ge 86400 ] || ! ci_runs "$n" || continue
+		printf '%s\t%s\t%s\t%s\t%s\n' "$first" "$t" "$n" "$labels" "$head"
+	done <<< "$list" | sort -t$'\t' -k1,1n -k2,2n -k3,3n | cut -f3-
+	mv "$J/queue.new" "$J/queue"
+}
 timed() {  # stage, when it started, its exit code [, when it ended]. Reads the round from gate_one and judge. Never changes a verdict.
 	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$2" "$pr" "$round" "$sha" "${base_sha:--}" "${tree_sha:--}" "$1" $(( ${4:-$(now)} - $2 )) "$3" \
 		>> "$J/stages.tsv" || say "WARNING: could not write $J/stages.tsv"
@@ -174,12 +203,18 @@ gate_pass() {
 		[ -n "$n" ] && ! has "$labels" "$HUMAN" && ! has "$labels" "$HOLD" && merge_one "$n" "$head"
 	done <<< "$list"
 
-	list="$(prs gate:requested)" || return 1
+	list="$(queue)" || { say "cannot list the requests"; return 1; }
 	while IFS=$'\t' read -r n labels head; do
 		[ -n "$n" ] && ! has "$labels" "$HOLD" || continue
+		# The same commit on the same base, twice in one wake, would be a loop: that one waits for the next wake.
+		try="$n $head $(git rev-parse "origin/$B")"
+		[ -z "$WAKE" ] || ! grep -qxF "$try" "$WAKE/judged" 2>/dev/null || continue
 		# Nothing merges after a red night except its repair, and the repair moves the base: test the others after it.
 		[ ! -e "$NIGHT" ] || repairs_night "$n" || continue
-		gate_one "$n"; break
+		[ -z "$WAKE" ] || echo "$try" >> "$WAKE/judged" || return 1
+		# Its turn is used: if it asks again, it asks behind the others.
+		grep -v "^$n " "$J/queue" > "$J/queue.new"; mv "$J/queue.new" "$J/queue"
+		did; gate_one "$n"; break
 	done <<< "$list"
 }
 
@@ -547,7 +582,8 @@ fix_pass() {
 	local n labels head list until_
 	list="$(prs gate:fixing)" || return 1
 	while IFS=$'\t' read -r n labels head; do   # its fixer was killed: we hold the lock
-		[ -n "$n" ] && set_state "$n" gate:changes-required
+		[ -n "$n" ] || continue
+		if [ "$(last "$n" 2) $(last "$n" 3)" = "$head fixed" ]; then set_state "$n" gate:requested && did; else set_state "$n" gate:changes-required; fi   # it had finished: judge its work
 	done <<< "$list"
 	[ "$FIX_ROUNDS" -gt 0 ] || return 0
 	until_="$(cat "$TEAM/.cooldown" 2>/dev/null || echo 0)"
@@ -562,7 +598,7 @@ fix_pass() {
 fix_one() {  # pr sha
 	local pr="$1" sha="$2" branch tree="$TREES-fix-$1" note new out log review rc
 	branch="$(gh pr view "$pr" --json headRefName --jq .headRefName)" || return 1
-	give_up() { drop_tree "$tree"; record "$pr" "$sha" fix-failed "$1"; say "#$pr fix failed: $1"; to_person "$pr"; set_state "$pr" gate:changes-required
+	give_up() { drop_tree "$tree"; record "$pr" "$sha" fix-failed "$1"; did; say "#$pr fix failed: $1"; to_person "$pr"; set_state "$pr" gate:changes-required
 		comment "$pr" "### Fix: a person must take this
 
 $1"; }
@@ -572,7 +608,7 @@ $1"; }
 	note="$(awk -F'\t' '$3 == "red" {l = $4} END {print l}' "$J/gates/$pr.tsv")"
 	log="$J/gates/$pr-$(round_of "$pr").log"; review="${log%.log}.review.md"
 	set_state "$pr" gate:fixing || return 1
-	record "$pr" "$sha" fix-start "$note"; say "#$pr fix starts at ${sha:0:12}: $note"
+	record "$pr" "$sha" fix-start "$note"; did; say "#$pr fix starts at ${sha:0:12}: $note"
 	git fetch -q origin "$B" "$branch" && out="$(new_tree "$tree" "$sha")" || { give_up "Could not prepare a worktree: $(head -1 <<< "${out:-git fetch failed}")"; return; }
 	out="${log%.log}.fix.log"
 	( cd "$tree" && timeout -k 60 "${AUTOTEAM_RUN_TIMEOUT:-7200}" env -u CLAUDECODE claude -p "$(cat "$HERE/fix_prompt.md")
@@ -647,7 +683,7 @@ packet_one() {  # pr sha
 	comment "$pr" "$page
 
 <sub>Written by an agent from commit \`${sha:0:12}\`. It read the change, it did not run it.</sub>" || { failed "GitHub refused the comment"; return; }
-	record "$pr" "$sha" packet ""; say "#$pr page posted"
+	record "$pr" "$sha" packet ""; say "#$pr page posted"; did
 }
 
 material() {  # pr or "", issue or "", log, range -> what somebody who has to describe a change is given
@@ -722,7 +758,7 @@ change_one() {  # commit, file without its extension
 	page="$(sed -n '/^### /,$p' "$f.out")"
 	if [ "$rc" != 0 ]; then missing="its author stopped with exit $rc"
 	elif headings "$page" "What changed." "What was checked." "What is missing." "What could go wrong." "Worth a look."; then
-		printf '%s\n' "$page" > "$f.new" && mv "$f.new" "$f.md" && rm -f "$f.out" "$f.out.log" "$f.tries"; return
+		printf '%s\n' "$page" > "$f.new" && mv "$f.new" "$f.md" && rm -f "$f.out" "$f.out.log" "$f.tries" && did; return
 	fi
 	printf x >> "$f.tries"; say "${c:0:12} not described: $missing (see $f.out)"
 }
