@@ -125,7 +125,7 @@ PROMPT_FILE=$(mktemp)
 	echo "do not block the batch on the slowest. A pull request labelled gate:requested is handed over:"
 	echo "never run the validation, the external reviewer, gate_runner.sh, merge_pr.sh or 'gh pr merge'"
 	echo "yourself, and never wait for them."
-	if [ "${AUTOTEAM_AUTOMERGE:-0}" = all ]; then
+	if [ "${AUTOTEAM_AUTOMERGE:-0}" = all ] && [ -n "${AUTOTEAM_NIGHTLY_CMD:-}" ] && [ "${AUTOTEAM_MORNING:-0}" = 1 ]; then
 		echo "Here the owner lets risky changes merge when they pass, and reviews them the next morning (AUTOTEAM_AUTOMERGE=all). So do"
 		echo "not add $AUTOTEAM_HUMAN_LABEL only because a change belongs to one of the classes: say it in the pull request's body. Add it"
 		echo "when the issue did not ask for that part, or when it cannot be undone (data deleted or rewritten, money, secrets)."

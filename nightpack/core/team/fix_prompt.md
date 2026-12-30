@@ -31,7 +31,8 @@ Run the tests closest to what you changed, then the validate command when it is 
 git push origin HEAD:<branch>
 ```
 Leave **one** comment on the pull request, starting with `### Fix`: each point of the verdict, and
-what you did about it (fixed in which commit, or wrong and the proof, or minor and left). Then stop.
+what you did about it (fixed in which commit, or wrong and the proof, or minor and left). Give the same text as
+your last message: the reviewer reads it, and checks what you call wrong. Then stop.
 Do not touch labels, the title or the description, do not run the gate, do not merge, do not wait: the runner takes over.
 
 ## 5. When there is nothing you should push

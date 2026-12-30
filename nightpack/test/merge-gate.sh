@@ -60,6 +60,7 @@ REQUIRED="build, test (20)"; B='{"name":"build","status":"COMPLETED","conclusion
 setup; echo r1 >> app.py; CHECKS="$B,{\"context\":\"test (20)\",\"state\":\"SUCCESS\"}"; check "every required check passed" 0
 setup; echo r2 >> app.py; CHECKS="$B,{\"name\":\"test (20)\",\"status\":\"COMPLETED\",\"conclusion\":\"SKIPPED\"}"; check "a required check was skipped" 7
 setup; echo r3 >> app.py; CHECKS="$B,{\"name\":\"test (200)\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}"; check "a required check never ran, another looks like it" 7
+setup; echo r5 >> app.py; CHECKS="$B,{\"context\":\"test (20)\",\"state\":\"SUCCESS\"},{\"name\":\"build\",\"status\":\"COMPLETED\",\"conclusion\":\"SKIPPED\"}"; check "two checks have the required name, one was skipped" 7
 setup; echo r4 >> app.py;                            check "no check at all, and some are required" 7
 REQUIRED=""
 setup; echo d4 >> app.py; TESTED=0123;               check "tested on an older base: not enough" 8

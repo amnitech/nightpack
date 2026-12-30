@@ -29,7 +29,7 @@ mkdir "$tmp/bin"; cp "$KIT/test/lib/fake_gh.py" "$tmp/bin/gh"; chmod +x "$tmp/bi
 cat > "$tmp/bin/reviewer" <<'S'
 #!/usr/bin/env bash
 echo x >> "$T/reviews"; [ ! -e "$T/reviewer-down" ] || exit 1
-case "$1" in *"EARLIER REPORT"*) echo x >> "$T/again"; echo "- LATER: tidy it up, @somebody" ;; esac
+case "$1" in *"EARLIER REPORT"*) echo x >> "$T/again"; case "$1" in *"I left the second one"*) echo x >> "$T/heard" ;; esac; echo "- LATER: tidy it up, @somebody" ;; esac
 if grep -q '^+.*SMELL'; then echo "hello @somebody"; echo "VERDICT: CHANGES_REQUIRED"; else echo "VERDICT: PASS"; fi
 S
 cat > "$tmp/bin/claude" <<'S'
@@ -96,9 +96,11 @@ ok "three failed fixes, then a person"                "$(got 5) $(said 5 'change
 ok "a quoted name in a review notifies nobody"        "$(jq -r '.prs["5"].comments[]' "$GH_STATE" | grep -c '@somebody')" 0
 close 5
 
-rm -f "$tmp/again"; pr 50 src/later.txt SMELL; echo 'sed -i s/SMELL/ok/ src/later.txt; git commit -qam fix; git push -q origin HEAD:b50' > "$tmp/fixer"; run
+rm -f "$tmp/again"; pr 50 src/later.txt SMELL; echo 'sed -i s/SMELL/ok/ src/later.txt; git commit -qam fix; git push -q origin HEAD:b50; echo "I left the second one"' > "$tmp/fixer"; run
 ok "a first review stands alone"                      "$(lines "$tmp/again")" 0
-run; ok "the next one settles what was refused, and it merges" "$(got 50) $(lines "$tmp/again")" "MERGED gate:green 1"
+run; ok "the next one settles what was refused, and it merges" "$(got 50) $(lines "$tmp/again") $(lines "$tmp/heard")" "MERGED gate:green 1 1"
+rm -f "$tmp/again"; pr 51 src/cut.txt SMELL; echo 'sed -i s/SMELL/ok/ src/cut.txt; git commit -qam fix; git push -q origin HEAD:b51' > "$tmp/fixer"; run; : > "$tmp/reviewer-down"; run; rm "$tmp/reviewer-down"; age 51 8000; run
+ok "a review that broke off hides no refusal"         "$(got 51) $(lines "$tmp/again")" "MERGED gate:green 1"
 ok "what it left is one issue, not for the loop, and names nobody" "$(jq -r '[.issues[]? | select(.title == "Left for later by #50")] | "\(length) \(.[0].labels | length) \(.[0].body | contains("tidy it up")) \(.[0].body | contains("@somebody"))"' "$GH_STATE")" "1 0 true false"
 
 pr 6 src/h.txt SMELL; echo 'git commit -q --amend -m rewritten; git push -q -f origin HEAD:b6' > "$tmp/fixer"; run

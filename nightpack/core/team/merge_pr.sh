@@ -43,22 +43,18 @@ git fetch -q origin "$BRANCH" "pull/$PR/head" || cannot "git fetch failed"
 [ -e "$TEAM/journal/approvals/$SHA" ] || cannot "commit $SHA has no recorded approval (a push after the review needs a new review)"
 # Before "was it tested on this base": while CI runs, a new test here would have to be done again.
 CI="$(gh pr view "$PR" --json statusCheckRollup --jq '
-	[.statusCheckRollup[]? | {n: (.name // .context), s: (if (.conclusion // "") != "" then .conclusion else (.state // .status // "") end)}
-	 | select(.s | IN("SUCCESS","NEUTRAL","SKIPPED") | not)
-	 | (if (.s | IN("","PENDING","EXPECTED","QUEUED","IN_PROGRESS","WAITING","REQUESTED")) then "running: " else "red: " end) + .n]
-	| if length == 0 then "none pending" else join("\n") end')" || cannot "CI status unreadable"
-[ -n "$CI" ] || cannot "CI status unreadable"
+	"read", (.statusCheckRollup[]? | {n: (.name // .context), s: (if (.conclusion // "") != "" then .conclusion else (.state // .status // "") end)}
+	 | (if .s == "SUCCESS" then "passed: " elif (.s | IN("NEUTRAL","SKIPPED")) then "skipped: "
+	    elif (.s | IN("","PENDING","EXPECTED","QUEUED","IN_PROGRESS","WAITING","REQUESTED")) then "running: " else "red: " end) + .n)')" || cannot "CI status unreadable"
+[ "$(head -1 <<< "$CI")" = read ] || cannot "CI status unreadable"
 grep -q '^red: ' <<< "$CI" && stop 4 "CI is red: $(sed -n 's/^red: //p' <<< "$CI" | paste -sd',' -)"
 grep -q '^running: ' <<< "$CI" && stop 7 "CI is running: $(sed -n 's/^running: //p' <<< "$CI" | paste -sd',' -)"
-[ "$CI" = "none pending" ] || cannot "CI status unreadable"
-# Nothing red is not the same as green: a skipped check, or one that never started, says nothing. These must have passed.
-if [ -n "${AUTOTEAM_REQUIRED_CHECKS:-}" ]; then
-	PASSED="$(gh pr view "$PR" --json statusCheckRollup --jq '"read", (.statusCheckRollup[]? | select((if (.conclusion // "") != "" then .conclusion else (.state // "") end) == "SUCCESS") | .name // .context)')" && [ -n "$PASSED" ] || cannot "CI status unreadable"
-	while IFS= read -r c; do
-		c="$(sed 's/^[[:space:]]*//; s/[[:space:]]*$//' <<< "$c")"
-		[ -z "$c" ] || tail -n +2 <<< "$PASSED" | grep -qxF -- "$c" || stop 7 "the required check $c has not passed: it was skipped, or has not run"
-	done < <(tr ',' '\n' <<< "$AUTOTEAM_REQUIRED_CHECKS")
-fi
+# Nothing red is not the same as green: a skipped check, or one that never started, says nothing. These must have
+# passed, and every check of that name: two workflows may both call a job "build".
+while IFS= read -r c; do
+	c="$(sed 's/^[[:space:]]*//; s/[[:space:]]*$//' <<< "$c")"; [ -n "$c" ] || continue
+	grep -qxF -- "passed: $c" <<< "$CI" && ! grep -qxF -- "skipped: $c" <<< "$CI" || stop 7 "the required check $c has not passed: it was skipped, or has not run"
+done < <(tr ',' '\n' <<< "${AUTOTEAM_REQUIRED_CHECKS:-}")
 
 TESTED="$TEAM/journal/tested/$SHA"
 ON="$(cat "$TESTED" 2>/dev/null)"
