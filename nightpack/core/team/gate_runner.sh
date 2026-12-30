@@ -269,7 +269,9 @@ night_due() {
 	local t due at="${AUTOTEAM_NIGHT_AT:-02:00}"; t="$(night 1)"
 	[ -n "$t" ] || return 0
 	case "$(night 3)" in
-		green) [ ! -e "$NIGHT" ] || return 0 ;;   # the base moved while it ran
+		green) [ ! -e "$NIGHT" ] || return 0   # the base moved while it ran
+		       # wave.py asks: a wave is over, does the whole pass? Not if it just did.
+		       [ ! -e "$J/night-wanted" ] || [ "$(night 2)" = "$(git rev-parse "origin/$B")" ] || return 0 ;;
 		red) git fetch -q origin "$B" && [ "$(night 2)" = "$(git rev-parse "origin/$B")" ] || return 0
 		     [ "$(night_reds)" -ge 2 ] || return 0 ;;   # once more on the same commit: some tests fail one time in ten
 		*)   [ $(( $(now) - t )) -ge 7200 ]; return ;;   # no answer, or the machine stopped halfway
@@ -293,7 +295,7 @@ night_run() {
 	# Under the deploy's lock: one that has already looked for the hold must finish before the tests start.
 	[ -e "$NIGHT" ] || { held=0; ( flock -w 600 6 && echo "$base_sha" > "$NIGHT" ) 6>"$TEAM/.deploy.lock"; } && night_record running || { say "cannot write to $J, nothing done"; return 1; }
 	if new_tree "$TREES-gate-night" "$base_sha" >>"$LOG"; then night_checks "$TREES-gate-night"; rc=$?; fi
-	drop_tree "$TREES-gate-night"
+	drop_tree "$TREES-gate-night"; rm -f "$J/night-wanted"
 	case "$rc" in 0) result=green ;; unavailable|124|137|143) result=unavailable ;; *) result=red ;; esac
 	night_record "$result" || { say "cannot write to $J, nothing done"; return 1; }
 	say "night run of $B at ${base_sha:0:12}: $result"

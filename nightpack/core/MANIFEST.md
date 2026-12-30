@@ -16,6 +16,8 @@ is in one file, `.team/autoteam.config.sh`.
 | `deploy.sh` | Brings the main checkout up to date and runs your deploy command | after a merge |
 | `holdout.sh` | Hidden acceptance tests: writes them before the work, judges them after | orchestrator, gate |
 | `pr_overlap.sh` | Is an open pull request already changing these files? | orchestrator, `/dev-workflow pr` |
+| `wave.py` | Works through a campaign: hands out its batches, checks each finished wave as a whole, starts the next | you, `run_orchestrator.sh` |
+| `campaign_preview.py` | Checks a campaign plan, and says what each batch waits for. Changes nothing | you, `wave.py` |
 | `closes.jq` | Which issues a pull request says it closes | the scripts that need it |
 | `dashboard.py`, `morning.html`, `dashboard.html` | The morning page and the gate monitor, on this machine only | you |
 | `fix_prompt.md`, `packet_prompt.md`, `change_prompt.md` | Fixed instructions of the fixer, and of the authors of the decision page and the morning page | `gate_runner.sh` |

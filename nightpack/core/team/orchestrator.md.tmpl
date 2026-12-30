@@ -16,10 +16,12 @@ if [ -e .team/PAUSE ]; then echo "PAUSED: $(cat .team/PAUSE)"; exit 0; fi
 # spawn this run count toward the K={{AUTOTEAM_K}} limit.
 ```
 Append a wake line to `.team/journal/$(date +%F).md`. Then look for pull requests of this loop that were
-left behind, open with no `gate:` label and no {{AUTOTEAM_HUMAN_LABEL}} label (a previous wake was cut off): finish
+left behind (during a campaign: only those of the batches you were given), open with no `gate:` label and no {{AUTOTEAM_HUMAN_LABEL}} label (a previous wake was cut off): finish
 steps 3–4 for them first.
 
 ### 1. PICK — up to K={{AUTOTEAM_K}} non-conflicting items (parallel fan-out)
+**If you were given batches (a campaign is active), they replace this step**: do those, and nothing else.
+
 ```bash
 gh issue list --label {{AUTOTEAM_BACKLOG_LABEL}} --state open \
   --json number,title,labels --jq 'sort_by(.labels[].name)'

@@ -234,23 +234,32 @@ def as_text(result):
     return "\n".join(lines)
 
 
+def read(path):
+    """The plan in this file, checked. OSError: cannot read it. PlanError: it breaks a rule."""
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+    except ValueError as error:   # a path with a NUL in it
+        raise OSError(str(error)) from None
+    try:
+        plan = PLAN(json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys, parse_constant=bad_number), "")
+        check_links(plan)
+    except (ValueError, RecursionError) as error:   # not UTF-8, or not JSON
+        raise PlanError(str(error)) from None
+    return plan
+
+
 def main():
     parser = argparse.ArgumentParser(description="Check a campaign plan and say what each batch waits for.")
     parser.add_argument("file")
     parser.add_argument("--format", choices=("json", "text"), default="json")
     args = parser.parse_args()
     try:
-        with open(args.file, "rb") as handle:
-            raw = handle.read()
-    except (OSError, ValueError) as error:
+        result = preview(read(args.file))
+    except OSError as error:
         print(f"cannot read the plan: {error}", file=sys.stderr)
         return 1
-    try:
-        data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys, parse_constant=bad_number)
-        plan = PLAN(data, "")
-        check_links(plan)
-        result = preview(plan)
-    except (PlanError, ValueError, RecursionError) as error:   # ValueError: not UTF-8, or not JSON
+    except PlanError as error:
         print(f"invalid plan: {error}", file=sys.stderr)
         return 2
     print(as_text(result) if args.format == "text" else json.dumps(result, sort_keys=True, separators=(",", ":")))

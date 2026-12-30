@@ -48,9 +48,23 @@ if ! flock -n 9; then echo "$(ts) SKIP: previous iteration still running" >> "$L
 # Without its playbook the agent would only get "do one iteration", with every permission.
 [ -s "$REPO/.team/orchestrator.md" ] || { echo "$(ts) ERROR: .team/orchestrator.md is missing, nothing started" >> "$LOG"; exit 1; }
 
+# A campaign says what to do, whatever the labels say. It is asked even when nothing seems to wait:
+# this is also what closes a wave and starts the next one.
+BATCHES="$(python3 "$REPO/.team/wave.py" next 2>>"$LOG")"
+case $? in
+	0) CAMPAIGN=1 ;;
+	3) CAMPAIGN=0 ;;
+	*) echo "$(ts) SKIP: the campaign could not be read, see above" >> "$LOG"; exit 1 ;;
+esac
+if [ "$CAMPAIGN" = 1 ]; then
+	[ -z "$FORCE_ISSUE" ] || { python3 "$REPO/.team/wave.py" refund; echo "$(ts) REFUSED #$FORCE_ISSUE: a campaign is active, .team/wave.py stop ends it" >> "$LOG"; echo "a campaign is active: .team/wave.py stop ends it" >&2; exit 1; }
+	python3 "$REPO/.team/wave.py" status 2>&1 | sed "s/^/$(ts) /" >> "$LOG"
+	if [ -z "$BATCHES" ]; then "$REPO/.team/deploy.sh" 2>&1 | sed "s/^/$(ts) /" >> "$LOG"; exit 0; fi
+fi
+
 # Waking a model to hear that there is nothing to do is not free. An issue is waiting if it carries the
 # label, no person has taken it, and no pull request handed to the gate closes it.
-if [ -z "$FORCE_ISSUE" ]; then
+if [ -z "$FORCE_ISSUE" ] && [ "$CAMPAIGN" = 0 ]; then
 	export L_HUMAN="$AUTOTEAM_HUMAN_LABEL" L_PAUSE="$AUTOTEAM_PAUSE_LABEL"   # read by jq, whatever characters they hold
 	GONE='any(.labels[].name | ascii_downcase; . == (env.L_HUMAN | ascii_downcase) or . == (env.L_PAUSE | ascii_downcase))'
 	CLOSES="$(grep -v '^#' "$REPO/.team/closes.jq")"; B="${AUTOTEAM_BASE_BRANCH:-main}"
@@ -89,7 +103,15 @@ PROMPT_FILE=$(mktemp)
 	echo ""
 	echo "## EXECUTE NOW"
 	echo "Run ONE batch iteration of the loop above, then stop. You are the orchestrator."
-	echo "PICK up to K=$AUTOTEAM_K highest-priority, non-conflicting (disjoint file sets) $AUTOTEAM_BACKLOG_LABEL issues."
+	if [ "$CAMPAIGN" = 1 ]; then
+		echo "A CAMPAIGN IS ACTIVE. Do exactly the batches below and no other issue, whatever its labels or priority. Do not PICK."
+		echo "One batch = one doer = ONE pull request, whose body says 'Closes #n' for EVERY issue of the batch. Write the hidden"
+		echo "scenarios, when they are on, for every issue of the batch first. A batch that already has an open pull request without"
+		echo "a gate: label was cut off: finish that one. Batches that would edit the same files: one after the other, not in parallel."
+		printf '%s\n' "$BATCHES"
+	else
+		echo "PICK up to K=$AUTOTEAM_K highest-priority, non-conflicting (disjoint file sets) $AUTOTEAM_BACKLOG_LABEL issues."
+	fi
 	echo "DISPATCH them as PARALLEL subagents via the Agent tool with isolation: worktree (agent"
 	echo "definitions load from .claude/agents/). Then review and hand over each item INDEPENDENTLY:"
 	echo "do not block the batch on the slowest. A pull request labelled gate:requested is handed over:"
@@ -120,6 +142,7 @@ case "$rc" in 124|137) echo "$(ts) TIMEOUT: the run was stopped after ${RUN_TIME
 # strictly on real block signals, and only when claude failed: a report may well talk about quotas.
 if [ "$rc" != 0 ] && grep -qiE 'usage limit reached|usage limit (hit|exceeded)|Claude usage limit|"status":[[:space:]]*"rejected"|rate.?limit.*(exceeded|reached)|quota exceeded' "$RUNOUT"; then
 	echo $(( $(date +%s) + AUTOTEAM_COOLDOWN_SECONDS )) > "$COOLDOWN"
+	[ "$CAMPAIGN" = 0 ] || python3 "$REPO/.team/wave.py" refund 2>>"$LOG"
 	echo "$(ts) COOLDOWN set (+5h): genuine usage-limit BLOCK detected in run output" >> "$LOG"
 fi
 rm -f "$PROMPT_FILE" "$RUNOUT"

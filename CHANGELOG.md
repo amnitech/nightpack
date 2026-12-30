@@ -19,6 +19,14 @@
 - Optional hidden acceptance test (`AUTOTEAM_HOLDOUT=1`, `.team/holdout.sh`). Scenarios are written from the issue before the work and kept outside the repo. A model checks them on the product, without the diff. It catches a change that is correct, tested, approved, and not what was asked.
 - `/dev-workflow spike`: settle a question by building something you throw away. The conditions for "no" are written first.
 
+### Campaigns: a backlog, wave after wave
+
+- New `.team/wave.py`. You give it a plan: waves, each a few batches, each batch the issues of one pull request. The loop does those and nothing else, whatever the labels say.
+- When a wave is merged, the night's tests run on it at once, and the external reviewer checks every criterion of every issue on the finished product. Not met: a correction issue, twice at most, then a person. Met: the next wave starts by itself. What nobody could tell does not stop it, and is the first thing on the morning page.
+- It stops, and says why, when a pull request or an issue waits for a person, when an issue was closed without a merge, or when five tries brought no pull request.
+- `campaign_preview.py` moved from `nightpack/tools/` to `.team/`: `wave.py` checks plans with it.
+- The installer now keeps every private file of the journal out of git.
+
 ### The queue does not wait for the clock
 
 - `gate_runner.sh` goes on to the next pull request as soon as one is done, with the rules on the base branch at that moment. Cron only starts it. Before, it judged one pull request every five minutes at best.

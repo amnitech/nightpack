@@ -85,9 +85,10 @@ elif cmd == ["issue", "create"]:
     state.setdefault("issues", {})[n] = {"state": "OPEN", "title": opt("--title"), "body": sys.stdin.read(), "labels": [args[i + 1] for i, a in enumerate(args) if a == "--label"]}
     save(); print("https://github.com/o/r/issues/" + n)
 elif cmd == ["repo", "view"]:
-    answer({"defaultBranchRef": {"name": state.get("default", "trunk")}})
+    answer({"nameWithOwner": "o/r", "defaultBranchRef": {"name": state.get("default", "trunk")}})
 elif cmd == ["issue", "view"]:
-    answer(dict({"comments": []}, **state["issues"][args[2]]))
+    issue = dict({"comments": [], "state": "OPEN"}, **state["issues"][args[2]])
+    answer(dict(issue, labels=[{"name": l} for l in issue.get("labels", [])]))
 elif cmd[0] == "api":
     n = [a for a in args if a.startswith("repos/")][0].split("/issues/")[1].split("/")[0]
     if state["prs"][n].get("no_events"): sys.exit(1)

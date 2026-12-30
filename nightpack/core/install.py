@@ -39,7 +39,8 @@ CONFIG = ".team/autoteam.config.sh"
 LOCK = ".nightpack.json"
 NOT_COPIED = ("autoteam.config.example.sh", "orchestrator.md.tmpl", "README.md.tmpl")
 IGNORED = (".cooldown", ".*.lock", "PAUSE", ".bootstrap/", "journal/*.log",
-           "journal/approvals/", "journal/tested/", "journal/gates/")
+           "journal/approvals/", "journal/tested/", "journal/gates/", "journal/changes/", "journal/campaign*/",
+           "journal/*.tsv", "journal/night-*", "journal/unproven*", "journal/queue*", "journal/reviewed", "journal/effective*")
 CROSS_CUTTING = ("infra", "docs", "data")   # they span the repo, not one language
 FRONTEND = ("node", "typescript", "javascript")
 

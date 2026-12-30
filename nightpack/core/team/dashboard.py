@@ -66,6 +66,24 @@ def git(team, *args):
     return done.stdout.decode("utf-8", "replace").rstrip("\n")
 
 
+def campaign(team):
+    """Where the campaign is, as wave.py left it. None if there is none."""
+    folder = team / "journal/campaign"
+    if folder.is_symlink():
+        raise ValueError("Linked campaign directory")
+    text = tail(folder / "state.json", 1 << 22)
+    if not text:
+        return None
+    state, plan = json.loads(text), json.loads(tail(folder / "plan.json", 1 << 22))
+    waves = [w["id"] for w in plan["waves"]]
+    return dict(
+        name=plan["campaign"], status=state["status"], why=state["why"][:20], at=state["at"], total=len(waves), number=min(state["wave"] + 1, len(waves)),
+        wave=waves[min(state["wave"], len(waves) - 1)],
+        done=[dict(id=w["id"], at=w["at"], accepted=w["accepted"], corrections=len(w["corrections"]), criteria=len(w["answers"]),
+                   met=sum(a["answer"] == "MET" for a in w["answers"]), open=[a for a in w["answers"] if a["answer"] != "MET"],
+                   merged=sorted(pr for prs in w["merged"].values() for pr, _ in prs)) for w in state["done"][-3:]][::-1])
+
+
 def morning(team):
     """What was merged since the owner last read, split at the last commit that passed a night."""
     journal = team / "journal"
@@ -76,7 +94,7 @@ def morning(team):
     gate = journal / "effective"   # what the gate goes by, written at each of its passes
     known = dict(line.split("=", 1) for line in tail(gate, 1024).split("\n") if "=" in line)
     if not re.fullmatch(r"[0-9a-f]{40,64}", since) or not known.get("base"):
-        return dict(state="not-started")
+        return dict(state="not-started", campaign=campaign(team))
     base = "refs/remotes/origin/" + known["base"]
     nights = []
     for line in tail(journal / "nights.tsv").split("\n")[:-1]:
@@ -108,7 +126,7 @@ def morning(team):
             undo="git revert %s%s" % ("-m 1 " if " " in parents else "", sha)))   # whole: a tag may be named like a short one
     nightly = known.get("nights") == "on"
     through = (good if good in order else None) if nightly else (order[0] if order else None)
-    return dict(state="ok", through=through, nights=nightly, night=nights[-1] if nights else None,
+    return dict(state="ok", campaign=campaign(team), through=through, nights=nightly, night=nights[-1] if nights else None,
                 held=(journal / "night-red").exists(), gate=int(gate.stat().st_mtime), now=int(time.time()), items=items)
 
 
@@ -140,7 +158,7 @@ class Dashboard(BaseHTTPRequestHandler):
             return self.send_error(404)
         try:
             done = review(self.server.team, self.rfile.read(int(size)).decode("ascii", "replace"))
-        except (OSError, ValueError, subprocess.SubprocessError):
+        except (OSError, ValueError, LookupError, TypeError, subprocess.SubprocessError):
             return self.send_error(503)
         self.send_response(204 if done else 409)
         self.send_header("Content-Length", "0")
@@ -155,7 +173,7 @@ class Dashboard(BaseHTTPRequestHandler):
         elif self.path == "/morning":
             try:
                 data = json.dumps(morning(self.server.team)).encode()
-            except (OSError, ValueError, subprocess.SubprocessError):
+            except (OSError, ValueError, LookupError, TypeError, subprocess.SubprocessError):
                 return self.send_error(503)
             mime = "application/json"
         elif self.path == "/status":
