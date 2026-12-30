@@ -83,6 +83,9 @@ has() { case "$(low "$1")" in *",$(low "$2"),"*) return 0 ;; *) return 1 ;; esac
 record() { printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$2" "$3" "$4" >> "$J/gates/$1.tsv"; }   # pr sha result note
 now() { date +%s; }
 did() { [ -z "$WAKE" ] || : > "$WAKE/did"; }   # something moved: look again at once, do not wait for cron
+ci_runs() {  # pr. The same words as in merge_pr.sh. No answer: no
+	[ "$(gh pr view "$1" --json statusCheckRollup --jq 'any(.statusCheckRollup[]?; (.conclusion // "") == "" and ((.state // .status // "") | IN("","PENDING","EXPECTED","QUEUED","IN_PROGRESS","WAITING","REQUESTED")))' 2>/dev/null </dev/null)" = true ]
+}
 queue() {  # the open requests, the next one to judge first: number<TAB>,labels,<TAB>head
 	local list n labels head t first
 	list="$(prs gate:requested)" || return 1
@@ -93,7 +96,9 @@ queue() {  # the open requests, the next one to judge first: number<TAB>,labels,
 		t="$(awk -v n="$n" '$1 == n {print $2}' "$J/queue" 2>/dev/null)"; [ -n "$t" ] || t="$(now)"
 		echo "$n $t" >> "$J/queue.new"
 		# Approved, and only its base moved: the tests alone, then it merges. Later it would only have to be tested again.
+		# Not while CI runs, for a day at most: by the time it may merge, the base can have moved again.
 		first=1; [ ! -e "$J/approvals/$head" ] || first=0
+		[ "$first" = 1 ] || [ $(( $(now) - t )) -ge 86400 ] || ! ci_runs "$n" || continue
 		printf '%s\t%s\t%s\t%s\t%s\n' "$first" "$t" "$n" "$labels" "$head"
 	done <<< "$list" | sort -t$'\t' -k1,1n -k2,2n -k3,3n | cut -f3-
 	mv "$J/queue.new" "$J/queue"
@@ -577,7 +582,8 @@ fix_pass() {
 	local n labels head list until_
 	list="$(prs gate:fixing)" || return 1
 	while IFS=$'\t' read -r n labels head; do   # its fixer was killed: we hold the lock
-		[ -n "$n" ] && set_state "$n" gate:changes-required
+		[ -n "$n" ] || continue
+		if [ "$(last "$n" 2) $(last "$n" 3)" = "$head fixed" ]; then set_state "$n" gate:requested && did; else set_state "$n" gate:changes-required; fi   # it had finished: judge its work
 	done <<< "$list"
 	[ "$FIX_ROUNDS" -gt 0 ] || return 0
 	until_="$(cat "$TEAM/.cooldown" 2>/dev/null || echo 0)"
@@ -585,14 +591,14 @@ fix_pass() {
 	list="$(prs gate:changes-required)" || return 1
 	while IFS=$'\t' read -r n labels head; do
 		[ -n "$n" ] && ! has "$labels" "$HUMAN" && ! has "$labels" "$HOLD" && [ "$(last "$n" 2)" = "$head" ] && [ "$(last "$n" 3)" != fix-failed ] && [ "$(count "$n" "" red)" -le "$FIX_ROUNDS" ] || continue
-		did; fix_one "$n" "$head"; break
+		fix_one "$n" "$head"; break
 	done <<< "$list"
 }
 
 fix_one() {  # pr sha
 	local pr="$1" sha="$2" branch tree="$TREES-fix-$1" note new out log review rc
 	branch="$(gh pr view "$pr" --json headRefName --jq .headRefName)" || return 1
-	give_up() { drop_tree "$tree"; record "$pr" "$sha" fix-failed "$1"; say "#$pr fix failed: $1"; to_person "$pr"; set_state "$pr" gate:changes-required
+	give_up() { drop_tree "$tree"; record "$pr" "$sha" fix-failed "$1"; did; say "#$pr fix failed: $1"; to_person "$pr"; set_state "$pr" gate:changes-required
 		comment "$pr" "### Fix: a person must take this
 
 $1"; }
@@ -602,7 +608,7 @@ $1"; }
 	note="$(awk -F'\t' '$3 == "red" {l = $4} END {print l}' "$J/gates/$pr.tsv")"
 	log="$J/gates/$pr-$(round_of "$pr").log"; review="${log%.log}.review.md"
 	set_state "$pr" gate:fixing || return 1
-	record "$pr" "$sha" fix-start "$note"; say "#$pr fix starts at ${sha:0:12}: $note"
+	record "$pr" "$sha" fix-start "$note"; did; say "#$pr fix starts at ${sha:0:12}: $note"
 	git fetch -q origin "$B" "$branch" && out="$(new_tree "$tree" "$sha")" || { give_up "Could not prepare a worktree: $(head -1 <<< "${out:-git fetch failed}")"; return; }
 	out="${log%.log}.fix.log"
 	( cd "$tree" && timeout -k 60 "${AUTOTEAM_RUN_TIMEOUT:-7200}" env -u CLAUDECODE claude -p "$(cat "$HERE/fix_prompt.md")

@@ -553,6 +553,16 @@ ok "labels refused: the wake ends instead of turning"   "$rc $(got 151) $(grep -
 state '.no_label = []'; drain
 ok "and the next one does them"                         "$(got 151) $(got 152)" "MERGED gate:green MERGED gate:green"
 
+pr 154 src/x4.txt BUG; echo true > "$tmp/fixer"; state '.no_label = ["gate:fixing"]'; drain; rc=$?
+ok "the same when a fixer cannot start"                 "$rc $(got 154) $(grep -c 'cannot label #154' "$tmp/out")" "0 OPEN gate:changes-required 2"
+state '.no_label = []'; close 154
+pr 155 src/x5.txt BUG; echo 'sed -i s/BUG/ok/ src/x5.txt; git commit -qam fix; git push -q origin HEAD:b155' > "$tmp/fixer"; run; edit 155 '.labels = ["gate:fixing"]'; drain
+ok "stopped just after a fix: it is judged, not redone" "$(got 155) $(lines "$tmp/fixes")" "MERGED gate:green 0"
+pr 156 src/x6.txt x '.statusCheckRollup = [{context: "ci", state: "PENDING"}]'; run; git fetch -q; git checkout -q -B else origin/trunk; git commit -q --allow-empty -m elsewhere; git push -q origin else:trunk; git checkout -q trunk; edit 156 '.labels = ["gate:requested"]'; pr 157 src/x7.txt x; drain
+ok "asked again while CI runs: not tested, blocks nobody" "$(got 156) $(greens 156) $(got 157)" "OPEN gate:requested 1 MERGED gate:green"
+edit 156 '.statusCheckRollup = []'; drain
+ok "and tested when CI is done"                         "$(got 156) $(greens 156)" "MERGED gate:green 2"
+
 pr 161 src/y1.txt x; pr 162 src/y2.txt x; config "autoteam_deploy() { echo stop > '$tmp/repo/.team/PAUSE'; }"; drain
 ok "the kill-switch stops it between two"               "$(got 161) $(got 162)" "MERGED gate:green OPEN gate:requested"
 rm .team/PAUSE; config
