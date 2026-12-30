@@ -31,6 +31,46 @@ is "keeps its skill" mine "$(cat .claude/skills/knowledge/SKILL.md)"
 is "keeps its agent" mine "$(cat .claude/agents/code-reviewer.md)"
 is "keeps its settings and adds the hook" "x 2" "$(python3 -c 'import json; d=json.load(open(".claude/settings.json")); print(d["model"], len(d["hooks"]["PostToolUse"]))')"
 
+newrepo mention; mkdir .claude
+echo '{"permissions":{"allow":["Read(./scripts/knowledge/hook_post_edit.sh)"]}}' > .claude/settings.json
+python3 "$KIT/core/install.py" . knowledge >/dev/null 2>&1; is "installs despite a permission naming the hook" 0 $?
+python3 - "$tmp/empty/.claude/settings.json" <<'PYTHON'
+import json, sys
+expected = json.load(open(sys.argv[1]))
+expected["permissions"] = {"allow": ["Read(./scripts/knowledge/hook_post_edit.sh)"]}
+sys.exit(json.load(open(".claude/settings.json")) != expected)
+PYTHON
+is "the permission stays alongside the same hook as a clean install" 0 $?
+
+newrepo hooked; mkdir .claude; cp "$tmp/empty/.claude/settings.json" .claude/
+python3 "$KIT/core/install.py" . knowledge >/dev/null 2>&1; is "accepts a pre-existing edit hook" 0 $?
+is "does not duplicate it on a fresh install" "$(cat "$tmp/empty/.claude/settings.json")" "$(cat .claude/settings.json)"
+
+# name, matcher, command, hook groups expected afterwards
+matcher() {
+	newrepo "$1"; mkdir .claude
+	M="$2" C="$3" python3 -c 'import json, os; print(json.dumps({"hooks": {"PostToolUse": [{"matcher": os.environ["M"], "hooks": [{"type": "command", "command": os.environ["C"]}]}]}}))' > .claude/settings.json
+	python3 "$KIT/core/install.py" . knowledge >/dev/null 2>&1
+	is "$1" "$4" "$(python3 -c 'import json; print(len(json.load(open(".claude/settings.json"))["hooks"]["PostToolUse"]))')"
+}
+ours='bash "$CLAUDE_PROJECT_DIR/scripts/knowledge/hook_post_edit.sh"'
+matcher "the same command after Bash only does not count" Bash "$ours" 2
+matcher "nor after some edits only" "Edit" "$ours" 2
+matcher "after every tool, it does" "*" "$ours" 1
+matcher "whatever the spelling of the variable" "Edit|Write|MultiEdit|NotebookEdit" "${ours/\$CLAUDE_PROJECT_DIR/\${CLAUDE_PROJECT_DIR\}}" 1
+
+for bad in '{"hooks":{"PostToolUse":[{"matcher":"Bash"}]}}' '{"hooks":{"PostToolUse":[{"hooks":{}}]}}' '{"hooks":{"PostToolUse":{}}}' '{"hooks":null}'; do
+	newrepo "bad$((n=${n:-0}+1))"; mkdir .claude; echo "$bad" > .claude/settings.json
+	python3 "$KIT/core/install.py" . knowledge >/dev/null 2>&1; is "malformed hooks are reported" 1 $?
+	is "and left alone" "$bad" "$(cat .claude/settings.json)"
+done
+
+cd "$tmp/empty" || exit 1; cp .claude/settings.json "$tmp/settings"; echo '{}' > .claude/settings.json
+out="$(python3 "$KIT/core/install.py" . knowledge 2>&1)"; is "a removed hook is not an error" 0 $?
+is "it stays removed" '{}' "$(cat .claude/settings.json)"
+has "and the way back is said" 'delete "hook" from .nightpack.json' "$out"
+cp "$tmp/settings" .claude/settings.json
+
 newrepo other; mkdir knowledge .claude; echo hello > knowledge/notes.txt; echo '{ // comment' > .claude/settings.json
 out="$(python3 "$KIT/core/install.py" . knowledge 2>&1)"; is "refuses a knowledge/ that is something else" 1 $?
 is "and leaves it alone" "notes.txt" "$(ls knowledge)"
