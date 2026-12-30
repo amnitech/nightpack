@@ -113,7 +113,7 @@ PROMPT_FILE=$(mktemp)
 	echo "Run ONE batch iteration of the loop above, then stop. You are the orchestrator."
 	if [ "$CAMPAIGN" = 1 ]; then
 		echo "A CAMPAIGN IS ACTIVE. Do exactly the batches below and no other issue, whatever its labels or priority. Do not PICK."
-		echo "One batch = one doer = ONE pull request, whose body says 'Closes #n' for EVERY issue of the batch. Write the hidden"
+		echo "One batch = one doer = ONE pull request, whose body has a line 'Closes #n' for EACH issue of the batch. Write the hidden"
 		echo "scenarios, when they are on, for every issue of the batch first. Where a pull request is named, that work was cut"
 		echo "off: finish it there. Batches that would edit the same files: one after the other, not in parallel."
 		printf '%s\n' "$BATCHES"
@@ -150,7 +150,7 @@ case "$rc" in 124|137) echo "$(ts) TIMEOUT: the run was stopped after ${RUN_TIME
 # strictly on real block signals, and only when claude failed: a report may well talk about quotas.
 if [ "$rc" != 0 ] && grep -qiE 'usage limit reached|usage limit (hit|exceeded)|Claude usage limit|"status":[[:space:]]*"rejected"|rate.?limit.*(exceeded|reached)|quota exceeded' "$RUNOUT"; then
 	echo $(( $(date +%s) + AUTOTEAM_COOLDOWN_SECONDS )) > "$COOLDOWN"
-	[ "$CAMPAIGN" = 0 ] || python3 "$REPO/.team/wave.py" refund 2>>"$LOG"
+	[ "$CAMPAIGN" = 0 ] || python3 "$REPO/.team/wave.py" cut 2>>"$LOG"
 	echo "$(ts) COOLDOWN set (+5h): genuine usage-limit BLOCK detected in run output" >> "$LOG"
 fi
 rm -f "$PROMPT_FILE" "$RUNOUT"

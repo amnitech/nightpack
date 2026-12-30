@@ -50,9 +50,9 @@ is() { jq -r '.status + " " + (.wave | tostring) + " " + (.corrections | length 
 why() { jq -r '.why[]' .team/journal/campaign/state.json | grep -c -- "$1"; }
 opened() {  # number, body, labels: a pull request
 	git fetch -q; git checkout -q -B "b$1" origin/trunk; mkdir -p src; echo "$1" > "src/$1.txt"; git add src; git commit -qm "$1"; git push -q -f origin "b$1"; git checkout -q trunk
-	state ".prs[\"$1\"] = {state: \"OPEN\", isDraft: false, isCrossRepository: false, baseRefName: \"trunk\", headRefName: \"b$1\", labels: $3, body: \"$2\", statusCheckRollup: []}"
+	state ".prs[\"$1\"] = {state: \"OPEN\", isDraft: false, isCrossRepository: false, baseRefName: \"trunk\", headRefName: \"b$1\", labels: $3, body: \"$2\", statusCheckRollup: []}"; links "$1" "$2"
 }
-links() { state ".prs[\"$1\"].closingIssuesReferences = [$(grep -oE '[0-9]+' <<< "$2" | sed 's/.*/{number: &}/' | paste -sd, -)]"; }
+links() { state ".prs[\"$1\"].closingIssuesReferences = [$(grep -oE '[0-9]+' <<< "$2" | sed "s/.*/{number: &, repository: {name: \"${3:-r}\", owner: {login: \"o\"}}}/" | paste -sd, -)]"; }
 lands() {  # number, body: a pull request, merged. Its issues are closed as GitHub would
 	opened "$1" "$2" '[]'; links "$1" "$2"; gh pr merge "$1" --match-head-commit "$(git rev-parse "b$1")"
 	for i in $(grep -oE '[0-9]+' <<< "$2"); do state ".issues[\"$i\"].state = \"CLOSED\""; done
@@ -104,6 +104,9 @@ lands 12 "Closes #1"; ok "half a batch is not a batch" "$(next) $(is)" "batch 1:
 state '.prs["80"] = {state: "MERGED", isDraft: false, isCrossRepository: false, baseRefName: "trunk", headRefName: "b80", labels: [], body: "Closes #2", statusCheckRollup: []}'
 ok "said to be merged, but not in the base: not done" "$(next)" "batch 1: #1 #2"
 state '.prs["80"].mergeCommit = {oid: "'"$(tip)"'"} | .issues["2"].state = "CLOSED"'; ok "its words alone, and an issue closed by hand: not done" "$(next) $(is) $(why 'issue #2 was closed')" " blocked 0 0 1"
+links 80 2 other; ok "nor for the issue 2 of another repository" "$(next) $(is)" " blocked 0 0"
+state '.default = "main" | .issues["2"].state = "OPEN" | .prs["80"].body = "Do not close #2"'; ok "nor \"do not close\", on another branch" "$(next)" "batch 1: #1 #2"
+state 'del(.default)'
 state 'del(.prs["80"]) | .issues["2"].state = "OPEN"'
 lands 13 "fixes #2"; state '.issues["2"].state = "OPEN"'
 ok "it says so, GitHub does not: a person"  "$(next) $(is) $(why 'has not closed it')" " blocked 0 0 1"
@@ -117,6 +120,7 @@ state '.issues["3"].labels = []'; w retry; for _ in 1 2 3 4 5; do next >/dev/nul
 ok "five tries, no pull request: a person"  "$(next) $(is) $(why 'tried 5 times')" " blocked 0 0 1"
 w retry; ok "retry: tried again"            "$(next)" "batch 2: #3"
 for _ in 1 2 3; do next > /dev/null; w refund; done; ok "a wake cut off by a limit does not count" "$(jq '.offered.B' .team/journal/campaign/state.json)" 1
+for _ in 1 2 3 4 5 6 7 8 9 10; do next > /dev/null; w cut; done; ok "not for ever" "$(next) $(is)" " blocked 0 0"; w retry; next >/dev/null
 kept() { jq 'del(.error, .at)' .team/journal/campaign/state.json; }
 before="$(kept)"; ok "GitHub down: nothing changes, and it is said" "$(GH_DOWN=1 next) $([ "$(kept)" = "$before" ]; echo $?) $(jq -r .error .team/journal/campaign/state.json | grep -c 'pr list failed')" "rc 1 0 1"
 echo "$(tip) 900" > .team/journal/night-red; state '.issues["900"] = {state: "OPEN", labels: ["team-auto"]}'
@@ -133,7 +137,7 @@ git push -q -f origin "$(git rev-parse b14~1):trunk"; w stop; for i in 1 2 3 4; 
 plan '.waves[0].batches[0].id = "A\nbatch 9: #87" | .waves[0].batches[1].depends_on = [.waves[0].batches[0].id]'; w start "$tmp/plan.json"
 lands 20 "Closes #1, closes #2"; plan '.waves[0].batches |= reverse'; w stop; for i in 1 2; do state ".issues[\"$i\"].state = \"OPEN\""; done; w start "$tmp/plan.json"; opened 21 "Closes #1, closes #2" '[]'
 ok "the order of the plan does not matter"  "$(next)" "batch 2: #1 #2 (continue pull request #21)"; state '.prs["21"].state = "CLOSED"'; lands 22 "Closes #1, closes #2"; ok "it goes on at once" "$(next)" "batch 1: #3"
-w stop; for i in 1 2 3; do state ".issues[\"$i\"].state = \"OPEN\""; done; plan '.waves[0].batches[1].depends_on = []'; w start "$tmp/plan.json"; opened 23 "Closes #2, closes #3" '[]'; ok "one pull request, one agent" "$(next)" "batch 1: #1 #2 (continue pull request #23)"
+w stop; for i in 1 2 3; do state ".issues[\"$i\"].state = \"OPEN\""; done; plan '.waves[0].batches[1].depends_on = []'; w start "$tmp/plan.json"; opened 23 "Closes #2, closes #3" '[]'; ok "a pull request across two batches: a person" "$(next) $(why '#23 closes more')" " 2"
 state '.prs["23"].state = "CLOSED"'; w stop
 plan '.waves[0].batches[0].id = "A\nbatch 9: #87" | .waves[0].batches[1].depends_on = [.waves[0].batches[0].id]'; w start "$tmp/plan.json"; ok "a name in the plan gives no orders" "$? $(next)" "0 batch 1: #1 #2"
 echo '{' > .team/journal/campaign/state.json; ok "a damaged state stops everything, and says so" "$(next) $(grep -c 'is damaged' "$tmp/out")" "rc 1 1"
@@ -158,6 +162,9 @@ says 3 | answers; echo 'printf "1\t%s\tred\t1\n" "$(git -C "$ORIGIN" rev-parse t
 ok "the night fails while it reads: not passed" "$(next) $(is)" " testing 0 0"; night green
 says 3 | sed 's/C2: MET/C2: NOT MET/' | answers; state '.no_issues = true'; w retry; next >/dev/null
 ok "GitHub refuses the correction: said"    "$(is) $(why 'could not be opened')" "working 0 0 1"; next >/dev/null; next >/dev/null; ok "three times: a person, one review" "$(next) $(is) $(reads)" " blocked 0 0 1"
+says 3 | answers; echo 'jq ".issues[\"1\"] |= (.state = \"OPEN\" | .stateReason = \"REOPENED\")" "$GH_STATE" > "$T/z" && mv "$T/z" "$GH_STATE"' >> "$tmp/answer"; w retry
+ok "an issue is reopened while it reads: done again" "$(next)" "batch 1: #1 #2"; state '.issues["1"] |= (.state = "CLOSED" | .stateReason = "COMPLETED")'
+says 3 | sed 's/C2: MET/C2: NOT MET/; s/- seen/- see @boss/' | answers
 state '.no_issues = false | .issues["800"] = {state: "OPEN", title: "spring, wave W1: correction 1", body: "mine", labels: ["team-auto"]}'
 says 3 | sed 's/C2: MET/C2: NOT MET/; s/- seen/- see @boss/' | answers; w retry
 ok "not met: one correction, handed out"    "$(next) $(is)" "batch 3: #900 working 0 1"

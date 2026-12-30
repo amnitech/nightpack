@@ -18,7 +18,8 @@ Usage: wave.py start <plan.json>   freeze this plan and begin
        wave.py stop                end it. The loop goes back to the backlog label
        wave.py next                for run_orchestrator.sh: move on, and print the batches to do now
        wave.py active              is there one? 0 or 3, nothing else happens
-       wave.py refund              for run_orchestrator.sh: a usage limit cut that wake off, it does not count as a try
+       wave.py refund              for run_orchestrator.sh: that wake started nobody, it does not count as a try
+       wave.py cut                 for run_orchestrator.sh: the usage limit cut it off, that does not count either, five times
 Exit:  0 = done · 1 = could not, nothing changed · 2 = usage or refused · 3 = (next) no campaign is active
 
 The state is in .team/journal/campaign/, which is never committed. It decides nothing about a merge:
@@ -161,8 +162,15 @@ class Campaign:
         closes = "".join(line for line in (HERE / "closes.jq").read_text().splitlines(True) if not line.startswith("#"))
         out = run("gh", "pr", "list", "--state", state, "--base", self.base, "--limit", "500", "--json",
                   "number,isDraft,isCrossRepository,labels,body,closingIssuesReferences,mergeCommit", "--jq",
-                  ".[] | {number, draft: .isDraft, fork: .isCrossRepository, labels: [.labels[].name | ascii_downcase], commit: (.mergeCommit.oid // \"\"), linked: [.closingIssuesReferences[]?.number], closes: (%s)} | tojson" % closes)
+                  ".[] | {number, draft: .isDraft, fork: .isCrossRepository, labels: [.labels[].name | ascii_downcase], commit: (.mergeCommit.oid // \"\"), body, links: .closingIssuesReferences, closes: (%s)} | tojson" % closes)
         found = [json.loads(line) for line in out.split("\n") if line]
+        for pr in found:
+            if self.default():   # GitHub says what it closes, here or in another repository
+                pr["closes"] = [link["number"] for link in pr["links"] or []
+                                if ("%s/%s" % (link["repository"]["owner"]["login"], link["repository"]["name"])).lower() == self.plan["repository"].lower()]
+            elif state == "merged":   # only its own words: a line that begins with them, not "do not close #7"
+                lines = re.findall(r"^(?:[-*] )?((?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):? #[0-9]+.*)$", pr["body"] or "", re.M | re.I)
+                pr["closes"] = [int(n) for line in lines for n in re.findall(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):? #([0-9]+)", line, re.I)]
         if state == "open":
             if len(found) >= 500:
                 raise Stop("500 pull requests are open or more: some would be missed")
@@ -187,8 +195,7 @@ class Campaign:
         why, proof = [], []
         for n in batch["issues"]:
             issue = self.issue(n)
-            # On the default branch GitHub says what a pull request closes. Elsewhere there are only its own words.
-            pr = next((pr for pr in landed if n in pr["linked" if self.default() else "closes"]), None)
+            pr = next((pr for pr in landed if n in pr["closes"]), None)
             again = issue["reopened"] and n not in self.state["reopened"]
             if pr and issue["state"] == "OPEN" and not again and not self.held(issue["labels"]):
                 if not self.default():   # GitHub leaves it open
@@ -204,6 +211,7 @@ class Campaign:
             else:
                 why.append("issue #%d was closed, and no pull request merged since the campaign began closes it" % n)
         if len(proof) == len(batch["issues"]):
+            self.state["reopened"] = [n for n in self.state["reopened"] if n not in batch["issues"]]   # the next time counts
             return "merged", [list(x) for x in sorted({tuple(x) for x in proof})]
         mine = [pr for pr in opened if set(pr["closes"]) & set(batch["issues"])]
         gated = [pr for pr in mine if GATE & set(pr["labels"])]
@@ -215,6 +223,8 @@ class Campaign:
             return "busy", None
         if len(mine) > 1:
             return "person", ["several pull requests are open for batch %s: %s" % (batch["id"], ", ".join("#%d" % pr["number"] for pr in mine))]
+        if mine and not set(mine[0]["closes"]) <= set(batch["issues"]):
+            return "person", ["#%d closes more than batch %s: nobody here continues it" % (mine[0]["number"], batch["id"])]
         if self.state["offered"].get(batch["id"], 0) >= OFFERS:
             return "person", ["batch %s was tried %d times and no pull request reached the gate" % (batch["id"], OFFERS)]
         return "todo", mine[0]["number"] if mine else None
@@ -283,8 +293,6 @@ class Campaign:
                     busy += 1
                 elif waits:
                     later.append("batch %s waits for %s" % (batch["id"], ", ".join(waits)))
-                elif detail and any(detail == pr for _, pr, _ in todo):
-                    busy += 1   # one pull request, one agent: it comes back if this one is not settled with it
                 else:
                     todo.append((batch, detail, "batch %d" % number))
             most = int(self.cfg["K"]) if self.cfg["K"].isdigit() and int(self.cfg["K"]) else 3
@@ -328,7 +336,8 @@ class Campaign:
                 if seen["tries"] >= TRIES:
                     self.stuck(spent)
                 return False
-        if self.tip() != tip or not self.proven(tip):   # it took a while: what was reviewed is not what is there now
+        issues = [n for batch in self.batches() for n in batch["issues"]]
+        if self.tip() != tip or not self.proven(tip) or any(self.issue(n)["state"] == "OPEN" for n in issues):   # it took a while: something changed
             return True
         answers = seen["answers"]
         bad = [a for a in answers if a["answer"] == "NOT MET"]
@@ -360,7 +369,7 @@ class Campaign:
         self.state["done"].append(dict(
             id=self.wave["id"], baseline=self.state["baseline"], end=tip, at=int(time.time()), accepted=accepted,
             corrections=self.state["corrections"], merged=self.state["merged"], answers=(seen.get("answers") or []) if seen.get("commit") == tip else []))
-        self.state.update(wave=self.state["wave"] + 1, baseline=tip, merged={}, offered={}, last=[], corrections=[], limit=ROUNDS, review={}, stuck=[], pending=None)
+        self.state.update(wave=self.state["wave"] + 1, baseline=tip, merged={}, offered={}, cuts={}, last=[], corrections=[], limit=ROUNDS, review={}, stuck=[], pending=None)
         self.save("finished" if self.state["wave"] >= len(self.plan["waves"]) else "working")
 
     def criteria(self):
@@ -417,8 +426,10 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
         # Opened, and stopped before writing its number down?
         out = run("gh", "issue", "list", "--state", "all", "--limit", "500", "--json", "number,body", "--jq", ".[] | [.number, .body] | tojson")
         found = [n for n, text in (json.loads(line) for line in out.split("\n") if line) if mark in (text or "")]
+        if len(found) > 1:   # anybody can copy it
+            raise Stop("issues %s carry the same mark" % ", ".join("#%d" % n for n in found))
         if found:
-            return min(found)   # the first: anybody can copy the mark afterwards
+            return found[0]
         lines = ["- %s%s\n  What the reviewer found: %s" % ("#%d: " % a["issue"] if a["issue"] else "", a["text"], a["reason"]) for a in bad]
         body = ("Everything planned in this wave is merged, and the night run passes. Read as a whole, at `%s`, it does not do all that was asked.\n\n"
                 "## Acceptance criteria\n%s\n\nCheck each finding first: the reviewer read the product, it did not run it. "
@@ -477,13 +488,14 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
             reopened += [n] if issue["reopened"] else []
             if issue["state"] != "OPEN" or self.held(issue["labels"]):
                 raise Refused("issue #%d is %s" % (n, "closed" if issue["state"] != "OPEN" else "labelled " + self.held(issue["labels"])))
+        self.plan = plan
         for pr in self.pull_requests("open"):
             if set(pr["closes"]) & set(members):
                 raise Refused("#%d is open and closes an issue of the plan: merge it and take the issue out, or close it" % pr["number"])
         self.archive()
         self.plan = plan
         self.write("plan.json", plan)
-        self.state = dict(version=1, reopened=reopened, wave=0, begin=tip, baseline=tip, status="working", why=[], merged={}, offered={}, last=[], corrections=[], limit=ROUNDS, review={}, stuck=[], pending=None, done=[])
+        self.state = dict(version=1, reopened=reopened, wave=0, begin=tip, baseline=tip, status="working", why=[], merged={}, offered={}, cuts={}, last=[], corrections=[], limit=ROUNDS, review={}, stuck=[], pending=None, done=[])
         self.save()
 
     def archive(self):
@@ -509,7 +521,7 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
 
 
 def main(args):
-    if not args or args[0] not in ("start", "status", "retry", "accept", "stop", "next", "active", "refund") or len(args) != (2 if args[0] == "start" else 1):
+    if not args or args[0] not in ("start", "status", "retry", "accept", "stop", "next", "active", "refund", "cut") or len(args) != (2 if args[0] == "start" else 1):
         print(__doc__.split("\n\n")[2], file=sys.stderr)
         return 2
     command = args[0]
@@ -544,10 +556,15 @@ def main(args):
     elif command == "retry":
         if campaign.state["status"] == "finished":
             raise Refused("it is finished")
-        campaign.state.update(offered={}, review={}, stuck=[], limit=len(campaign.state["corrections"]) + ROUNDS)
+        campaign.state.update(offered={}, cuts={}, review={}, stuck=[], limit=len(campaign.state["corrections"]) + ROUNDS)
         campaign.save("working")
-    elif command == "refund":
+    elif command in ("refund", "cut"):
+        cuts = campaign.state["cuts"]
         for name in campaign.state["last"]:
+            if command == "cut":
+                cuts[name] = cuts.get(name, 0) + 1
+                if cuts[name] > OFFERS:   # it costs, and it never ends
+                    continue
             campaign.state["offered"][name] = max(0, campaign.state["offered"].get(name, 0) - 1)
         campaign.state["last"] = []
         campaign.save()
