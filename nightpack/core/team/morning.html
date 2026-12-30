@@ -60,6 +60,8 @@ function say(page,passed,waiting){
   if(!night) return verdict('','No night has run yet','Nothing below has been through one.');
   if(night.result==='running') return verdict('','The night run is not finished',
     'It started '+when(night.time)+'. Nothing is merged or deployed until it answers.');
+  if(night.result==='green'&&page.held) return verdict('','The night passed, and something was pushed while it ran',
+    'It is run again on what is there now. Nothing is merged or deployed until it answers.');
   if(night.result==='red'||page.held) return verdict('bad','The night run failed',
     when(night.time)+'. Merging and deploying have stopped. Only a repair that passes the night’s tests can go in.',
     passed.length?merged+' below had passed an earlier night.':'');
@@ -77,7 +79,7 @@ function change(item){
   const box=node('article','');
   box.append(node('h3',item.title||item.subject));
   if(item.careful.length) box.append(node('p','Sensitive: '+item.careful.map(why=>why.replace(/^sensitive path: /,'')).join(' · '),'careful'));
-  if(item.described && !item.gated) box.append(node('p','Nothing shows that the gate tested this as it was merged. It may have been merged by hand, or on a base that had just moved.','careful'));
+  if(!item.gated) box.append(node('p','Nothing shows that the gate tested this as it was merged. It may have been merged by hand, or on a base that had just moved.','careful'));
   if(!item.title) box.append(node('p','No plain description yet. The title above is the author’s own.'));
   for(const [key,label] of Object.entries(names)){
     const text=item.parts[key];
@@ -92,7 +94,7 @@ function change(item){
   const undo=node('p','To undo: ');
   undo.append(node('code',item.undo));
   const source=node('p','');
-  source.append(node('code',(item.pr?'#'+item.pr+' · ':'without a pull request · ')+item.sha.slice(0,12)+' · '+item.author+' · '+new Date(item.time*1000).toLocaleString()));
+  source.append(node('code',(item.pr?'#'+item.pr+' · ':'no pull request found · ')+item.sha.slice(0,12)+' · '+item.author+' · '+new Date(item.time*1000).toLocaleString()));
   more.append(undo,source);
   box.append(more);
   return box;

@@ -63,7 +63,7 @@ def git(team, *args):
     done = subprocess.run(["git", "-C", str(team.parent), *args], capture_output=True, timeout=20)
     if done.returncode:
         raise ValueError("git " + args[0] + " failed")
-    return done.stdout.decode("utf-8", "replace").strip()
+    return done.stdout.decode("utf-8", "replace").rstrip("\n")
 
 
 def morning(team):
@@ -94,8 +94,9 @@ def morning(team):
         cut = len(order)
     items = []
     for n, (sha, parents, stamp, author, subject) in enumerate(rows):
-        pr = re.match(r"Merge pull request #([0-9]+) ", subject) or re.search(r"\(#([0-9]+)\)$", subject)
         lane = tail(changes / (sha + ".lane"), 8192)
+        gate_says = tail(changes / (sha + ".gate"), 64).strip()   # written by merge_pr.sh, for a merge that is what was tested
+        pr = re.search(r"^PR=([0-9]+)$", lane + "\nPR=" + gate_says, re.M)   # not from the subject: anybody can write "(#7)"
         text = tail(changes / (sha + ".md"), 16384)
         parts = dict((k.rstrip("."), v.strip()) for k, v in
                      re.findall(r"^\*\*([^*\n]+)\*\*[ \t]*(.*?)(?=^\*\*|\Z)", text, re.M | re.S))
@@ -103,7 +104,7 @@ def morning(team):
             sha=sha, pr=pr and pr.group(1), time=int(stamp), subject=subject[:300], author=author[:100],
             title=text.split("\n", 1)[0].lstrip("# ")[:300] if text else "", parts=parts,
             careful=re.findall(r"^WHY=(.*)$", lane, re.M)[:5] if re.search(r"^LANE=2$", lane, re.M) else [],
-            gated=bool(re.search(r"^GATE=passed$", lane, re.M)), described=bool(lane), passed=n >= cut,
+            gated=bool(gate_says), passed=n >= cut,
             undo="git revert %s%s" % ("-m 1 " if " " in parents else "", sha)))   # whole: a tag may be named like a short one
     nightly = known.get("nights") == "on"
     through = (good if good in order else None) if nightly else (order[0] if order else None)

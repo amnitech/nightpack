@@ -102,4 +102,6 @@ if [ "$UNDER" != "$ON" ]; then
 	echo "MERGED PR #$PR at $SHA, but on ${UNDER:-an unknown commit}, and it was tested on $ON"; exit 9
 fi
 [ "$mine" = 0 ] || rm -f "$MARK"
+# The proof of this very merge, for the morning page: what is on the base now is what was tested.
+mkdir -p "$TEAM/journal/changes" && echo "$PR" > "$TEAM/journal/changes/${AFTER#* }.gate" || echo "WARNING: could not record the merge" >&2
 echo "MERGED PR #$PR at $SHA"

@@ -109,13 +109,14 @@ with tempfile.TemporaryDirectory() as root:
     assert [i["passed"] for i in morning(team)["items"]] == [False] * 3 and not review(team, two), "nothing passed yet"
     night("green", two)
     page = morning(team)
-    assert [(i["sha"], i["pr"], i["passed"]) for i in page["items"]] == [(three, None, False), (two, "8", True), (one, "7", True)]
+    assert [(i["sha"], i["pr"], i["passed"]) for i in page["items"]] == [(three, None, False), (two, None, True), (one, None, True)], "a subject is not a proof"
     assert page["items"][1]["undo"] == "git revert -m 1 " + two and page["items"][2]["undo"] == "git revert " + one
-    (journal / "changes" / (one + ".lane")).write_text("LANE=2\nWHY=sensitive path: a\nGATE=passed\n")
+    (journal / "changes" / (one + ".lane")).write_text("LANE=2\nWHY=sensitive path: a\nPR=7\n")
+    (journal / "changes" / (two + ".gate")).write_text("8\n")
     (journal / "changes" / (one + ".md")).write_text("### Smaller limit\n\n**What changed.** a **b** c\nmore\n\n**What is missing.** Nothing found\n")
     first = morning(team)["items"][2]
     assert first["title"] == "Smaller limit" and first["careful"] == ["sensitive path: a"]
-    assert first["gated"] and not morning(team)["items"][1]["gated"]
+    assert [(i["pr"], i["gated"]) for i in morning(team)["items"]] == [(None, False), ("8", True), ("7", False)]
     assert first["parts"] == {"What changed": "a **b** c\nmore", "What is missing": "Nothing found"}, first["parts"]
     night("running", three); night("red", three); (journal / "night-red").write_text(three)
     page = morning(team)
@@ -137,6 +138,8 @@ with tempfile.TemporaryDirectory() as root:
     effective.write_text("base=trunk\nnights=\n")
     page = morning(team)
     assert not page["nights"] and page["through"] == three and review(team, three) and morning(team)["items"] == []
+    git("commit", "-q", "--allow-empty", "--allow-empty-message", "-m", ""); git("update-ref", "refs/remotes/origin/trunk", "HEAD")
+    assert [i["subject"] for i in morning(team)["items"]] == [""], "a commit without a message"
     (journal / "reviewed").write_text("--all")
     assert morning(team) == {"state": "not-started"}
 print("DASHBOARD PASS")

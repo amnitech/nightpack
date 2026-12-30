@@ -53,9 +53,9 @@ fi
 unset GATE_FROM_BASE
 
 case "${1:-}" in
-	"")     ensure_labels; ( morning_start ); ( gate_pass ); ( fix_pass ); ( packet_pass ); ( morning_pass ) ;;   # subshells: leaving one always frees its lock
+	"")     ensure_labels; morning_start || { say "cannot start the morning page, nothing done"; exit 1; }; ( gate_pass ); ( fix_pass ); ( packet_pass ); ( morning_pass ) ;;   # subshells: leaving one always frees its lock
 	--once) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "usage: gate_runner.sh --once <pr>" >&2; exit 2; }
-	        ensure_labels
+	        ensure_labels; morning_start || { say "cannot start the morning page, nothing done"; exit 1; }
 	        exec 8>"$TEAM/.gate.lock"; flock -n 8 || { say "a gate is already running, try again later"; exit 1; }
 	        gate_one "$2"; rc=$?; prove_base; exit "$rc" ;;
 	*)      echo "usage: gate_runner.sh [--once <pr> | --status | --times]" >&2; exit 2 ;;
@@ -674,15 +674,12 @@ morning_pass() {
 change_one() {  # commit, file without its extension
 	local c="$1" f="$2" tree="$TREES-change" pr issue="" page rc missing="" head log=/dev/null
 	pr="$(git log -1 --format=%s "$c" | sed -nE 's/^Merge pull request #([0-9]+) .*/\1/p; s/.*\(#([0-9]+)\)$/\1/p')"
-	# Anybody can write "(#7)" in a commit. GitHub says which commit #7 became.
-	[ -z "$pr" ] || head="$(gh pr view "$pr" --json mergeCommit --jq '.mergeCommit.oid // "-"')" || return
-	[ "${head:-}" = "$c" ] || pr=""
-	"$HERE/lane.sh" "$c^1" "$c" > "$f.lane" 2>/dev/null
-	# Its tests count only if the gate merged it, and on the base it was tested on.
-	head="$(awk -F'\t' '$3 == "merged" {s = $2} END {print s}' "$J/gates/${pr:-none}.tsv" 2>/dev/null)"
-	if [ -n "$head" ] && [ "$(cat "$J/tested/$head" 2>/dev/null)" = "$(git rev-parse "$c^1")" ]; then
-		log="$J/gates/$pr-$(round_of "$pr").log"; echo "GATE=passed" >> "$f.lane"
+	if [ -s "$f.gate" ]; then pr="$(cat "$f.gate")"; log="$J/gates/$pr-$(round_of "$pr").log"   # merge_pr.sh wrote it
+	elif [ -n "$pr" ]; then   # anybody can write "(#7)" in a commit: GitHub says which commit #7 became
+		head="$(gh pr view "$pr" --json mergeCommit --jq '.mergeCommit.oid // "-"')" || gh repo view --json defaultBranchRef >/dev/null || return   # GitHub is down: later
+		[ "$head" = "$c" ] || pr=""
 	fi
+	"$HERE/lane.sh" "$c^1" "$c" > "$f.lane" 2>/dev/null; [ -z "$pr" ] || echo "PR=$pr" >> "$f.lane"
 	say "describing ${c:0:12}${pr:+ (#$pr)} for the morning"
 	new_tree "$tree" "$c" >/dev/null || return
 	[ -z "$pr" ] || issue="$("$HERE/holdout.sh" issues "$pr" | cut -s -d' ' -f2)"
