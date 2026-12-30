@@ -106,6 +106,7 @@ ok "said to be merged, but not in the base: not done" "$(next)" "batch 1: #1 #2"
 state '.prs["80"].mergeCommit = {oid: "'"$(tip)"'"} | .issues["2"].state = "CLOSED"'; ok "its words alone, and an issue closed by hand: not done" "$(next) $(is) $(why 'issue #2 was closed')" " blocked 0 0 1"
 links 80 2 other; ok "nor for the issue 2 of another repository" "$(next) $(is)" " blocked 0 0"
 state '.default = "main" | .issues["2"].state = "OPEN" | .prs["80"].body = "Do not close #2"'; ok "nor \"do not close\", on another branch" "$(next)" "batch 1: #1 #2"
+state '.prs["80"].body = "Closes #5, do not close #2"'; ok "nor in the middle of a line" "$(next)" "batch 1: #1 #2"
 state 'del(.default)'
 state 'del(.prs["80"]) | .issues["2"].state = "OPEN"'
 lands 13 "fixes #2"; state '.issues["2"].state = "OPEN"'

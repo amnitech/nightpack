@@ -168,9 +168,10 @@ class Campaign:
             if self.default():   # GitHub says what it closes, here or in another repository
                 pr["closes"] = [link["number"] for link in pr["links"] or []
                                 if ("%s/%s" % (link["repository"]["owner"]["login"], link["repository"]["name"])).lower() == self.plan["repository"].lower()]
-            elif state == "merged":   # only its own words: a line that begins with them, not "do not close #7"
-                lines = re.findall(r"^(?:[-*] )?((?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):? #[0-9]+.*)$", pr["body"] or "", re.M | re.I)
-                pr["closes"] = [int(n) for line in lines for n in re.findall(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):? #([0-9]+)", line, re.I)]
+            elif state == "merged":   # only its own words: a line that says this and nothing else, not "do not close #7"
+                says = r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):? #[0-9]+"
+                lines = re.findall(r"^(?:[-*] )?(%s(?:(?:, | and |, and )%s)*)\.?[ \r]*$" % (says, says), pr["body"] or "", re.M | re.I)
+                pr["closes"] = [int(n) for line in lines for n in re.findall("#([0-9]+)", line)]
         if state == "open":
             if len(found) >= 500:
                 raise Stop("500 pull requests are open or more: some would be missed")
@@ -208,10 +209,10 @@ class Campaign:
                     why.append("issue #%d carries the label %s" % (n, self.held(issue["labels"])))
             elif pr:
                 proof.append([pr["number"], pr["commit"]])
+                self.state["reopened"] = [x for x in self.state["reopened"] if x != n]   # the next time counts
             else:
                 why.append("issue #%d was closed, and no pull request merged since the campaign began closes it" % n)
         if len(proof) == len(batch["issues"]):
-            self.state["reopened"] = [n for n in self.state["reopened"] if n not in batch["issues"]]   # the next time counts
             return "merged", [list(x) for x in sorted({tuple(x) for x in proof})]
         mine = [pr for pr in opened if set(pr["closes"]) & set(batch["issues"])]
         gated = [pr for pr in mine if GATE & set(pr["labels"])]
