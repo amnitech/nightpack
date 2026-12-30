@@ -9,7 +9,7 @@ the repo. Look for what would hurt the owner:
 - what the owner said must never happen, and still could;
 - a simpler plan that gives the same result.
 
-No style, no wishes. An empty list is an honest answer. `open` stays true until the step it concerns was done again, or the owner decided.
+No style, no wishes. You cannot write files: answer with the object below. An empty list is an honest answer. `open` stays true until the step it concerns was done again, or the owner decided.
 
 ```json
 {"by": "<your model>", "read": "<what you opened>", "plan": "<sha256 of plan.json>", "holes": [{"what": "…", "answer": "…", "open": true}]}

@@ -36,13 +36,16 @@ arm; ok "the example config is refused"                   "$?" 1
 grep -q 'checks nothing' "$tmp/out"; ok "because its validation is a placeholder" "$?" 0
 grep -q 'is not on main' "$tmp/out"; ok "and because the gate is not committed"   "$?" 0
 sed -i 's|^AUTOTEAM_VALIDATE_CMD=.*|AUTOTEAM_VALIDATE_CMD="make ci"|' .team/autoteam.config.sh
-git add .team; git commit -qm team; git push -q origin main
+( cd .team && ls | jq -R . | jq -s '{files: (map({(".team/" + .): ""}) | add)}' ) > .nightpack.json
+git add .team .nightpack.json; git commit -qm team; git push -q origin main
 touch "$tmp/signed-out"; arm; ok "signed out of GitHub: refused" "$?" 1; rm "$tmp/signed-out"
 sed -i 's|=reviewer|=missing-reviewer|' .team/autoteam.config.sh; arm; ok "no reviewer installed: refused" "$?" 1; grep -q "cron will not find" "$tmp/out"; ok "and it says where cron looks" "$?" 0; git checkout -q .team
 ok "nothing was touched by a refusal"                     "$(ls "$tmp/cron" "$tmp/labels" 2>/dev/null | wc -l | tr -d ' ')" 0
 
 arm; ok "nobody tried it: refused"                        "$? $(grep -c 'nothing shows that the loop works here' "$tmp/out")" "1 1"
 python3 "$KIT/test/lib/ready.py" . > "$tmp/out" 2>&1 || ok "ready.py" 1 0
+printf '#0 * * * * %q\n#*/15 * * * * %q >> x\n' "$PWD/.team/run_orchestrator.sh" "$PWD/.team/run_sentinel.sh" > "$tmp/cron"; mv .team/.bootstrap "$tmp/kept"; arm; ok "a line commented out is not a loop that runs" "$? $(grep -c 'nothing shows' "$tmp/out")" "1 1"
+printf '0 * * * * "%s"\n' "$PWD/.team/run_orchestrator.sh" > "$tmp/cron"; arm --print; ok "one that ends at its name is" "$? $(grep -c 'gate_runner.sh >>' "$tmp/out")" "0 1"; rm "$tmp/cron"; mv "$tmp/kept" .team/.bootstrap
 arm --print; ok "--print passes"                          "$?" 0
 ok "and changes nothing"                                  "$(ls "$tmp/cron" "$tmp/labels" 2>/dev/null | wc -l | tr -d ' ')" 0
 printf '# mine\n0 2 * * * /usr/bin/backup.sh\n0 * * * * /srv/other/.team/run_orchestrator.sh >> /x 2>&1\n' > "$tmp/cron"; cp "$tmp/cron" "$tmp/before"

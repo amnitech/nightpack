@@ -40,27 +40,35 @@ to survey-ways; edit survey-code 'd["claims"][0].update(status="unknown")'; s do
 sha() { sha256sum "$B/$1.json" | cut -d' ' -f1; }; cp "$KIT/test/fixtures/example-findings.json" "$B/findings.json"; echo "{\"findings\": \"$(sha findings)\", \"contradictions\": [], \"unknown\": []}" > "$B/picture.json"
 no "what a reader does not know is not lost on the way" 'code/parts' done picture
 to picture; s back proof x; echo '{"made_by": "me"}' > "$B/proof.json"; no "a proof written by hand" 'prove.py writes this file' done proof
-to proof; echo changed > "$B/proof.log"; no "or whose output changed" 'gone or changed' done proof
-to plan; for c in "a fast setup that merges|d[\"merging\"] = \"1\"|further than what the owner" "no promise|d[\"promises\"] = []|promises: at least 1" "no example and no reason|del d[\"few_examples\"]|five real issues"; do
+to proof; echo changed > "$B/proof.log"; s next; ok "nor holds one whose output changed" "$(said '^proof')" 1; touch "$B/proof.json"; no "or can be closed again" 'gone or changed' done proof
+to proof; s back proof "again"; no "sent back, the same old file does not close it" 'do it again' done proof
+to proof; edit proof 'd["runs"] = d["runs"][:3]'; no "proven, and not all of it was tried" 'was not tried: earlier, repaired' done proof
+to plan; for c in "a merge above the ceiling|d[\"merging\"] = \"1\"|further than what the owner" "no promise|d[\"promises\"] = []|promises: at least 1" "no pause to try|d[\"promises\"] = [p for p in d[\"promises\"] if p[\"id\"] != \"pause\"]|.pause. is missing" "no example and no reason|del d[\"few_examples\"]|five real issues"; do
 	IFS='|' read -r name how why <<< "$c"; to plan; edit plan "$how"; no "a plan with $name" "$why" done plan; done
 to proof; edit intent 'd["never"] = [{"what": "touch the live database"}]'; s done intent; s next; ok "the owner adds something: all of it is done again" "$(said '^survey-')" 4
 to plan; cp "$B/plan.json" "$tmp/p"; edit proof 'd["verdict"] = "not proven"; d["why"] = ["red"]'; s done proof; no "checks that prove nothing: no loop" 'loop must be tests-first' done plan
 edit plan 'd["loop"] = "tests-first"'; s done plan; ok "but a campaign that adds tests" "$?" 0
-edit proof 'd["verdict"] = "proven"; d["probes"] = [{"noticed": False, "file": "pay.py", "why": "still passes"}]'; s done proof; no "a hole the proof found is in the plan" 'pay.py is missing' done plan
+edit proof 'd["verdict"] = "proven"; d["probes"] = [{"noticed": True, "file": "app.py"}, {"noticed": False, "file": "pay.py", "why": "still passes"}]'; s done proof; no "a hole the proof found is in the plan" 'pay.py is missing' done plan
 to intent; edit intent 'd["never"] = [{"what": "live db"}]; d["mode"] = "thorough"; d["ceiling"] = "1"'; s done intent
-for f in survey-code survey-tests survey-machines survey-ways picture proof; do s done $f; done
+for f in survey-code survey-tests survey-machines survey-ways picture proof; do touch "$B/$f.json"; s done $f; done
 edit plan 'd["loop"] = "on"; d["rules"] = [{"what": "x", "strength": "told", "how": "x", "never": "live db"}]; d["uncovered"] = [{"what": "pay.py", "would_cover": "x"}]'; no "what must never happen, only written down" 'telling an agent is not enough' done plan
-edit plan 'd["rules"][0]["strength"] = "blocked"; d["merging"] = "1"'; s done plan; ok "blocked by a hook: fine" "$?" 0
+edit plan 'd["rules"][0]["strength"] = "blocked"'; s done plan; ok "blocked by a hook: fine" "$?" 0
+edit plan 'd["merging"] = "1"'; no "this setup opens no automatic merging, thorough or not" 'merges none' done plan
 to plan; echo '{"by": "m", "read": "x", "plan": "old", "holes": []}' > "$B/attack.json"; no "an attack on another plan" 'another version' done attack
 echo "{\"by\": \"m\", \"read\": \"x\", \"plan\": \"$(sha plan)\", \"holes\": [{\"what\": \"a hole\", \"answer\": \"\", \"open\": true}]}" > "$B/attack.json"; no "a hole without an answer" 'answer missing' done attack
 edit attack 'd["holes"][0]["answer"] = "later"'; no "a hole left open" 'still open' done attack
-to attack; no "no agent approves" 'only the owner' done approval; to approval; edit plan 'd["cost"] = "more"'; s status; ok "the plan moves after the yes: no yes any more" "$(grep -c 'to do again' "$tmp/out") $(said 'approval .*to do again')" "3 1"
-mkdir -p .team; printf 'AUTOTEAM_AUTOMERGE="0"\n' > .team/autoteam.config.sh; to build; echo 'AUTOTEAM_AUTOMERGE="1"' > .team/autoteam.config.sh; edit build "d['config'] = '$(sha256sum .team/autoteam.config.sh | cut -d' ' -f1)'"; no "the config merges more than the plan" 'the plan says 0' done build
+to attack; no "no agent approves" 'only the owner' done approval; no "maybe is not yes" 'only a yes' approve maybe later; to approval; edit plan 'd["cost"] = "more"'; s status; ok "the plan moves after the yes: no yes any more" "$(grep -c 'to do again' "$tmp/out") $(said 'approval .*to do again')" "3 1"
+cp "$KIT/core/team/lane.sh" .team/; echo '{"files": {".team/lane.sh": ""}}' > .nightpack.json; printf 'AUTOTEAM_AUTOMERGE="0"\n' > .team/autoteam.config.sh; to build; echo 'AUTOTEAM_AUTOMERGE="1"' > .team/autoteam.config.sh; edit build "d['config'] = '$(sha256sum .team/autoteam.config.sh | cut -d' ' -f1)'"; no "the config merges more than the plan" "was planned" done build
+printf 'AUTOTEAM_AUTOMERGE="0"\n' > .team/autoteam.config.sh; to build; printf 'AUTOTEAM_AUTOMERGE="0"\nAUTOTEAM_VALIDATE_CMD="make lint"\n' > .team/autoteam.config.sh; edit build "d['config'] = '$(sha256sum .team/autoteam.config.sh | cut -d' ' -f1)'"; no "the gate runs something else than what was proven" "was proven" done build
 printf 'AUTOTEAM_AUTOMERGE="0"\n' > .team/autoteam.config.sh; to verify; edit verify 'd["promises"][0]["result"] = "it should"'; no "a promise that should hold" 'does not hold' done verify
 edit verify 'd["promises"] = []'; no "a promise nobody tried" 'promises: at least 1' done verify; no "not finished: not ready" 'verify' ready
-to verify; s ready; ok "all of it: ready, and how far" "$? $(cat "$tmp/out")" "0 ready: merging=0 loop=on mode=fast"
+to verify; : > "$B/verify/pause.txt"; s next; ok "a proof that is emptied afterwards" "$(said '^verify')" 1; touch "$B/verify.json"; no "is no proof" 'with the output' done verify
+to verify; git add -A; git commit -qm built; s ready; ok "all of it: ready, and how far" "$? $(cat "$tmp/out")" "0 ready: merging=0 loop=on mode=fast"
+echo y > app.py; git commit -qam "the product goes on"; s ready; ok "the product changed: still ready" "$?" 0
+mkdir -p .github/workflows; echo x > .github/workflows/ci.yml; git add .; git commit -qm ci; no "what checks it changed: not any more" 'ci.yml): steps.py back proof' ready; git revert --no-edit HEAD > /dev/null
 echo '# mine' >> .team/autoteam.config.sh; no "the config was edited since" 'as it is now' ready
-to verify; for _ in 1 2 3 4; do s back verify "they disagree"; to verify; done; s back verify "still"; s next; ok "sent back for ever: a person" "$? $(said 'ask the owner')" "3 1"
+to verify; for _ in 1 2 3 4; do s back verify "they disagree"; to verify; done; s next; s back verify "still"; s next; ok "sent back for ever: a person" "$? $(said 'ask the owner')" "3 1"
+to intent; echo '{"claims": 3, "probes": 4}' > "$B/survey-code.json"; no "a file that holds something else" 'claims' done survey-code
 echo '{' > "$B/run.json"; no "a damaged state" 'is damaged' next
 }
 
@@ -82,16 +90,26 @@ p() { python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(eval
 make good 'bash t.sh'; prove; ok "good checks: proven"   "$? $(p 'd["verdict"], d["earlier"], [x["noticed"] for x in d["probes"]]')" "0 ('proven', True, [True, False])"
 ok "the line no test sees is named"                  "$(said 'not covered: half.sh')" 1
 ok "nothing is left behind, in the repo or beside it" "$(git status --porcelain | wc -l | tr -d ' ') $(git worktree list | wc -l | tr -d ' ') $(git log --all --oneline | wc -l | tr -d ' ') $(ls -d ../wt-* 2>/dev/null | wc -l | tr -d ' ')" "0 1 2 0"
-ok "every run left its output"                       "$(ls $B/proof | paste -sd' ' -)" "base-1.log base-2.log earlier.log probe-1-broken.log probe-1-ok.log probe-2-broken.log probe-2-ok.log reviewer.log"
+ok "and it can be closed as it is"                    "$(python3 - "$KIT" "$PWD" <<'P'
+import sys; sys.path.insert(0, sys.argv[1] + "/core"); import steps
+print(len(steps.Setup(sys.argv[2]).check_proof(steps.Setup(sys.argv[2]).read("proof"))))
+P
+)" 6
+ok "every run left its output"                       "$(ls $B/proof | paste -sd' ' -)" "base-1.log base-2.log earlier.log probes.log repaired.log reviewer.log reviewer.log.err"
 prove --times 3; ok "three times when asked"         "$(p '[r["name"] for r in d["runs"]].count("base-3")')" 1
 make noisy "n=\$(cat $tmp/count 2>/dev/null || echo 0); echo \$((n+1)) > $tmp/count; [ \$n != 1 ] || { echo 'FAIL sometimes 12ms'; exit 1; }"; prove; ok "not the same answer twice" "$? $(said 'same answer twice: FAIL sometimes')" "1 1"
 make red 'bash t.sh; echo "FAIL old one"; exit 1'; prove; ok "red as it is: not proven" "$? $(said 'fail on origin/main as it is: FAIL old one')" "1 1"
-make last 'git diff --name-only HEAD~1 | grep -q sh$ || exit 0; bash t.sh'; prove; ok "checks that only read the last commit" "$? $(p 'd["earlier"]') $(said 'an earlier commit of the branch goes through')" "1 False 1"
+make last 'git diff --name-only HEAD~1 | grep -q sh$ || exit 0; bash t.sh'; prove; ok "checks that only read the last commit" "$? $(p 'd["earlier"]') $(said 'in an earlier commit of the branch, its own test sees it')" "1 False 1"
 make blind true; probes '[{"file": "half.sh", "find": "$1 / 2", "replace": "$1 / 3", "cmd": "bash t.sh"}]'; prove; ok "no test notices anything" "$? $(said 'no test was shown to notice')" "1 1"
 make lacks 'no-such-tool'; prove; ok "a tool cron does not find" "$? $(said 'does not exist where the gate runs')" "1 1"
 make slow 'sleep 30'; edit findings 'd["gate_timeout_seconds"] = 1'; prove; ok "checks that never end" "$? $(said 'do not finish in 1 seconds')" "1 1"
 make mute 'bash t.sh'; edit findings 'd["inventory"]["validator"]["resolved_cmd"] = "false"'; prove; ok "a reviewer that does not answer" "$? $(said 'reviewer does not answer')" "1 1"
-make taken 'bash t.sh'; mkdir ../wt-proof-1; echo mine > ../wt-proof-1/x; prove; ok "a folder in the way is not ours to delete" "$? $(cat ../wt-proof-1/x)" "2 mine"
+edit findings 'd["inventory"]["validator"]["resolved_cmd"] = "bash -c \"cat > /dev/null; echo VERDICT: PASS >&2\""'; prove; ok "nor one that only says so in its log" "$? $(said 'reviewer does not answer')" "1 1"
+make lint 'grep -q add add.sh'; edit findings 'd["prepare_cmd"] = "mkdir .deps"'; prove; ok "checks without the tests, and a setup that runs once" "$? $(p 'd["earlier"]') $(said 'and the checks let it through')" "1 False 1"
+make env '[ "$RATE" = 5 ] && bash t.sh'; edit findings 'd["prepare_cmd"] = "export RATE=5"'; probes '[{"file": "add.sh", "find": "$1 + $2", "replace": "$1 - $2", "cmd": "[ \"$RATE\" = 5 ] && bash t.sh"}]'; prove; ok "what the setup exports, the tests see" "$?" 0
+make hooks 'bash t.sh'; edit findings 'd["prepare_cmd"] = "git config core.hooksPath evil; git tag evil"'; prove; ok "what the setup does to git stays in the copy" "$? $(git config core.hooksPath) $(git tag | wc -l | tr -d ' ')" "0  0"
+make none ''; prove; ok "nothing to check with: said, and it can be closed" "$? $(said 'no command to check') $(p 'd["runs"]')" "1 1 []"
+make taken 'bash t.sh'; mkdir ../wt-proof-base1; echo mine > ../wt-proof-base1/x; prove; ok "a folder in the way is not ours to delete" "$? $(cat ../wt-proof-base1/x)" "2 mine"
 }
 case "$1" in doors|proof) "$1" ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
 exit "$failed"

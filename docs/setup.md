@@ -38,14 +38,13 @@ repo before you say yes to it.
 5. **It is built and tried**: an agent that built nothing tries every promise of the plan.
 6. **Arm.** The script that starts the loop refuses while one of these does not hold.
 
-| | Fast | Thorough |
-|---|---|---|
-| Your checks | twice on the same commit | three times or more |
-| Agents may open tested, reviewed pull requests | yes | yes |
-| They may merge | no | up to what you allow |
+**Fast** runs your checks twice on the same commit, **thorough** three times. After either, the loop opens tested, reviewed pull requests
+and merges none; you can let it merge later, in the config.
 
-Few tests, or none? The loop does not start on your issues. It offers a first campaign that adds tests to what matters most: you
-merge them, and that is what opens the rest.
+It runs your project's own install and test commands on your machine, as you do, in copies next to the repo.
+
+Few tests, or none? The loop does not start on your issues. It offers to add tests to what matters most first: you merge them,
+it proves the repo again, and then starts.
 
 Interrupted? `/nightpack` again continues where it stopped.
 

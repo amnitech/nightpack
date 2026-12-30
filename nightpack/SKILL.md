@@ -29,7 +29,8 @@ git rev-parse --show-toplevel && gh auth status && command -v python3
 
 One of them fails → stop, and say which and how to fix it (`cd` into a repo, `gh auth login`). GitHub only.
 
-If `.nightpack.json` or `.team/autoteam.config.sh` exists here, nightpack is already installed: say so, and go to
+If `.team/.bootstrap/run.json` exists, a setup was begun: `python3 <skill>/core/steps.py . status`. Not finished → continue it, whatever else
+is here. Otherwise, if `.nightpack.json` or `.team/autoteam.config.sh` exists, nightpack is already installed: say so, and go to
 **Update** unless they asked for something else.
 
 ## The person comes first
@@ -69,7 +70,7 @@ python3 <skill>/core/steps.py . next      # who does what now
 | `build` | [builder](roles/builder.md) | files, rules, agents and skills, on a branch |
 | `verify` | [verifier](roles/verifier.md), who built nothing | every promise of the plan, tried |
 
-Then [arm](stages/arm.md): `arm.sh` refuses while one step does not hold.
+The owner then merges the branch of the setup, and you [arm](stages/arm.md): `arm.sh` refuses while one step does not hold.
 
 Something wrong found late is fixed where it comes from: `steps.py . back <step> "<why>"`.
 
@@ -113,9 +114,9 @@ command.
 
 ## Remove
 
-`<skill>/core/arm.sh . --disarm` stops it for good. The files stay until they are deleted: `.nightpack.json`
-lists the ones an update manages. Also: `.nightpack.json` itself, `.team/`, and the hook that names
-`hook_post_edit.sh` in `.claude/settings.json`, which must go before `scripts/knowledge/` does. Never delete `knowledge/` without asking: what is in it was written by them.
+`<skill>/core/arm.sh . --disarm` stops it for good and leaves the files. `<skill>/core/undo.sh . --print`, then without `--print`: it stops it,
+and prepares a branch that puts back every file the installation changed, for them to read and merge. What was edited since is
+named, never thrown away. Never delete `knowledge/` without asking: what is in it was written by them.
 
 ## What is here
 
@@ -124,6 +125,6 @@ roles/        what each agent of the setup does, one file each
 stages/       read.md: the values of findings.json. setup.md: what is written. arm.md: starting it
 reference/    heuristics.md: which file reveals which command
 schema/       findings.schema.json: what the picture must produce
-core/         what gets installed (MANIFEST.md lists it), install.py, steps.py, prove.py and arm.sh
+core/         what gets installed (MANIFEST.md lists it), install.py, steps.py, prove.py, arm.sh and undo.sh
 test/         self-tests: no network, no model
 ```

@@ -12,24 +12,33 @@ def run(*args):
     if out.returncode: sys.exit("ready.py %s: %s" % (" ".join(args), out.stderr))
 def say(*questions): return [{"question": q, "says": "x", "status": "told", "source": "the owner"} for q in questions]
 def proof():
+    sys.path.insert(0, os.path.join(KIT, "core")); sys.dont_write_bytecode = True
+    import install, tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".sh") as fh: fh.write(install.build_config(json.load(open(at("findings"))))); fh.flush(); used = install.config_in_use(fh.name)
+    if os.path.exists(os.path.join(repo, install.CONFIG)): used = install.config_in_use(os.path.join(repo, install.CONFIG))   # the tests edit theirs
     log = os.path.join(B, "proof.log"); open(log, "w").write("ok")
-    return {"made_by": "prove.py", "verdict": "proven", "why": [], "notes": [], "probes": [], "findings": sha(at("findings")), "tests": sha(at("survey-tests")), "runs": [{"name": "base-1", "log": "proof.log", "log_sha": sha(log)}]}
+    git = lambda *a: subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True).stdout.strip()
+    return {"made_by": "prove.py", "verdict": "proven", "why": [], "notes": [], "probes": [{"file": "app.py", "noticed": True}], "findings": sha(at("findings")), "tests": sha(at("survey-tests")),
+        "commit": git("rev-list", "--max-parents=0", "HEAD"), "base": "HEAD", "settings": {k: used.get(k, "") for k in ("AUTOTEAM_VALIDATE_CMD", "AUTOTEAM_VALIDATOR_CMD", "AUTOTEAM_PATH_PREPEND")},
+        "runs": [{"name": n, "log": "proof.log", "log_sha": sha(log)} for n in ("reviewer", "base-1", "base-2", "earlier", "repaired")]}
 def picture():
     if not os.path.exists(at("findings")):
         f = json.load(open(os.path.join(KIT, "test/fixtures/example-findings.json"))); f["repo"]["root"] = repo; write("findings", f)
     return {"findings": sha(at("findings")), "contradictions": [], "unknown": []}
+MUST = ("break", "earlier", "reviewer", "journal", "pause", "alone")
 def verify():
-    open(os.path.join(B, "verify/P1.txt"), "w").write("seen"); return {"promises": [{"id": "P1", "tried": "x", "result": "holds", "evidence": "verify/P1.txt"}]}
-steps = [("intent", lambda: {"goal": "g", "never": [], "mode": "fast", "ceiling": "0", "private": {"allowed": False, "folders": [], "answer": "no"}}),
+    for m in MUST: open(os.path.join(B, "verify", m + ".txt"), "w").write("seen")
+    return {"promises": [{"id": m, "tried": "x", "result": "holds", "evidence": "verify/%s.txt" % m} for m in MUST]}
+steps = [("intent", lambda: {"goal": "g", "never": [], "mode": "fast", "ceiling": "0", "budget": "x", "private": {"allowed": False, "folders": [], "answer": "no"}}),
     ("survey-code", lambda: {"claims": say("parts", "depends", "danger", "start")}), ("survey-tests", lambda: {"claims": say("suites", "needs", "length", "red", "evals", "probes"), "probes": []}),
     ("survey-machines", lambda: {"claims": say("ci", "live", "others", "here")}), ("survey-ways", lambda: {"claims": say("rules", "habits", "skills", "private")}),
     ("picture", picture), ("proof", proof),
     ("plan", lambda: {"loop": "on", "merging": "0", "alone": [], "waits": [{"what": "x"}], "never": [{"what": "x"}], "examples": [], "few_examples": "a test", "rules": [], "uncovered": [],
-        "promises": [{"id": "P1", "what": "x", "tried_by": "x"}], "where": "x", "cost": "x", "changes": "x", "stop": "x", "undo": "x"}),
+        "promises": [{"id": m, "what": "x", "tried_by": "x"} for m in MUST], "settings": "x", "tolerances": "x", "where": "x", "cost": "x", "changes": "x", "stop": "x", "undo": "x"}),
     ("attack", lambda: {"by": "m", "read": "x", "plan": sha(at("plan")), "holes": []}), ("approval", None),
-    ("build", lambda: {"config": sha(os.path.join(repo, ".team/autoteam.config.sh")), "written": [{"path": ".team/autoteam.config.sh", "why": "x"}]}), ("verify", verify)]
+    ("build", lambda: {"tree": repo, "config": sha(os.path.join(repo, ".team/autoteam.config.sh")), "written": [{"path": ".team/autoteam.config.sh", "why": "x"}]}), ("verify", verify)]
 run("begin")
 for name, make in steps:
     if make: write(name, make()); run("done", name)
-    else: run("approve", "yes, do it")
+    else: run("approve", "yes", "do it")
     if name == last: break

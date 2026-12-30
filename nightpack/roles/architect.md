@@ -17,14 +17,17 @@ Read the four surveys. Write two files:
 
 Read `intent.json`, `picture.json`, `proof.json`. Decide what Nightpack may do here, from what was proven, not from what is likely.
 - The checks are proven → `loop: "on"`. Few or no tests, or nothing notices a break → `"tests-first"`: a first campaign adds tests to
-  the parts that matter most, the owner merges them. A new test counts when it turns red as the code it covers is broken, and it says
+  the parts that matter most, the owner merges them, and the loop starts after a new proof. A new test counts when it turns red as the code it covers is broken, and it says
   what the product should do, not what it happens to do today. The checks fail on the base branch → repair comes first: `"off"`.
-- `merging`: never above the owner's ceiling. Fast: `"0"`.
+- `merging`: `"0"` in this version of the setup.
+- `settings`: what the config decides besides (`nightly_cmd`, `morning`, `light_paths`, `holdout`, `required_checks`, `k`), and why. They go in
+  `findings.json`: what is there is what gets proven and built. `tolerances`: what may differ later without asking again.
 - **Rules**: `blocked` (a hook refuses), `checked` (the gate refuses), `told` (written, for judgement). What the owner said must never
   happen is blocked or checked. Hooks already there stay; a conflict is shown.
 - **Examples**: five to eight of their real issues and recent pull requests, and what would become of each: `alone`, `waits`, `refused`.
-- **Promises**: what must be true once it is built, each with a way to try it. At least: the checks catch a break; a missing reviewer
-  never approves; the pause stops everything; each hook refuses what it must in a worktree; each doer finds the repo's skills.
+- **Promises**: what must be true once it is built, each with a way to try it. Six are in every plan, with these ids: `break`, `earlier`,
+  `reviewer`, `journal`, `pause`, `alone` (`steps.py` says what each means). Then yours: each hook refuses what it must in a worktree, each
+  doer finds the repo's skills.
 - Whatever `proof.json` says no test notices goes in `uncovered`, with the file's name.
 - Another automation does the same work: say who stops, and how the owner checks it. Never two that merge.
 
@@ -33,7 +36,7 @@ Read `intent.json`, `picture.json`, `proof.json`. Decide what Nightpack may do h
  "alone": [{"what": "…"}], "waits": [{"what": "…"}], "never": [{"what": "…"}],
  "examples": [{"ref": "#12", "outcome": "waits", "why": "…"}],
  "rules": [{"what": "…", "strength": "blocked", "how": "…", "never": "<the owner's words, copied, or absent>"}],
- "promises": [{"id": "P1", "what": "…", "tried_by": "…"}],
+ "promises": [{"id": "break", "what": "…", "tried_by": "…"}],
  "uncovered": [{"what": "…", "would_cover": "…"}],
- "where": "…", "cost": "…", "changes": "…", "stop": "…", "undo": "…"}
+ "where": "…", "cost": "…", "changes": "…", "stop": "…", "undo": "…", "settings": "…", "tolerances": "…"}
 ```

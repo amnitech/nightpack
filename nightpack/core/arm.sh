@@ -17,8 +17,14 @@ command -v crontab >/dev/null || { echo "BLOCKED: no crontab command on this mac
 # An unreadable crontab is not an empty one: writing over it would lose it.
 CUR="$(crontab -l 2>&1)" || { grep -qi 'no crontab' <<< "$CUR" || { echo "BLOCKED: cannot read the crontab: $CUR" >&2; exit 1; }; CUR=""; }
 JOBS="run_orchestrator.sh gate_runner.sh run_sentinel.sh"
-# The path may be written plain or escaped (it has spaces). The trailing space ends the path.
-mine() { grep -F -e "$TEAM/$1 " -e "$(printf %q "$TEAM/$1") " "${@:2}"; }   # job [grep option], crontab on stdin
+# The path may be written plain or escaped (it has spaces), and ends there.
+# A line that is commented out starts nothing: it is not one of ours, and it stays.
+mine() {  # job [-v | -q], crontab on stdin
+	J1="$TEAM/$1" J2="$(printf %q "$TEAM/$1")" HOW="${2:-}" awk '
+		function has(p, i, c) { i = index($0, p); if (!i) return 0; c = substr($0, i + length(p), 1); return c == "" || c == " " || c == "\t" || c == ">" || c == ";" || c == "\"" || c == "\047" }
+		{ m = $0 !~ /^[ \t]*#/ && (has(ENVIRON["J1"]) || has(ENVIRON["J2"])); if (m) found = 1; if (ENVIRON["HOW"] == "-v" ? !m : ENVIRON["HOW"] == "" && m) print }
+		END { exit ENVIRON["HOW"] == "-v" ? 0 : !found }'
+}
 line() {  # job -> its cron line
 	local when log; case "$1" in
 		run_orchestrator.sh) when="0 * * * *"    log=cron-orchestrator.log ;;
@@ -58,7 +64,7 @@ done
 [ "${AUTOTEAM_AUTOMERGE:-0}" != all ] || { [ -n "${AUTOTEAM_NIGHTLY_CMD:-}" ] && [ "${AUTOTEAM_MORNING:-0}" = 1 ]; } || block "AUTOTEAM_AUTOMERGE=all needs AUTOTEAM_NIGHTLY_CMD and AUTOTEAM_MORNING=1: nobody reviews before, so something has to test at night and you have to be told in the morning"
 ADD=""; for j in $JOBS; do mine "$j" -q <<< "$CUR" || ADD+="$(line "$j")"$'\n'; done
 # Nothing starts on a promise nobody tried. A loop that already runs is not stopped by it: an update adds what is missing.
-if [ "$(grep -c . <<< "$ADD")" = 3 ]; then
+if ! mine run_orchestrator.sh -q <<< "$CUR"; then
 	READY="$(PYTHONDONTWRITEBYTECODE=1 python3 "$(dirname "$0")/steps.py" "$REPO" ready 2>&1)" || block "nothing shows that the loop works here: ${READY#REFUSED: }"
 fi
 [ "$blocked" = 0 ] || exit 1
