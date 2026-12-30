@@ -28,6 +28,7 @@ findings 'f["surprise"] = 1'; install . loop; ok "findings that break the schema
 findings 'f["validate_cmd"] = ""'; install . loop; ok "nor without a validate command" "$? $(ls -A .team | paste -sd' ' -) $([ -e .nightpack.json ]; echo $?)" "1 .bootstrap 1"
 findings; before="$(state)"; install . loop knowledge skills agents --print; ok "--print announces, and writes nothing" "$? $(said 'Nothing was written') $([ "$before" = "$(state)" ]; echo $?)" "0 1 0"
 install . loop knowledge skills agents; ok "everything is installed" "$?" 0
+ok "the local dashboard is installed" "$(test -f .team/dashboard.html && test -f .team/dashboard.py; echo $?)" 0
 ok "no blank is left unfilled" "$(grep -rnE '\{\{|<[a-z]+ (cmd|doer)>' .team .claude knowledge scripts --include=* 2>/dev/null | grep -v '/kb.py:' | head -3)" ""
 ok "the config loads and says what was found" "$(cfg 'echo "$AUTOTEAM_VALIDATE_CMD|$AUTOTEAM_REPO|$AUTOTEAM_DOERS|$AUTOTEAM_AUTOMERGE$AUTOTEAM_PACKET$AUTOTEAM_HOLDOUT"')" "make ci|$PWD|backend-engineer frontend-engineer infra-engineer|010"
 ok "each kind of work has its agent, with its commands" "$(grep -c 'npx vitest run' .claude/agents/frontend-engineer.md) $(grep -c 'pytest' .claude/agents/backend-engineer.md) $(grep -c 'stack root is `.`' .claude/agents/infra-engineer.md)" "1 1 1"

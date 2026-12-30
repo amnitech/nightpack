@@ -117,7 +117,7 @@ If you find another way through, please open an issue.
 - The loop runs agents as your user, without asking for permission. Nothing here physically stops an agent that holds your `gh` credentials from merging by itself. Turn on GitHub branch protection, and do not run it where your production keys are.
 - The reviewer reads text written by the branch it judges. It is told to distrust it, which is not a guarantee.
 - A review is an opinion. Weak tests and vague issues still produce weak changes.
-- GitHub only. No dashboard. Developed on Linux.
+- GitHub only. A [local dashboard](docs/setup.md#local-dashboard) reads the gate journal. Developed on Linux.
 
 ## License
 

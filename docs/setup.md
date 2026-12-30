@@ -108,3 +108,20 @@ and `.team/`. Keep `knowledge/`: you wrote it.
 | `gate:unavailable` | The gate could not run | Read the comment on the pull request, then the log it names |
 | "waiting for `main`" | Your base branch fails its own checks | Repair it; the rest follows |
 | Nothing in the logs at all | Cron does not run, or cannot find a command | `arm.sh <repo> --print` |
+
+## Local dashboard
+
+From a repository with the loop installed, run `python3 .team/dashboard.py` and open
+[127.0.0.1:8765](http://127.0.0.1:8765/). Use `--port 0` for a free port and follow the printed URL.
+Stop with Ctrl+C. To try it before updating, run
+`python3 nightpack/core/team/dashboard.py --repo /path/to/your-repo` from the kit.
+
+The read-only page refreshes every 15 seconds. Filter by outcome, search by PR number, commit or
+note, and expand a row for up to 20 recent events. It reads the last 64 KiB of each local gate
+journal, the pause flag and the cooldown. A decision page does not replace a gate verdict.
+Each row is the last recorded check of the commit it names, not the current state of the pull request.
+The journal can include closed PRs and cannot tell you whether cron is running. Use
+`.team/gate_runner.sh --status` for current GitHub labels.
+
+The server listens only on IPv4 loopback. Other users on that machine can read the displayed
+journal notes while it runs. Keep it on a trusted machine and avoid forwarding the port.

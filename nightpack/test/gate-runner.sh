@@ -102,6 +102,7 @@ close 6
 limits() {
 pr 7 src/auth/login.txt x; run
 ok "a sensitive path is judged, then a person merges" "$(got 7) $(lines "$tmp/reviews") $(said 7 '^- sensitive path')" "OPEN gate:green,human-required 1 1"
+ok "and the journal says who it waits for"             "$(cut -f3 .team/journal/gates/7.tsv | head -2 | paste -sd" " -)" "green human"
 pr 8 scripts/check.sh true; run
 ok "a branch that rewrites the checks: a person"      "$(got 8) $(said 8 'changes the gate itself: scripts')" "OPEN human-required 1"
 pr 9 src/f.txt x '.isCrossRepository = true'; run

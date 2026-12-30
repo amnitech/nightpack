@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        script: [verdict-gate, merge-gate, gate-runner, knowledge, arm-killswitch, install]
+        script: [verdict-gate, merge-gate, gate-runner, knowledge, arm-killswitch, install, dashboard]
     steps:
       - uses: actions/checkout@v4
       - run: bash nightpack/test/${{ matrix.script }}.sh
