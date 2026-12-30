@@ -40,6 +40,10 @@ issue: `.team/holdout.sh write <n>`. Exit 0 → dispatch. `4` → the issue is t
 what is missing (the message says), label it {{AUTOTEAM_PAUSE_LABEL}}, drop it. `2` or `3` → dispatch anyway and note it in the
 journal. Never open the scenario file, and never tell a doer that it exists.
 
+**Is it still true?** Before dispatching, check what the issue claims on `origin/{{AUTOTEAM_BASE_BRANCH}}` of today: the code it
+names, the bug it describes, what was merged since it was written. Already done, or built on something false: comment with
+the proof (commit, file and line, output), label it {{AUTOTEAM_PAUSE_LABEL}}, drop it, never close it. A doubt is not proof: dispatch it.
+
 ### 2. DISPATCH — K doers concurrently, each in its own worktree
 Dispatch all picked items **in parallel** via the Agent tool with `isolation: worktree`. The doer
 agents (`{{AUTOTEAM_DOERS}}`) are defined in `.claude/agents/` — match each issue to the doer whose
@@ -54,7 +58,7 @@ verifier if `.claude/agents/` has one for what changed). Check each finding in t
 ones back to the same doer, once. What remains after that is for the gate to judge.
 
 ### 4. HAND OVER — then stop
-If the change touches a **{{AUTOTEAM_HUMAN_LABEL}} class** ({{AUTOTEAM_HUMAN_REQUIRED_CLASSES}}), say why in a comment and
+Unless your orders below say otherwise: if the change touches a **{{AUTOTEAM_HUMAN_LABEL}} class** ({{AUTOTEAM_HUMAN_REQUIRED_CLASSES}}), say why in a comment and
 add that label too: it is still tested and reviewed, but only a person merges it.
 ```bash
 gh pr edit <pr> --add-label gate:requested

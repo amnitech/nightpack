@@ -15,6 +15,7 @@ Usage: wave.py start <plan.json>   freeze this plan and begin
        wave.py status              where it is, and what waits for you
        wave.py retry               you removed the obstacle: try again
        wave.py accept              you accept this wave as it is: go to the next one
+       wave.py drop <batch>        take this batch out of the plan, the rest goes on
        wave.py stop                end it. The loop goes back to the backlog label
        wave.py next                for run_orchestrator.sh: move on, and print the batches to do now
        wave.py active              is there one? 0 or 3, nothing else happens
@@ -313,7 +314,8 @@ class Campaign:
             if (self.journal / "unproven").exists():
                 why = "something was merged on a base that had just moved: %s has to pass its own checks first" % self.base
             elif (self.journal / "night-red").exists():
-                why = "the night run is not finished, or failed and is tried once more"
+                why = {"running": "the night's tests are running", "red": "the night's tests failed on %s: they are tried once more, then repaired" % (self.night()[0] or "?")[:12]}.get(
+                    self.night()[1], "the night's tests gave no answer: they are run again")
             else:
                 why = "the night's tests have to pass on %s, where this wave ends" % tip[:12]
                 if self.night()[1] == "green":   # on another commit. Any other result is asked again by the gate itself
@@ -443,15 +445,18 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
         return int(number)
 
     # ── What a person asks ──────────────────────────────────────────────────────────────────────
-    def start(self, path):
-        if self.load() and self.state["status"] != "finished":
-            raise Refused("campaign %s is active: wave.py stop first" % self.plan["campaign"])
-        # An agent already at work was given issues by label, or by the campaign before this one.
+    def alone(self, what):
+        """An agent already at work was given issues by label, or by a batch: it would go on with them."""
         self.loop = open(self.repo / ".team/.orchestrator.lock", "w")
         try:
             fcntl.flock(self.loop, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Refused("the loop is at work: start when it is done, see .team/journal/cron-orchestrator.log") from None
+            raise Refused("the loop is at work: %s when it is done, see .team/journal/cron-orchestrator.log" % what) from None
+
+    def start(self, path):
+        if self.load() and self.state["status"] != "finished":
+            raise Refused("campaign %s is active: wave.py stop first" % self.plan["campaign"])
+        self.alone("start")
         try:
             plan = plans.read(path)
         except (OSError, plans.PlanError) as error:
@@ -499,6 +504,47 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
         self.state = dict(version=1, reopened=reopened, wave=0, begin=tip, baseline=tip, status="working", why=[], merged={}, offered={}, cuts={}, last=[], corrections=[], limit=ROUNDS, review={}, stuck=[], pending=None, done=[])
         self.save()
 
+    def drop(self, name):
+        """One batch leaves the plan. Its issues stay open, and so does its pull request, on hold: both are the owner's."""
+        self.alone("drop it")
+        waves, now = self.plan["waves"], self.state["wave"]
+        at = next((i for i, wave in enumerate(waves) if any(batch["id"] == name for batch in wave["batches"])), None)
+        if self.state["status"] == "finished":
+            raise Refused("it is finished")
+        if at is None:
+            raise Refused("no batch %s in this plan" % name)
+        if at < now or name in self.state["merged"]:
+            raise Refused("batch %s is already merged" % name)
+        needs = [batch["id"] for wave in waves for batch in wave["batches"] if name in batch["depends_on"]]
+        if needs:
+            raise Refused("batch %s waits for it: drop that one first" % ", ".join(needs))
+        batch = next(batch for batch in waves[at]["batches"] if batch["id"] == name)
+        # What is written down may be an hour old. Something of it already merged has to be tested and read with its wave.
+        # The open ones first: one that merges between the two questions is seen by at least one of them.
+        for pr in self.pull_requests("open"):
+            if set(pr["closes"]) & set(batch["issues"]) and not self.held(pr["labels"]):
+                raise Refused("#%d is open and could still merge: close it, or label it %s, first" % (pr["number"], self.cfg["PAUSE_LABEL"] or "paused"))
+        landed = [pr for pr in self.pull_requests("merged") if set(pr["closes"]) & set(batch["issues"])]
+        for pr in landed:
+            if not pr["commit"] or not self.within(pr["commit"], self.state["begin"]):
+                raise Refused("#%d of batch %s is already merged" % (pr["number"], name))
+        if len(waves[at]["batches"]) > 1:
+            waves[at]["batches"].remove(batch)
+        elif at == now and self.state["corrections"]:
+            raise Refused("it is the last batch of a wave that is being corrected: wave.py accept or stop")
+        elif len(waves) == 1:
+            raise Refused("it is all that is left: wave.py stop ends the campaign")
+        else:
+            waves.pop(at)
+        self.plan["deferred"] += batch["issues"]
+        for counts in (self.state["offered"], self.state["cuts"]):
+            counts.pop(name, None)
+        self.state["last"] = [x for x in self.state["last"] if x != name]
+        if at == now:   # what stopped this wave may have been this batch
+            self.state.update(stuck=[], review={})
+        self.write("plan.json", self.plan)
+        self.save("finished" if self.state["wave"] >= len(waves) else "working" if at == now else None)
+
     def archive(self):
         if (self.dir / "state.json").exists():
             shutil.move(self.dir, self.journal / time.strftime("campaign-%Y%m%d-%H%M%S"))
@@ -522,7 +568,7 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
 
 
 def main(args):
-    if not args or args[0] not in ("start", "status", "retry", "accept", "stop", "next", "active", "refund", "cut") or len(args) != (2 if args[0] == "start" else 1):
+    if not args or args[0] not in ("start", "status", "retry", "accept", "stop", "next", "active", "refund", "cut", "drop") or len(args) != (2 if args[0] in ("start", "drop") else 1):
         print(__doc__.split("\n\n")[2], file=sys.stderr)
         return 2
     command = args[0]
@@ -550,6 +596,8 @@ def main(args):
         return 0
     elif command == "active":
         return 3 if campaign.state["status"] == "finished" else 0
+    elif command == "drop":
+        campaign.drop(args[1])
     elif command == "stop":
         campaign.archive()
         print("stopped. Pull requests already open go on through the gate")

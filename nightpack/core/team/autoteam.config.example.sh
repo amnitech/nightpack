@@ -29,6 +29,8 @@ AUTOTEAM_PREPARE_CMD=""                           # what a fresh worktree lacks,
 AUTOTEAM_VALIDATE_CMD="<validate cmd>"            # lint, types, tests, build: whatever must pass before a merge
 AUTOTEAM_VALIDATE_LIGHT_CMD=""                    # for light changes; "" = the same
 AUTOTEAM_VALIDATE_FULL_CMD=""                     # for risky changes, e.g. with integration tests; "" = the same
+AUTOTEAM_REQUIRED_CHECKS=""                       # GitHub checks that must have passed, as "workflow / check", separated by commas, e.g. "CI / build, CI / test (20)".
+                                                  # Any red check stops a merge. Only these stop it when they were skipped or never ran
 AUTOTEAM_NIGHTLY_CMD=""                           # once a night, on what is merged: the tests too slow for every change. "" = no night run.
                                                   # If it fails, only its repair is merged and nothing is deployed until it passes
 AUTOTEAM_NIGHT_AT="02:00"                         # when, in this machine's time

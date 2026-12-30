@@ -14,6 +14,17 @@
 - The loop no longer wakes a model when no issue is waiting.
 - New [concepts](docs/concepts.md) and [setup](docs/setup.md) pages.
 
+### Learned from running it on a large private repo
+
+- The reviewer no longer starts from nothing on each round. It settles what it refused last time, refuses again only for real damage, and lists the rest as `LATER:`. After the merge those lines become one issue, which the loop does not pick up.
+- `AUTOTEAM_REQUIRED_CHECKS`: GitHub checks that must have passed. Before, a check that was skipped or never started stopped nothing.
+- `wave.py drop <batch>` takes one batch out of a running campaign. Its issues and its pull request stay open.
+- Every night run keeps its own log, the last fourteen. A second run used to erase the only trace of the first failure.
+- An issue is checked against today's code before any work: done already, or built on something false, is said with the proof and paused.
+- Agents no longer push with `--no-verify`: your hooks hold for them too.
+- With `AUTOTEAM_AUTOMERGE=all`, agents no longer ask for a person only because of the kind of change. They still do for what the issue did not ask for, and for what cannot be undone.
+- `wave.py status` says whether the night's tests are running, failed, or gave no answer.
+
 ### Did it do what was asked?
 
 - Optional hidden acceptance test (`AUTOTEAM_HOLDOUT=1`, `.team/holdout.sh`). Scenarios are written from the issue before the work and kept outside the repo. A model checks them on the product, without the diff. It catches a change that is correct, tested, approved, and not what was asked.

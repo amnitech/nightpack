@@ -29,6 +29,7 @@ mkdir "$tmp/bin"; cp "$KIT/test/lib/fake_gh.py" "$tmp/bin/gh"; chmod +x "$tmp/bi
 cat > "$tmp/bin/reviewer" <<'S'
 #!/usr/bin/env bash
 echo x >> "$T/reviews"; [ ! -e "$T/reviewer-down" ] || exit 1
+case "$1" in *"EARLIER REPORT"*) echo x >> "$T/again"; case "$1" in *"I left the second one"*) echo x >> "$T/heard" ;; esac; echo "- LATER: tidy it up, @somebody" ;; esac
 if grep -q '^+.*SMELL'; then echo "hello @somebody"; echo "VERDICT: CHANGES_REQUIRED"; else echo "VERDICT: PASS"; fi
 S
 cat > "$tmp/bin/claude" <<'S'
@@ -94,6 +95,15 @@ for _ in 1 2 3 4; do run; done
 ok "three failed fixes, then a person"                "$(got 5) $(said 5 'changes required (round 4)')" "OPEN gate:changes-required,human-required 1"
 ok "a quoted name in a review notifies nobody"        "$(jq -r '.prs["5"].comments[]' "$GH_STATE" | grep -c '@somebody')" 0
 close 5
+
+rm -f "$tmp/again"; pr 50 src/later.txt SMELL; echo 'sed -i s/SMELL/ok/ src/later.txt; git commit -qam fix; git push -q origin HEAD:b50; echo "I left the second one"' > "$tmp/fixer"; run
+ok "a first review stands alone"                      "$(lines "$tmp/again")" 0
+run; ok "the next one settles what was refused, and it merges" "$(got 50) $(lines "$tmp/again") $(lines "$tmp/heard")" "MERGED gate:green 1 1"
+rm -f "$tmp/again" "$tmp/heard"; pr 51 src/cut.txt SMELL; echo 'sed -i s/SMELL/ok/ src/cut.txt; git commit -qam fix; git push -q origin HEAD:b51; echo "I left the second one"' > "$tmp/fixer"; run; : > "$tmp/reviewer-down"; run; rm "$tmp/reviewer-down"; age 51 8000; run
+ok "a review that broke off hides no refusal"         "$(got 51) $(lines "$tmp/again") $(lines "$tmp/heard")" "MERGED gate:green 1 1"
+rm -f "$tmp/again" "$tmp/heard"; pr 52 src/own.txt SMELL; echo 'sed -i s/SMELL/ok/ src/own.txt; git commit -qam fix; git push -q origin HEAD:b52; echo "I left the second one"' > "$tmp/fixer"; run; git checkout -q b52; git pull -q --ff-only origin b52; echo mine >> src/own.txt; git commit -qam mine; git push -q origin b52; git checkout -q trunk
+ok "a later commit by somebody else: the fixer does not speak for it" "$(run; lines "$tmp/again") $(lines "$tmp/heard")" "1 0"; close 52
+ok "what it left is one issue, not for the loop, and names nobody" "$(jq -r '[.issues[]? | select(.title == "Left for later by #50")] | "\(length) \(.[0].labels | length) \(.[0].body | contains("tidy it up")) \(.[0].body | contains("@somebody"))"' "$GH_STATE")" "1 0 true false"
 
 pr 6 src/h.txt SMELL; echo 'git commit -q --amend -m rewritten; git push -q -f origin HEAD:b6' > "$tmp/fixer"; run
 ok "a fixer that rewrites history: a person"          "$(got 6)" "OPEN gate:changes-required,human-required"
@@ -340,6 +350,7 @@ ok "$T0 it passes the second time: free, no issue"   "$(result) $(held) $(issue)
 push src/leak.txt LEAK "a leak for @someone"; push src/other.txt fine "another change"; back 90000; : > "$tmp/deploys"; run; run
 ok "$T0 red twice: one issue, for the loop, urgent"  "$(result) $(held) $(issue) $(jq -r '.issues["900"].labels | join(",")' "$GH_STATE")" "red held OPEN team-auto,P0"
 ok "$T0 it lists what was merged since the last good night, and names nobody" "$(jq -r '.issues["900"].body' "$GH_STATE" | grep -c -e '^- .* a leak for' -e '^- .* another change') $(jq -r '.issues["900"].body' "$GH_STATE" | grep -c '@someone')" "2 0"
+ok "$T0 the log of every run before it is kept"      "$(ls $J/gates/night-*.log | wc -l | tr -d ' ')" "$(( $(runs) - 1 ))"
 n="$(runs)"; run; ok "$T0 the same commit is not run a third time" "$(runs)" "$n"
 pr 91 src/n1.txt x; run
 ok "$T0 another change waits, untested"              "$(got 91) $(ls $J/gates | grep -c '^91-')" "OPEN gate:requested 0"

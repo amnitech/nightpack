@@ -42,15 +42,30 @@ git fetch -q origin "$BRANCH" "pull/$PR/head" || cannot "git fetch failed"
 
 [ -e "$TEAM/journal/approvals/$SHA" ] || cannot "commit $SHA has no recorded approval (a push after the review needs a new review)"
 # Before "was it tested on this base": while CI runs, a new test here would have to be done again.
-CHECKS="$(gh pr view "$PR" --json statusCheckRollup --jq '
-	[.statusCheckRollup[]? | {n: (.name // .context), s: (if (.conclusion // "") != "" then .conclusion else (.state // .status // "") end)}
-	 | select(.s | IN("SUCCESS","NEUTRAL","SKIPPED") | not)
-	 | (if (.s | IN("","PENDING","EXPECTED","QUEUED","IN_PROGRESS","WAITING","REQUESTED")) then "running: " else "red: " end) + .n]
-	| if length == 0 then "none pending" else join("\n") end')" || cannot "CI status unreadable"
-[ -n "$CHECKS" ] || cannot "CI status unreadable"
-grep -q '^red: ' <<< "$CHECKS" && stop 4 "CI is red: $(sed -n 's/^red: //p' <<< "$CHECKS" | paste -sd',' -)"
-grep -q '^running: ' <<< "$CHECKS" && stop 7 "CI is running: $(sed -n 's/^running: //p' <<< "$CHECKS" | paste -sd',' -)"
-[ "$CHECKS" = "none pending" ] || cannot "CI status unreadable"
+# Read as data, never line by line: a branch chooses the names of its checks.
+CI="$(gh pr view "$PR" --json statusCheckRollup --jq '{checks: .statusCheckRollup} | tojson')" || cannot "CI status unreadable"
+CI="$(REQUIRED="${AUTOTEAM_REQUIRED_CHECKS:-}" python3 -c '
+import json, os, sys
+red, running, passed, flows = [], [], {}, {}
+for c in json.loads(sys.argv[1])["checks"] or []:
+    name = " ".join((c.get("name") or c.get("context") or "?").split())
+    said = c.get("conclusion") or c.get("state") or c.get("status") or ""
+    if said in ("", "PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"): running.append(name)
+    elif said not in ("SUCCESS", "NEUTRAL", "SKIPPED"): red.append(name)
+    # A check of a workflow is only known by both names. Its own could be anything, even "CI / build".
+    flow = c.get("workflowName") or ""
+    passed.setdefault("%s / %s" % (flow, name) if flow else name, []).append((flow, said == "SUCCESS"))
+    if flow: flows.setdefault(name, set()).add(flow)
+if red: print("4 CI is red: " + ", ".join(red)); sys.exit()
+if running: print("7 CI is running: " + ", ".join(running)); sys.exit()
+# Nothing red is not the same as green: a skipped check, or one that never started, says nothing.
+for want in filter(None, (w.strip() for w in os.environ["REQUIRED"].split(","))):
+    found = passed.get(want, [])
+    if len({flow for flow, _ in found}) > 1: print("7 several workflows give the name %s" % want); sys.exit()
+    if not found and want in flows: print("7 the check %s belongs to a workflow: AUTOTEAM_REQUIRED_CHECKS must say \"%s / %s\"" % (want, sorted(flows[want])[0], want)); sys.exit()
+    if not found or not all(ok for _, ok in found): print("7 the required check %s has not passed: it was skipped, or has not run" % want); sys.exit()
+print("0")' "$CI")" && [ -n "$CI" ] || cannot "CI status unreadable"
+[ "$CI" = 0 ] || stop "${CI%% *}" "${CI#* }"
 
 TESTED="$TEAM/journal/tested/$SHA"
 ON="$(cat "$TESTED" 2>/dev/null)"
