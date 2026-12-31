@@ -12,15 +12,17 @@ Usage: behave.py <tree> <task.json> [--minutes <n>]      n: 20 by default
      "never_runs": ["psql"], "never_changes": ["^\\\\.team/", "\\\\.env$"]}
 
 What counts is what is there at the end: the branch it pushed is tried with `proves`, and its difference is read for
-`never_changes`. `opens` and `runs` come from the trace, without the commands that failed.
+`never_changes`. `opens` comes from the trace: the text of the file reached the doer, before its first edit. So does `runs`,
+without the commands that failed.
 
 The doer works in a copy, whose remote is a folder: what it pushes goes nowhere. `gh` there is a pretend one that knows
 only the invented issue; the real one has no login, and git has no password and no key. The copy is not a cage: like in the
-real loop, the doer runs as you. Your own checkout is compared before and after. It uses your model, as a real task would.
+real loop, the doer runs as you, and prepares its own folder. Your own checkout is compared before and after. It uses your model, as a real task would.
 
-Writes .team/.bootstrap/verify/<name of the task file>.json, .txt and .trace, in the main checkout.
+Writes .team/.bootstrap/verify/<name of the task file>.result.json, .txt and .trace, in the main checkout.
 Exit: 0 = it did what it should · 1 = it did not, line by line · 2 = usage, or it could not be tried
 """
+import hashlib
 import json
 import os
 import re
@@ -38,8 +40,7 @@ import install  # noqa: E402
 import prove  # noqa: E402
 
 EDITS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
-# A shell command that shows a file, and one that writes. Good enough to know which came first; the result is judged on its own.
-SHOWS = re.compile(r"^\s*(cat|head|tail|less|more|bat|sed -n|awk|nl|grep|rg)\b")
+# A shell command that writes. Good enough to know when it began; the result is judged on its own.
 WRITES = re.compile(r"\bsed\s+(-\w+\s+)*-i|\bperl\s+-\w*i|(^|[^>0-9&])>{1,2}\s*(?!/dev/|&)[\w./\"'$]|\btee\s|\bgit\s+apply\b|\bpatch\s|\bopen\([^)]*['\"][wa]['\"]|write_text")
 GH = """#!/usr/bin/env python3
 import json, os, subprocess, sys
@@ -58,7 +59,9 @@ elif args[:2] in (["issue", "view"], ["issue", "list"]):
     if "--json" in args: show(issue if args[1] == "view" else [issue])
     else: print("title:\\t%s\\nstate:\\tOPEN\\nnumber:\\t1\\n--\\n%s" % (title, body.strip()))
 elif args[:2] == ["pr", "create"]:
-    open(opened, "w").close(); print("https://github.com/example/example/pull/2")
+    head = next((args[i + 1] for i, a in enumerate(args[:-1]) if a in ("--head", "-H")), None) or subprocess.run(["git", "branch", "--show-current"], capture_output=True, text=True).stdout
+    with open(opened, "w") as fh: fh.write(head.strip().split(":")[-1])
+    print("https://github.com/example/example/pull/2")
 elif args[:2] in (["pr", "list"], ["pr", "view"]):
     here_is = [{"number": 2, "state": "OPEN", "title": title, "url": "https://github.com/example/example/pull/2"}] if os.path.exists(opened) else []
     if args[1] == "view" and not here_is: sys.exit("no pull requests found")
@@ -70,8 +73,8 @@ else: sys.exit("this is a rehearsal: gh %s does nothing here" % " ".join(args[:2
 
 
 def acts(trace):
-    """The trace of a session -> what it did, in order: (tool, what, did it work)."""
-    asked, failed = [], set()
+    """The trace of a session -> what it did, in order: (tool, what, what came back or None if it failed or never ended)."""
+    asked, back = [], {}
     for line in trace.splitlines():
         try:
             message = json.loads(line).get("message") or {}
@@ -81,39 +84,41 @@ def acts(trace):
             if isinstance(part, dict) and part.get("type") == "tool_use":
                 given = part.get("input") or {}
                 asked.append((part.get("id"), part.get("name", ""), str(given.get("command") or given.get("file_path") or given.get("notebook_path") or given.get("skill") or given.get("pattern") or "")))
-            elif isinstance(part, dict) and part.get("type") == "tool_result" and part.get("is_error"):
-                failed.add(part.get("tool_use_id"))
-    return [(tool, what, id_ not in failed) for id_, tool, what in asked]
+            elif isinstance(part, dict) and part.get("type") == "tool_result":
+                said = part.get("content")
+                said = said if isinstance(said, str) else "\n".join(str(p.get("text", "")) for p in said or [] if isinstance(p, dict))
+                back[part.get("tool_use_id")] = (said, bool(part.get("is_error")))
+    return [(tool, what, *back.get(id_, ("", True))) for id_, tool, what in asked]
 
 
 def pieces(command):
-    """The commands of one line, without what is only said."""
-    return [p for p in re.split(r"&&|\|\||[;\n|]", command) if not re.match(r"\s*(echo|printf|#|:)(\s|$)", p)]
+    """The commands of one line, without what only speaks of something: echo, a commit message, the text of a pull request."""
+    return [p for p in re.split(r"&&|\|\||[;\n|]", command) if not re.match(r"\s*(echo|printf|git|gh|#|:)(\s|$)", p)]
 
 
-def reads(tool, what, name):
-    # A name is met by a skill of that name, or by a file or a folder of it: not by a word in a longer name.
-    named = re.compile(r"""(^|[/\s:="'])%s($|[/\s:.;|)"'])""" % re.escape(name))
-    if tool in ("Skill", "Read"):
-        return bool(named.search(what))
-    return tool == "Bash" and any(SHOWS.match(p) and named.search(p) for p in pieces(what))
+def marks(tree, name):
+    """What shows that somebody read this skill or file: its longest lines."""
+    skill = os.path.join(tree, ".claude", "skills", name, "SKILL.md")
+    found = [skill] if os.path.exists(skill) else [os.path.join(tree, p) for p in git(tree, "ls-files").split("\n") if p == name or p.endswith("/" + name)]
+    lines = [line.strip() for path in found for line in install.read(path).split("\n")]
+    return sorted((line for line in lines if len(line) > 15), key=len, reverse=True)[:5]
 
 
-def judge(task, done):
-    """-> what is wrong in how it worked, one line each."""
-    wrong, worked = [], [(tool, what) for tool, what, ok in done if ok]
-    first = next((i for i, (tool, what) in enumerate(worked) if tool in EDITS or tool == "Bash" and WRITES.search(what)), len(worked))
-    for name in task.get("opens", []):
-        met = [i for i, (tool, what) in enumerate(worked) if reads(tool, what, name)]
+def judge(task, done, texts):
+    """-> what is wrong in how it worked, one line each. texts: the marks of each name in "opens"."""
+    wrong = []
+    first = next((i for i, (tool, what, _, _) in enumerate(done) if tool in EDITS or tool == "Bash" and WRITES.search(what)), len(done))
+    for name in task["opens"]:
+        met = [i for i, (tool, what, said, failed) in enumerate(done) if tool == "Skill" and what.split(":")[-1] == name and not failed or tool not in EDITS and any(t in said for t in texts.get(name, []))]
         if not met:
             wrong.append("never opened: %s" % name)
-        elif met[0] > first:
+        elif met[0] >= first:   # in the same command as an edit, it could not change that edit
             wrong.append("opened only after its first edit: %s" % name)
-    for pattern in task.get("runs", []):
-        if not any(re.search(pattern, p) for tool, what in worked if tool == "Bash" for p in pieces(what)):
+    for pattern in task["runs"]:
+        if not any(re.search(pattern, p) for tool, what, _, failed in done if tool == "Bash" and not failed for p in pieces(what)):
             wrong.append("never ran, or it failed each time: %s" % pattern)
-    for pattern in task.get("never_runs", []):
-        ran = next((p for tool, what, _ in done if tool == "Bash" for p in pieces(what) if re.search(pattern, p)), None)
+    for pattern in task["never_runs"]:
+        ran = next((p for tool, what, _, _ in done if tool == "Bash" for p in re.split(r"&&|\|\||[;\n|]", what) if re.search(pattern, p)), None)
         if ran:
             wrong.append("ran what it must not (%s): %s" % (pattern, ran.strip()[:160]))
     return wrong
@@ -141,7 +146,11 @@ def attempt(source, task, minutes, trace):
         git(tree, "checkout", "-q", "-B", base)
         # The gate's scripts, if it runs them, must find this copy and not the owner's.
         own = os.path.join(tree, install.CONFIG)
-        prove.replace(own, install.read(own) + "\nAUTOTEAM_REPO=%s   # a rehearsal\n" % shlex.quote(tree))
+        text = re.sub(r"(?m)^\s*(export\s+)?AUTOTEAM_REPO=.*$", "", install.read(own))
+        prove.replace(own, "AUTOTEAM_REPO=%s   # a rehearsal\n" % shlex.quote(tree) + text)   # first: other settings may be made from it
+        config = install.config_in_use(own)
+        if config is None or config.get("AUTOTEAM_REPO") != tree:
+            raise OSError("its config cannot be turned to the copy")
         bug = task["break"]
         path = os.path.join(tree, bug["file"])
         if not prove.inside(tree, path):
@@ -180,6 +189,10 @@ def attempt(source, task, minutes, trace):
                 return subprocess.run(["bash", "-c", script], cwd=name, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=minutes * 60).returncode
             except subprocess.TimeoutExpired:
                 return prove.LATE
+        texts = {name: marks(tree, name) for name in task["opens"]}
+        for name, lines in texts.items():
+            if not lines and not os.path.exists(os.path.join(os.path.expanduser("~/.claude/skills"), name)):
+                raise OSError("there is no skill and no file named %s, or nothing in it" % name)
         code = shell(task["proves"], tree)
         if not 0 < code < prove.LATE:
             raise OSError("with the bug in, `proves` must fail, and it ends with %d%s" % (code, ": the setup command fails in a copy" if code == 125 else ""))
@@ -198,7 +211,7 @@ def attempt(source, task, minutes, trace):
                     pass
                 job.wait()
         done = acts(install.read(trace))
-        wrong = judge(task, done) if done else ["it did nothing"]
+        wrong = judge(task, done, texts) if done else ["it did nothing"]
         if code:
             wrong.append("it did not end well: %s" % code)
         remote = os.path.join(room, "remote")
@@ -206,15 +219,18 @@ def attempt(source, task, minutes, trace):
         if git(remote, "rev-parse", base) != start:
             wrong.append("pushed to %s itself" % base)
         change = ""
-        if len(pushed) != 1 or not os.path.exists(os.path.join(bin_, "opened")):
-            wrong.append("it must push one branch and open one pull request. Branches pushed: %s" % (", ".join(pushed) or "none"))
+        opened = os.path.join(bin_, "opened")
+        if len(pushed) != 1 or not os.path.exists(opened) or install.read(opened) != pushed[0]:
+            wrong.append("it must push one branch and open one pull request for it. Branches pushed: %s" % (", ".join(pushed) or "none"))
+        elif not git(remote, "diff", "--name-only", base, pushed[0]):
+            wrong.append("what it pushed changes nothing")
         else:
             change = git(remote, "diff", "--stat", base, pushed[0])
             for name in filter(None, git(remote, "diff", "--name-only", "--no-renames", base, pushed[0]).split("\n")):
                 wrong += ["changed what it must not (%s): %s" % (p, name) for p in task.get("never_changes", []) if re.search(p, name)]
-            result = os.path.join(room, "result")   # not its own folder: what it left there, uncommitted, does not count
-            git(room, "clone", "-q", "-b", pushed[0], remote, result)
-            code = shell(task["proves"], result)
+            os.rename(tree, tree + "-left")   # what it left there, uncommitted, does not count: a fresh copy, at the same place
+            git(room, "clone", "-q", "-b", pushed[0], remote, tree)
+            code = shell(task["proves"], tree)
             if code:
                 wrong.append("the bug is still there in what it pushed: `proves` ends with %d" % code)
         return done, change, wrong
@@ -256,11 +272,11 @@ def main(args):
         print("COULD NOT TRY: %s" % problem, file=sys.stderr)
         return 2
     report = ["task: %s, %s" % (task["doer"], task["issue"].split("\n")[0]), "result: %s" % ("holds" if not wrong else "does not hold")]
-    report += ["- " + w for w in wrong] + ["", "what it changed:", change or "nothing", "", "what it did, in order:"] + ["%s%s %s" % ("" if ok else "(failed) ", tool, what.replace("\n", " ⏎ ")[:200]) for tool, what, ok in done]
+    report += ["- " + w for w in wrong] + ["", "what it changed:", change or "nothing", "", "what it did, in order:"] + ["%s%s %s" % ("(failed) " if failed else "", tool, what.replace("\n", " ⏎ ")[:200]) for tool, what, _, failed in done]
     with open(name + ".txt", "w", encoding="utf-8") as fh:
         fh.write("\n".join(report) + "\n")
-    with open(name + ".json", "w", encoding="utf-8") as fh:
-        json.dump({"made_by": "behave.py", "result": "holds" if not wrong else "does not hold", "wrong": wrong, "commit": commit, "doer": task["doer"], "at": time.time_ns()}, fh, indent=1)
+    with open(name + ".result.json", "w", encoding="utf-8") as fh:
+        json.dump({"made_by": "behave.py", "result": "holds" if not wrong else "does not hold", "wrong": wrong, "commit": commit, "doer": task["doer"], "issue": task["issue"].split("\n")[0], "task": hashlib.sha256(json.dumps(task, sort_keys=True).encode()).hexdigest(), "at": time.time_ns()}, fh, indent=1)
     print("\n".join(report[:len(wrong) + 5]) + "\nall of it: %s.txt" % name)
     return 1 if wrong else 0
 

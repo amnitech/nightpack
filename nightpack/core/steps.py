@@ -388,7 +388,10 @@ class Setup:
         if known and sha(os.path.join(tree, ".team", "known-red.json")) != known["sha"]:
             raise Refused(".team/known-red.json is not the list that was proven and accepted: copy it from %s" % self.dir)
         for row in data["written"]:
-            if not os.path.exists(os.path.join(tree, row["path"])):
+            if row.get("removed") is True:   # said, so the owner's branch may take it away
+                if os.path.lexists(os.path.join(tree, row["path"])):
+                    raise Refused("%s is said to be removed, and is in %s" % (row["path"], tree))
+            elif not os.path.exists(os.path.join(tree, row["path"])):
                 raise Refused("%s is not in %s" % (row["path"], tree))
         there, proven = install.config_in_use(config) or {}, self.read("proof")["settings"]
         for name, value in dict(proven, AUTOTEAM_AUTOMERGE=self.read("plan")["merging"]).items():
@@ -412,7 +415,7 @@ class Setup:
         except ValueError:
             doer = {}
         if doer.get("made_by") != "behave.py" or doer.get("result") != "holds" or doer.get("commit") != self.read("build")["commit"]:
-            raise Refused("promise doer: its evidence is the .json that behave.py wrote, about what is built today, and it must hold")
+            raise Refused("promise doer: its evidence is the .result.json that behave.py wrote, about what is built today, and it must hold")
         return [row["evidence"] for row in data["promises"]]
 
     # ── Commands ────────────────────────────────────────────────────────────────────────────────

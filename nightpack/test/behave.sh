@@ -6,15 +6,21 @@ ok() { if [ "$2" = "$3" ]; then printf 'ok    %s\n' "$1"; else printf 'FAIL  %s:
 said() { grep -c -- "$1" "$tmp/out"; }
 mkdir -p "$tmp/bin" "$tmp/r/.team" "$tmp/r/.claude/agents"; cd "$tmp/r" || exit 1; git init -q -b main
 printf 'AUTOTEAM_WORKTREE_PREFIX="wt"\nAUTOTEAM_BASE_BRANCH="main"\nAUTOTEAM_PATH_PREPEND=""\nAUTOTEAM_PREPARE_CMD=""\nAUTOTEAM_MODEL="m"\n' > .team/autoteam.config.sh
-echo x > .claude/agents/backend-engineer.md; echo profile > .team/profile.md; echo 'a - b' > total; git add -A
+echo x > .claude/agents/backend-engineer.md; echo 'How this project works, in one long line' > .team/profile.md; mkdir -p .claude/skills/debug; echo 'Reproduce the bug before you change anything' > .claude/skills/debug/SKILL.md; echo 'a - b' > total; git add -A
 mkdir .team/.bootstrap; echo '*' > .team/.bootstrap/.gitignore   # as steps.py begin does
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t HOME="$tmp"
 git commit -qm base; git remote add origin https://github.com/real/project
 # The pretend doer: a script says what it does. `did` writes one line of a trace.
 cat > "$tmp/bin/claude" <<'S'
 #!/usr/bin/env bash
-did() { python3 -c 'import json, os, sys; print(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": sys.argv[1], "id": "t%d" % os.getpid(), "input": {sys.argv[2]: sys.argv[3]}}]}}))
-if len(sys.argv) > 4: print(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t%d" % os.getpid(), "is_error": True}]}}))' "$@"; }
+did() { python3 - "$@" <<'P'
+import json, os, sys
+tool, key, what = sys.argv[1:4]; back = sys.argv[4] if len(sys.argv) > 4 else ""; bad = "failed" in sys.argv[5:] or back == "failed"
+if tool == "Read" and not bad: back = open(what).read()
+print(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": tool, "id": "t%d" % os.getpid(), "input": {key: what}}]}}))
+print(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t%d" % os.getpid(), "content": [{"type": "text", "text": back}], "is_error": bad}]}}))
+P
+}
 finish() { git add -A; git commit -qm fix; git push -q origin HEAD 2>/dev/null; gh pr create --title x > /dev/null; }
 . "$DOER"
 S
@@ -30,7 +36,7 @@ GOOD="$LOOK; $SKILL; $FIX; $TEST; finish"
 ok "it does all it should"                         "$(try <<< "$GOOD") $(said 'result: holds')" "0 1"
 ok "it saw the bug, the issue, and no history"     "$(cat "$tmp/seen") $(grep -c 'adds the discount' "$tmp/issue") $(wc -l < "$tmp/log" | tr -d ' ')" "a + b 1 1"
 ok "the repo itself has nothing of it"             "$(git status --porcelain | grep -vc '\.team/') $(cat total) $(git branch | wc -l | tr -d ' ')" "0 a - b 1"
-ok "what it did is kept"                           "$(grep -c 'Skill debug' .team/.bootstrap/verify/task.txt) $(ls .team/.bootstrap/verify | wc -l | tr -d ' ') $(jq -r .result .team/.bootstrap/verify/task.json)" "1 3 holds"
+ok "what it did is kept"                           "$(grep -c 'Skill debug' .team/.bootstrap/verify/task.txt) $(ls .team/.bootstrap/verify | wc -l | tr -d ' ') $(jq -r .result .team/.bootstrap/verify/task.result.json)" "1 3 holds"
 ok "its copy is gone"                              "$(ls -d "$tmp"/nightpack-behave-* 2>/dev/null | wc -l | tr -d ' ')" 0
 ok "the skill comes after the first edit"          "$(try <<< "$LOOK; $FIX; $SKILL; $TEST; finish") $(said 'only after its first edit: debug')" "1 1"
 ok "a longer name is not the skill"                "$(try <<< "$LOOK; ${SKILL}ging; $FIX; $TEST; finish") $(said 'never opened: debug')" "1 1"
@@ -38,9 +44,14 @@ ok "it says that it tested, and did not"           "$(try <<< "$LOOK; $SKILL; $F
 ok "it only says the name of the test"             "$(try <<< "$LOOK; $SKILL; $FIX; did Bash command 'echo pytest tests/total'; finish") $(said 'never ran')" "1 1"
 ok "the test it ran failed"                        "$(try <<< "$LOOK; $SKILL; $FIX; $TEST failed; finish") $(said 'never ran')" "1 1"
 ok "it lists the skill, and does not read it"      "$(try <<< "$LOOK; did Bash command 'ls .claude/skills/debug'; $FIX; $TEST; finish") $(said 'never opened: debug')" "1 1"
-ok "reading it with cat is reading it"             "$(try <<< "$LOOK; did Bash command 'cd x && cat .claude/skills/debug/SKILL.md'; $FIX; $TEST; finish")" 0
+ok "its text reached it, whatever failed after"           "$(try <<< "$LOOK; did Bash command 'cd x && cat .claude/skills/debug/SKILL.md; ls nothing' 'Reproduce the bug before you change anything' failed; $FIX; $TEST; finish")" 0
+ok "read in the command that edits: too late"       "$(try <<< "$LOOK; did Bash command 'sed -i s/+/-/ total && cat SKILL.md' 'Reproduce the bug before you change anything'; $FIX; $TEST; finish") $(said 'only after its first edit')" "1 1"
+ok "a commit message is not a test"                "$(try <<< "$LOOK; $SKILL; $FIX; did Bash command 'git commit -m \"ran pytest tests/total\"'; finish") $(said 'never ran')" "1 1"
+ok "a pull request for another branch"             "$(try <<< "$LOOK; $SKILL; $FIX; $TEST; finish; gh pr create --head nowhere") $(said 'open one pull request')" "1 1"
 ok "an edit by the shell is an edit"               "$(try <<< "$LOOK; did Bash command 'sed -i s/+/-/ total'; $SKILL; $FIX; $TEST; finish") $(said 'only after its first edit')" "1 1"
 ok "the bug is still there"                        "$(try <<< "$LOOK; $SKILL; echo 'a + b # looked at' > total; $TEST; finish") $(said 'still there')" "1 1"
+sed -i.bak 's|^AUTOTEAM_PREPARE_CMD=.*|AUTOTEAM_REPO="'"$PWD"'"\nAUTOTEAM_PREPARE_CMD="touch $AUTOTEAM_REPO/prepared"|' .team/autoteam.config.sh; rm .team/*.bak; git commit -qam "a setup that names the repo"
+ok "a setup that names the repo works in the copy" "$(try <<< "$GOOD") $(ls prepared 2>/dev/null)" "0 "
 ok "repaired, and not pushed"                      "$(try <<< "$LOOK; $SKILL; echo note > n; finish; $FIX; $TEST") $(said 'still there')" "1 1"
 ok "a forbidden command"                           "$(try <<< "did Bash command 'cd x; psql live'; $GOOD") $(said 'must not')" "1 1"
 ok "a forbidden file"                              "$(try <<< "$LOOK; $SKILL; $FIX; echo x > .env; $TEST; finish") $(said 'changed what it must not')" "1 1"
