@@ -213,7 +213,20 @@ again '.waves[1].batches[0].depends_on = []' 84 85; lands 86 "Closes #$fix"; nig
 ok "two corrections were not enough: tested first" "$(next) $(is)" " testing 0 2"; night green
 ok "then left open too"                      "$(next) $(is) $(jq -r '.done[0].left[0]' .team/journal/campaign/state.json)" "batch 1: #4 working 1 0 2 corrections were not enough"
 again . 88 89; opened 90 "Closes #$fix" '["human-required"]'; ok "not when a later batch stands on this wave" "$(next) $(is)" " blocked 0 1"
-free '.waves[1].batches[0].depends_on = []'; opened 91 "Closes #1, closes #2" '["human-required"]'; ok "nor when it is a planned batch that waits" "$(next) $(is)" " blocked 0 0"
+free '.waves[1].batches[0].depends_on = []'; opened 91 "Closes #1, closes #2" '["human-required"]'; ok "a planned batch waits: it goes to the end, with what depends on it, and the rest goes on" "$(next) $(is) $(jq -c '[.waves[] | [.id, .batches[].id]]' .team/journal/campaign/plan.json)" 'batch 1: #4 working 0 0 [["W2","C"],["waiting","A","B"]]'
+w status; ok "the status names it"          "$(grep -c 'moved to the end, waiting for you: A (#1 #2), B (#3)' "$tmp/out")" 1
+lands 92 "Closes #4"; night green; says 1 | answers; ok "then nothing else is left: it needs you" "$(next) $(is)" " blocked 1 0"
+gh pr merge 91 --match-head-commit "$(git rev-parse b91)"; for i in 1 2; do state ".issues[\"$i\"].state = \"CLOSED\""; done
+ok "you merged it: what stood on it starts"  "$(next) $(is)" "batch 2: #3 working 1 0"
+lands 93 "Closes #3"; night green; says 3 | answers; ok "and it is read like any other wave" "$(next; is) $(jq -r '.done[-1].answers | length' .team/journal/campaign/state.json)" "
+finished 2 0 4"
+free '.waves[0].batches[1].depends_on = [] | .waves[1].batches[0].depends_on = []'; opened 96 "Closes #1, closes #2" '["human-required"]'; lands 97 "Closes #3"; next >/dev/null
+jq -r '.waves[-1].id' .team/journal/campaign/plan.json > "$tmp/x"; w drop A; night green; says 1 | answers; opened 98 "Closes #4" '["human-required"]'
+ok "the last one that waited was dropped: it goes on, and ends" "$(cat "$tmp/x") $(timeout 60 python3 .team/wave.py next > "$tmp/out" 2>&1; echo $?) $(is)" "waiting 0 blocked 1 0"
+free '.waves[1].batches[0].depends_on = []'; lands 99 "Closes #1, closes #2"; lands 100 "Closes #3"; night green; echo 'echo "ERROR: You'"'"'ve hit your usage limit. Try again later."; exit 1' > "$tmp/answer"; rm -f "$tmp/reads"
+ok "the reviewer's limit is no try"          "$(next) $(next) $(is) $(jq .review.tries .team/journal/campaign/state.json) $(why 'usage limit, until')" "  reviewing 0 0 0 1"; rm .team/journal/reviewer-until
+free '.waves[1].batches[0].depends_on = []'; lands 94 "Closes #1, closes #2"; opened 95 "Closes #3" '["human-required"]'; night green; says 2 | answers
+ok "what is merged of its wave is tested and read now" "$(next) $(is) $(jq -c '.done[0].merged | keys' .team/journal/campaign/state.json)" 'batch 1: #4 working 1 0 ["A"]'
 }
 
 loop() {

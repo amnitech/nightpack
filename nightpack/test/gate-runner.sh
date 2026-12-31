@@ -377,8 +377,13 @@ ok "$T0 an install that fails says nothing of the tests" "$(ctl | cut -d' ' -f1-
 config "$nc" "$today" "$paths" 'AUTOTEAM_VALIDATE_CMD="bash scripts/check.sh && grep -q three app.txt"'; back 90000; run
 ok "$T0 the same one again, whatever the list says now, and stopped: merges go on" "$(ctl) $(ls $J | grep -c blind)" "the app app.txt noticed 0"
 ok "$T0 a part whose breaks no longer fit is named, another one is tried" "$(cat $J/bare)" old
+mkdir -p src; printf 'four was here\nx = a + b\nif two == three:\n' > src/old.txt; git add -f src/old.txt; git commit -qm old; git push -q origin trunk
+jq '.[0].file = "src/old.txt" | .[0].find = "gone"' .team/breaks.json > "$tmp/b" && cat "$tmp/b" > .team/breaks.json
+config "$nc" "$today" "$paths" 'AUTOTEAM_VALIDATE_CMD="bash scripts/check.sh && grep -q three app.txt && ! grep -q != src/old.txt"'; back 90000; run
+ok "$T0 the code outgrew its breaks: a new one, which the checks stop" "$(cat $J/bare) $(jq -r '.part + ": " + .replace' $J/breaks-renewed)" " old: if two != three:"
+printf "x\nx\n" > $J/controls.tsv; back 90000; run; ok "$T0 and it takes its turn" "$(cut -f3-5 $J/controls.tsv | tail -3 | grep -c 'old.src/old.txt.noticed') $(wc -l < $J/breaks-renewed | tr -d ' ')" "1 1"; rm $J/breaks-renewed
 jq '[.[0]]' .team/breaks.json > "$tmp/b" && cat "$tmp/b" > .team/breaks.json; config "$nc" "$today" "$paths"
-back 90000; run; ok "$T0 a line that is not there any more is said" "$(ctl) $(grep -c 'that line has changed' "$tmp/out")" "old app.txt gone 1"
+back 90000; run; ok "$T0 a line that is not there any more is said" "$(ctl) $(grep -c 'that line has changed' "$tmp/out")" "old src/old.txt gone 1"
 rm .team/breaks.json $J/controls.tsv; git rm -q --cached .team/breaks.json; config "$nc" "$today"
 push src/leak.txt LEAK "a leak for @someone"; back 90000; echo 1 > "$tmp/night-says"; run
 ok "$T0 red once: merges stop, nobody is called yet" "$(result) $(held) $(issue)" "red held none"
@@ -545,7 +550,15 @@ close 18
 pr 19 src/o.txt SMELL; echo 'echo "Claude usage limit reached"; exit 1' > "$tmp/fixer"; run
 ok "usage limit: the fix waits, nobody is blamed"     "$(got 19) $([ -s .team/.cooldown ]; echo $?)" "OPEN gate:changes-required 0"
 run; ok "until the limit resets"                      "$(lines "$tmp/fixes")" 0
+rm .team/.cooldown; printf 'echo "You'"'"'ve hit your 5-hour limit · resets %s (UTC)"; exit 1\n' "$(date -u -d '+150 minutes' '+%-I:%M%P')" > "$tmp/fixer"; run
+ok "as the message says it"                           "$(( ($(cat .team/.cooldown) - $(date +%s)) / 3600 )) $(grep -c 'no agent before' "$tmp/out")" "2 1"
 rm .team/.cooldown; close 19
+cp "$tmp/bin/reviewer" "$tmp/reviewer-ok"; printf '#!/usr/bin/env bash\necho " Usage limit reached" >&2; exit 1\n' > "$tmp/bin/reviewer"; pr 127 src/o5.txt x; run
+ok "a reviewer that fails on a change about limits is not at its own" "$(got 127) $([ -e .team/journal/reviewer-until ]; echo $?)" "OPEN gate:unavailable 1"; close 127
+printf '#!/usr/bin/env bash\necho "ERROR: You have hit your usage limit. Upgrade, or try again at %s." >&2; exit 1\n' "$(LC_ALL=C date -d '+3 hours' '+%b %-dth, %Y %-I:%M %p')" > "$tmp/bin/reviewer"; pr 128 src/o3.txt x; run
+ok "the reviewer's limit: it waits, and is no failed try" "$(got 128) $(.team/gate_runner.sh --status | grep -c 'nothing new is judged')" "OPEN gate:unavailable 1"
+run; pr 129 src/o4.txt x; run; ok "nothing new is tested before"  "$(got 129) $(grep -c 'gate starts' "$tmp/out")" "OPEN gate:requested 0"
+cp "$tmp/reviewer-ok" "$tmp/bin/reviewer"; echo 1 > .team/journal/reviewer-until; run; run; ok "then both go on"  "$(got 128) $(got 129)" "MERGED gate:green MERGED gate:green"
 pr 27 src/o2.txt SMELL; echo 'echo "I looked at the quota exceeded path"' > "$tmp/fixer"; run
 ok "a fixer that only talks about quotas: a person"   "$(got 27) $([ -e .team/.cooldown ]; echo $?)" "OPEN gate:changes-required,human-required 1"
 close 27

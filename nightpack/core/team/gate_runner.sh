@@ -77,7 +77,11 @@ esac
 }
 
 # ── Small tools ─────────────────────────────────────────────────────────────────────────────────
-LIMIT_RE='usage limit reached|usage limit (hit|exceeded)|Claude usage limit|"status":[[:space:]]*"rejected"|quota exceeded'
+reviewer_sleeps() { [ "$(cat "$J/reviewer-until" 2>/dev/null || echo 0)" -gt "$(date +%s)" ] 2>/dev/null; }
+limited() {  # output files of a run that failed -> 0 if the plan's usage limit stopped it. The loop then sleeps until it resets
+	local until_; until_="$(python3 "$HERE/limit.py" "${AUTOTEAM_COOLDOWN_SECONDS:-18000}" "$@")" || return 1
+	echo "$until_" > "$TEAM/.cooldown"; say "usage limit reached, no agent before $(date -u -d "@$until_" '+%F %H:%M UTC')"
+}
 say() { echo "$(date -u +%FT%TZ) $*"; }
 prs() {  # label -> "number<TAB>,labels,<TAB>head" of its open pull requests, oldest first
 	gh pr list --state open --label "$1" --limit 100 --json number,isDraft,labels,headRefOid \
@@ -162,6 +166,7 @@ status() {
 	[ ! -s "$J/nights.tsv" ] || echo "last night run: $(night 3), at $(night 2 | cut -c1-12), $(date -u -d "@$(night 1)" '+%F %H:%M UTC' 2>/dev/null)"
 	[ ! -e "$NIGHT" ] || if [ "$(night 3)" = running ]; then echo "a night run is going on, or was stopped halfway: nothing is merged or deployed until it answers"
 	else echo "the night run failed: only its repair (issue #$(cut -s -d' ' -f2 "$NIGHT")) is merged, and nothing is deployed"; fi
+	! reviewer_sleeps || echo "the reviewer's plan reached its usage limit: nothing new is judged before $(date -u -d "@$(cat "$J/reviewer-until")" '+%F %H:%M UTC')"
 	[ ! -s "$J/blind" ] || echo "the checks let a break through in $(cut -f1,2 "$J/blind" | tr '\t' ' '): a person merges until they stop it again"
 	[ ! -s "$J/controls.tsv" ] || echo "last break put there on purpose: $(tail -1 "$J/controls.tsv" | cut -f3-5 | tr '\t' ' ')"
 	[ ! -e "$J/unproven" ] || echo "$B is unproven since #$(cat "$J/unproven") merged: nothing is deployed until it passes. Last try: $(cut -d' ' -f2 "$J/unproven.tried" 2>/dev/null || echo none yet)"
@@ -206,6 +211,7 @@ gate_pass() {
 		if [ "$(last "$n" 3)" = base-red ]; then   # not its fault: no limit, and at once when the base moves
 			due=7200; [ "$(last "$n" 4 | awk '{print $NF}')" = "$(git rev-parse "origin/$B")" ] || due=0
 		fi
+		[ "$(last "$n" 3)" != reviewer-limit ] || { due=0; ! reviewer_sleeps || continue; }
 		[ $(( $(date +%s) - $(last "$n" 1) )) -lt "$due" ] || { set_state "$n" gate:requested && say "#$n goes back to the queue"; }
 	done <<< "$list"
 
@@ -220,6 +226,7 @@ gate_pass() {
 		# The same commit on the same base, twice in one wake, would be a loop: that one waits for the next wake.
 		try="$n $head $(git rev-parse "origin/$B")"
 		[ -z "$WAKE" ] || ! grep -qxF "$try" "$WAKE/judged" 2>/dev/null || continue
+		! reviewer_sleeps || { [ -e "$J/approvals/$head" ] && [ -e "$J/approvals/$head.read" ]; } || continue
 		# Nothing merges after a red night except its repair, and the repair moves the base: test the others after it.
 		[ ! -e "$NIGHT" ] || repairs_night "$n" || continue
 		[ -z "$WAKE" ] || echo "$try" >> "$WAKE/judged" || return 1
@@ -324,32 +331,44 @@ night_run() {
 # controls.tsv: when, commit, part, file, noticed|missed|gone|unknown. blind: the part and file of a break that went through. While it is there
 # a person merges: what let one through would let the next one. It goes when that same break is stopped again, or by hand (rm).
 control() {  # commit: do the checks still stop a break where changes merge alone?
-	local tree="$TREES-gate-night" n what one rc ready="$J/control-ready"
+	local tree="$TREES-gate-night" n what one rc bare left part k found
 	[ "${AUTOTEAM_AUTOMERGE:-0}" != 0 ] && [ -n "${AUTOTEAM_MERGE_PATHS:-}" ] || return 0
-	n="$(lines_of "$J/controls.tsv")"; rm -f "$ready"
+	n="$(lines_of "$J/controls.tsv")"
 	new_tree "$tree" "$1" >>"$LOG" || { drop_tree "$tree"; say "WARNING: no break was tried tonight"; return 0; }
-	what="$(python3 "$HERE/control.py" "$HERE/breaks.json" "$tree" "$n" "$J/blind" 2>>"$LOG")"; rc=$?
-	one="$what"; what="$(cut -f1,2 <<< "$one")"; cut -f3 <<< "$one" > "$J/bare"
-	[ -z "$(cat "$J/bare")" ] || say "WARNING: the code changed, and no break fits any more in: $(cat "$J/bare"). Nothing shows that its tests still see one. /nightpack, thorough, renews them"
-	case "$rc" in
-		0) # An install that fails says nothing about the tests: they leave a mark when they begin.
-		   checks "$tree" "$(printf ': > %q\n%s' "$ready" "$AUTOTEAM_VALIDATE_CMD")" control; rc=$?
-		   [ -e "$ready" ] || rc=125
-		   rm -f "$ready"
-		   case "$rc" in 0) rc=missed ;; 124|125|126|127|137|143) rc=unknown ;; *) rc=noticed ;; esac ;;
-		3) rc=gone ;;
-		4) drop_tree "$tree"; return 0 ;;
-		*) rc=unknown ;;
-	esac
+	what="$(python3 "$HERE/control.py" "$HERE/breaks.json" "$tree" "$n" "$J/blind" "$J/breaks-renewed" 2>>"$LOG")"; rc=$?
+	one="$what"; what="$(cut -f1,2 <<< "$one")"; bare="$(cut -f3 <<< "$one")"
+	case "$rc" in 0) stopped "$tree"; rc="$REPLY" ;; 3) rc=gone ;; 4) drop_tree "$tree"; return 0 ;; *) rc=unknown ;; esac
 	drop_tree "$tree"
 	printf '%s\t%s\t%s\t%s\n' "$(now)" "$1" "$what" "$rc" >> "$J/controls.tsv"
 	say "a break in ${what/$'\t'/, }, to see whether the checks stop it: $rc"
 	case "$rc" in
 		noticed) rm -f "$J/blind" ;;
 		missed) printf '%s\n' "$one" > "$J/blind"; say "WARNING: the checks let it through. Nothing merges alone until they stop it again" ;;
-		gone) say "WARNING: that line has changed, so nothing shows any more that the checks see a break there. A new proof would: /nightpack, thorough"
+		gone) say "WARNING: that line has changed, so it cannot be tried any more"
 		      [ ! -s "$J/blind" ] || say "WARNING: and it is the one they let through. A person merges until you have looked and removed $J/blind" ;;
 	esac
+	# The code of these parts has outgrown their breaks. The checks must stop a new one there, or the page says that nothing shows it.
+	left=""
+	while IFS= read -r part; do
+		[ -n "$part" ] || continue
+		found=0
+		for k in 0 1 2 3 4; do
+			new_tree "$tree" "$1" >>"$LOG" && one="$(python3 "$HERE/control.py" renew "$HERE/breaks.json" "$tree" "$part" "$k" 2>>"$LOG")" || break
+			stopped "$tree"; [ "$REPLY" != noticed ] || { echo "$one" >> "$J/breaks-renewed"; found=1; break; }
+		done
+		drop_tree "$tree"
+		if [ "$found" = 1 ]; then say "a new break for $part, which the checks stop: $one"
+		else left="${left:+$left, }$part"; say "WARNING: no break fits the code of $part any more, and the checks stopped none of the simple ones. /nightpack, thorough, proves it again"; fi
+	done <<< "${bare//, /$'\n'}"
+	echo "$left" > "$J/bare"
+}
+stopped() {  # tree with a break in it -> REPLY: noticed, missed or unknown
+	local rc ready="$J/control-ready"; rm -f "$ready"
+	# An install that fails says nothing about the tests: they leave a mark when they begin.
+	checks "$1" "$(printf ': > %q\n%s' "$ready" "$AUTOTEAM_VALIDATE_CMD")" control; rc=$?
+	[ -e "$ready" ] || rc=125
+	rm -f "$ready"
+	case "$rc" in 0) REPLY=missed ;; 124|125|126|127|137|143) REPLY=unknown ;; *) REPLY=noticed ;; esac
 }
 lines_of() { [ -e "$1" ] && wc -l < "$1" | tr -d ' ' || echo 0; }
 night_over() {  # commit
@@ -492,6 +511,7 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 		&& [ "$read" = "$(cat "$J/approvals/$sha.read" 2>/dev/null)" ]; then   # the same change, and the same question asked about it
 		echo "=== already approved at this commit, only the base moved" >> "$LOG"
 	else
+		! reviewer_sleeps || { result=reviewer-limit note="the reviewer's plan reached its usage limit, until $(date -u -d "@$(cat "$J/reviewer-until")" '+%F %H:%M UTC')"; return; }   # approved, but the change reads otherwise on the new base
 		git -C "$tree" checkout -q -f --detach "$sha" >>"$LOG" 2>&1 || { note="git checkout failed"; return; }
 		rm -f "$J/tested/$sha.holdout"   # another question may have other hidden scenarios
 		earlier="$(last_review "$pr")"   # one that passed too: what it called minor stays minor
@@ -507,7 +527,11 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 			5) result=gate-edit note="its checks pass, but it changes the gate itself, and a gate cannot clear its own changes"; return ;;
 			124|137) note="the external reviewer did not answer in time"; return ;;
 			127) note="no external reviewer is installed"; return ;;
-			*) note="the external reviewer gave no verdict (exit $rc)"; return ;;
+			*) # Its plan has a limit too. Nothing is wrong with the change, so this is no failed try, and no tests are run again before it can answer.
+			   if until_="$(python3 "$HERE/limit.py" "${AUTOTEAM_COOLDOWN_SECONDS:-18000}" "$review" "$review.log")"; then
+				echo "$until_" > "$J/reviewer-until"; result=reviewer-limit note="the reviewer's plan reached its usage limit, until $(date -u -d "@$until_" '+%F %H:%M UTC')"; return
+			   fi
+			   note="the external reviewer gave no verdict (exit $rc)"; return ;;
 		esac
 	fi
 	if [ "${AUTOTEAM_HOLDOUT:-0}" = 1 ] && [ "$LANE" != 0 ]; then
@@ -600,6 +624,10 @@ Lane $LANE: $LANE_WHY."
 			head="Gate: waiting for \`$B\`"; next="This says nothing about the change. Next: it is judged again when \`$B\` moves."
 			set_state "$pr" gate:unavailable
 			[ "$(count "$pr" "$sha" base-red)" -le 1 ] || return ;;
+		reviewer-limit)
+			head="Gate: waiting for the reviewer"; next="This says nothing about the change: it passed the project's checks. Next: it is judged again then."
+			set_state "$pr" gate:unavailable
+			[ "$(count "$pr" "$sha" reviewer-limit)" -le 1 ] || return ;;
 		*)
 			n="$(count "$pr" "$sha" unavailable)"; head="Gate: could not run"
 			set_state "$pr" gate:unavailable
@@ -709,10 +737,9 @@ $1"; }
 		--permission-mode bypassPermissions --model "$AUTOTEAM_MODEL" --max-turns "$AUTOTEAM_MAX_TURNS" --output-format text ) > "$out" 2>&1 </dev/null 7>&-; rc=$?
 	new="$(git ls-remote origin "refs/heads/$branch" | cut -f1)"
 	# Only if claude failed: a fixer may well write "quota exceeded" about the code it is fixing.
-	if [ "$rc" != 0 ] && [ "$new" = "$sha" ] && [ "$(count "$pr" "$sha" fix-quota)" -lt 8 ] && grep -qiE "$LIMIT_RE" "$out"; then
-		echo $(( $(date +%s) + ${AUTOTEAM_COOLDOWN_SECONDS:-18000} )) > "$TEAM/.cooldown"
+	if [ "$rc" != 0 ] && [ "$new" = "$sha" ] && [ "$(count "$pr" "$sha" fix-quota)" -lt 8 ] && limited "$out"; then
 		record "$pr" "$sha" fix-quota ""; awk -F'\t' '$3 != "fix-start"' "$J/gates/$pr.tsv" > "$J/gates/$pr.new" && mv "$J/gates/$pr.new" "$J/gates/$pr.tsv"
-		say "#$pr usage limit reached, the fix waits"; drop_tree "$tree"; set_state "$pr" gate:changes-required; return
+		say "#$pr its fix waits"; drop_tree "$tree"; set_state "$pr" gate:changes-required; return
 	fi
 	[ -n "$new" ] || { give_up "The branch \`$branch\` disappeared."; return; }
 	[ "$new" != "$sha" ] || { give_up "The fixer pushed nothing. If it left a comment, its reason is there."; return; }
@@ -804,9 +831,7 @@ reader() {  # worktree, output file; the prompt is beside it. Exit 75: usage lim
 	# It can read this worktree and nothing else, and takes no instructions from the CLAUDE.md in it.
 	( cd "$tree" && timeout -k 60 900 env -u CLAUDECODE claude -p --restricted --safe-mode --strict-mcp-config --tools "Read,Grep,Glob" \
 		--model "$AUTOTEAM_MODEL" --max-turns 40 --output-format text ) < "$out.prompt" > "$out" 2>"$out.log" 7>&-; rc=$?
-	if [ "$rc" != 0 ] && grep -qiE "$LIMIT_RE" "$out" "$out.log"; then
-		echo $(( $(date +%s) + ${AUTOTEAM_COOLDOWN_SECONDS:-18000} )) > "$TEAM/.cooldown"; say "usage limit reached, the page waits"; return 75
-	fi
+	[ "$rc" = 0 ] || ! limited "$out" "$out.log" || return 75
 	return "$rc"
 }
 

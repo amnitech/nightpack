@@ -11,8 +11,9 @@ except the repair of a red night. A wave is over when all of it is merged. Then:
   3. not met: one correction issue, twice at most, and the whole wave is checked again
      met: the next wave starts. What nobody could tell is shown to the owner, first thing
 
-Usage: wave.py start <plan.json>   freeze this plan and begin. With --leave-open after it: what the corrections of a wave could
-                                   not settle waits for you, listed as not met, and the next wave starts meanwhile
+Usage: wave.py start <plan.json>   freeze this plan and begin. With --leave-open after it: what waits for you holds nothing
+                                   else back. A batch goes to a last wave, with those that depend on it; what the corrections
+                                   of a wave could not settle is listed as not met; and the next wave starts meanwhile
        wave.py status              where it is, and what waits for you
        wave.py retry               you removed the obstacle: try again
        wave.py accept              you accept this wave as it is: go to the next one
@@ -41,6 +42,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True   # nothing of ours is left in .team/
 import campaign_preview as plans  # noqa: E402
+import limit  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 ROUNDS = 2      # corrections of one wave, then a person
@@ -48,7 +50,7 @@ OFFERS = 5      # times a batch is given out without a pull request coming back,
 TRIES = 3       # reviews without a result, or correction issues GitHub refused, then a person
 GATE = {"gate:" + s for s in ("requested", "running", "changes-required", "fixing", "unavailable", "green")}   # gate_runner.sh has it
 NAMES = ("REPO", "BASE_BRANCH", "HUMAN_LABEL", "PAUSE_LABEL", "BACKLOG_LABEL", "AUTOMERGE", "NIGHTLY_CMD", "MORNING",
-         "VALIDATOR_CMD", "REVIEW_TIMEOUT", "PATH_PREPEND", "K")
+         "VALIDATOR_CMD", "REVIEW_TIMEOUT", "COOLDOWN_SECONDS", "PATH_PREPEND", "K")
 
 
 class Stop(Exception):
@@ -300,6 +302,8 @@ class Campaign:
                 else:
                     todo.append((batch, detail, "batch %d" % number))
             most = int(self.cfg["K"]) if self.cfg["K"].isdigit() and int(self.cfg["K"]) else 3
+            if person and not (todo or busy) and self.postpone([b for b in self.wave["batches"] if found[b["id"]][0] == "person"]):
+                continue
             if person and not (todo or busy or later) and planned <= merged.keys() and self.may_leave():   # only a correction waits for a person
                 if not self.tested(tip):
                     return []
@@ -314,6 +318,34 @@ class Campaign:
         return []
 
     # ── All of it is merged: is the whole any good? ─────────────────────────────────────────────
+    def postpone(self, waiting):
+        """These batches wait for a person. They go to a last wave, with all that depends on them, and are tested and read there."""
+        waves, now = self.plan["waves"], self.state["wave"]
+        if not self.state.get("open") or not waiting or self.wave.get("late") or self.state["corrections"]:
+            return False
+        away = {batch["id"] for batch in waiting}
+        rest = [batch for wave in waves[now:] for batch in wave["batches"]]
+        while True:
+            more = {batch["id"] for batch in rest if set(batch["depends_on"]) & away} - away
+            if not more:
+                break
+            away |= more
+        if away >= {batch["id"] for batch in rest}:   # nothing else is left to do
+            return False
+        # The state first, then the plan in one piece: stopped in between, it is all found again and done again.
+        self.state.update(review={}, merged={name: proof for name, proof in self.state["merged"].items() if name not in away})
+        self.save("working")
+        if not waves[-1].get("late"):
+            late = next(name for name in ["waiting"] + ["waiting-%d" % n for n in range(2, 99)] if name not in {wave["id"] for wave in waves})
+            waves.append(dict(id=late, late=True, batches=[]))
+        last = waves[-1]
+        last["batches"] += [batch for batch in rest if batch["id"] in away and batch not in last["batches"]]
+        for wave in waves[now:-1]:
+            wave["batches"] = [batch for batch in wave["batches"] if batch["id"] not in away]
+        self.plan["waves"] = waves[:now] + [wave for wave in waves[now:] if wave["batches"]]
+        self.write("plan.json", self.plan)
+        return True
+
     def may_leave(self):
         """Did the owner say that the next wave may start without this point? Never what a later batch was promised to stand on."""
         here = {batch["id"] for batch in self.wave["batches"]}
@@ -345,15 +377,21 @@ class Campaign:
         seen = self.state["review"]
         if seen.get("commit") != tip:   # the tries go on: merges from elsewhere must not buy reviews for ever
             seen = self.state["review"] = dict(commit=tip, tries=seen.get("tries", 0), refused=seen.get("refused", 0), answers=None)
-        spent = "this wave was reviewed %d times without a result: no usable answer, or %s kept moving" % (TRIES, self.base)
+        spent = "this wave was reviewed %d times without a result: no usable answer, or %s kept moving. See %s/%d.review.md and its .log" % (TRIES, self.base, self.dir, self.state["wave"] + 1)
         if seen["answers"] is None:
             if seen["tries"] >= TRIES:
                 self.stuck(spent)
+                return False
+            if self.asleep():
                 return False
             seen["tries"] += 1
             self.save("reviewing")
             seen["answers"] = self.ask(tip)
             self.save()
+            if seen["answers"] is None and self.asleep():   # its plan ran out: no try of ours
+                seen["tries"] -= 1
+                self.save()
+                return False
             if seen["answers"] is None:
                 if seen["tries"] >= TRIES:
                     self.stuck(spent)
@@ -402,6 +440,17 @@ class Campaign:
         self.state.update(wave=self.state["wave"] + 1, baseline=tip, merged={}, offered={}, cuts={}, last=[], corrections=[], limit=ROUNDS, review={}, stuck=[], pending=None, read=None)
         self.save("finished" if self.state["wave"] >= len(self.plan["waves"]) else "working")
 
+    def asleep(self):
+        """The reviewer's plan reached its usage limit. gate_runner.sh goes by the same file."""
+        try:
+            until = int((self.journal / "reviewer-until").read_text())
+        except (OSError, ValueError):
+            return False
+        if until <= time.time():
+            return False
+        self.save("reviewing", "the reviewer's plan reached its usage limit, until " + time.strftime("%F %H:%M UTC", time.gmtime(until)))
+        return True
+
     def criteria(self):
         mine = {n for batch in self.wave["batches"] for n in batch["issues"]}
         return [dict(issue=issue["id"], title=issue["title"], text=c["criterion"])
@@ -425,8 +474,9 @@ End with one line per criterion, then one for the whole, exactly:
 CRITERION C<n>: MET|NOT MET|CANNOT TELL - <reason, one sentence>
 TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
         command = self.cfg["VALIDATOR_CMD"]
-        if command in ("", "codex exec -s read-only"):
-            command = "codex exec -s read-only --skip-git-repo-check"
+        command = command or "codex exec -s read-only"
+        if "--skip-git-repo-check" not in command:   # it reads a copy that is no repository
+            command = re.sub(r"^((?:/\S*/)?codex exec)\b", r"\1 --skip-git-repo-check", command)
         with tempfile.TemporaryDirectory() as folder:
             product = folder + "/product"
             os.mkdir(product)
@@ -435,7 +485,11 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
             done = subprocess.run(["timeout", "-k", "60", self.cfg["REVIEW_TIMEOUT"] or "1800", *command.split(), prompt],
                                   input=text, capture_output=True, text=True, errors="replace", cwd=product)
         (self.dir / ("%d.review.md" % (self.state["wave"] + 1))).write_text(done.stdout[-200000:])
+        (self.dir / ("%d.review.md.log" % (self.state["wave"] + 1))).write_text(done.stderr[-200000:])   # why there is no answer
         if done.returncode:
+            line = limit.find((done.stdout + "\n" + done.stderr).split("\n"))
+            if line:
+                (self.journal / "reviewer-until").write_text("%d\n" % limit.until(line, time.time(), int(self.cfg["COOLDOWN_SECONDS"] or 18000)))
             return None
         # The last lines, one for each, in full. A template sent back, an answer given twice or a line of its own after them is no answer.
         names = ["CRITERION C%d" % (n + 1) for n in range(len(todo))] + ["TOGETHER"]
@@ -586,6 +640,8 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
             lines[0] = "%s, wave %s (%d of %d): %s" % (self.plan["campaign"], self.wave["id"], self.state["wave"] + 1, len(self.plan["waves"]), words[self.state["status"]])
             lines += ["  merged: %d of %d batches" % (len(self.state["merged"]), len(self.batches()))]
         lines += ["  - " + why for why in self.state["why"]]
+        if self.plan["waves"][-1].get("late") and not self.wave.get("late"):
+            lines += ["  moved to the end, waiting for you: " + ", ".join("%s (%s)" % (b["id"], " ".join("#%d" % n for n in b["issues"])) for b in self.plan["waves"][-1]["batches"])]
         lines += ["  - the last try did not get through: " + self.state["error"]] if self.state["error"] else []
         for wave in self.state["done"]:
             met = sum(a["answer"] == "MET" for a in wave["answers"])

@@ -22,7 +22,9 @@
 - After a fast setup the loop opens tested pull requests and merges none. A thorough setup can go further, if you want: it breaks each part of the product on purpose, and only where your whole checks stop the break may a change merge without you (`AUTOTEAM_MERGE_PATHS`). Everything else waits, and says which proof is missing. Once a night one of those breaks is put back in a copy: if the checks let it through, a person merges until they stop it again.
 - The morning page starts with what waits for you: every open issue and pull request that needs a person, each with its question in one sentence.
 - One test less in a file that stays, or one that is skipped now, counts as a test taken away: a person merges that, whatever `AUTOTEAM_AUTOMERGE` says.
-- `wave.py start plan.json --leave-open`: what the corrections of a wave could not settle waits for you, and the next wave starts meanwhile, unless one of its batches depends on it.
+- When the code of a proven part has outgrown the breaks planted there, the night finds a new one that the checks stop. If it finds none, the morning page says so.
+- `wave.py start plan.json --leave-open`: what waits for you no longer holds the rest. A batch that needs a person goes to a last wave, with those that depend on it; what the corrections of a wave could not settle is listed as not met.
+- When a plan's usage limit is reached, the loop sleeps until the time the message gives, not five hours each time, and it knows the messages in use today. When it is the reviewer's limit, pull requests wait for it instead of going to a person after three tries.
 - Few or no tests: it offers to add some first, instead of starting a loop without a net. One plan for the tests, a yes, an agent writes them on a branch without touching the product, a script shows that each one turns red when its line breaks. You merge them, and the setup goes on to the plan of the loop.
 - The critic reads a plan twice at most. What it still finds is shown to you before the question.
 - `AUTOTEAM_HOURS`: new work starts only at the hours you choose, for example `22-7`.
