@@ -35,6 +35,7 @@ SURVEYS = {
         "parts": "The parts of the product, and the folder of each",
         "depends": "Which part breaks when another one changes",
         "danger": "Where a mistake costs money, data or access",
+        "untested": "Which of these no test really runs",
         "start": "How it is built and started",
     },
     "tests": {
@@ -197,15 +198,20 @@ class Setup:
                 raise Refused("%s: no question %r here" % (where, claim["question"]))
             if claim["status"] not in ("read", "run", "told", "unknown"):
                 raise Refused("%s: status must be read, run, told or unknown" % where)
-            source = claim.get("source")
+            sources = claim.get("source") if isinstance(claim.get("source"), list) else [claim.get("source")]
             if claim["status"] == "unknown":
                 continue
-            if not text(source):
+            if not sources or not all(map(text, sources)):
                 raise Refused("%s: where does it come from? A file, a command, or who said it. Otherwise its status is unknown" % where)
-            if claim["status"] == "read":
+            for source in sources if claim["status"] == "read" else ():
                 path = os.path.realpath(os.path.join(self.repo, os.path.expanduser(source.split(":")[0].split("#")[0])))
                 if not os.path.exists(path):
                     raise Refused("%s: %s does not exist" % (where, source))
+                line = source.split(":")[1].split("-")[0] if ":" in source else ""
+                if line.isdigit() and os.path.isfile(path):
+                    with open(path, "rb") as fh:
+                        if int(line) > sum(1 for _ in fh):
+                            raise Refused("%s: %s has no line %s" % (where, source.split(":")[0], line))
                 if os.path.commonpath([path, os.path.realpath(self.repo)]) != os.path.realpath(self.repo):
                     allowed = [os.path.realpath(os.path.expanduser(f)) for f in intent["private"]["folders"]] if intent["private"]["allowed"] else []
                     if not any(path == f or path.startswith(f + os.sep) for f in allowed):
@@ -240,12 +246,16 @@ class Setup:
         if data.get("made_by") != "prove.py" or data.get("findings") != sha(self.file("findings")) or data.get("tests") != sha(self.file("survey-tests")):
             raise Refused("prove.py writes this file, and it must run again when the findings or the probes change")
         runs = rows(data, "runs", "name", "log", "log_sha", least=0)
+        code = {run["name"]: run.get("exit") for run in runs}
         for run in runs:
             if sha(os.path.join(self.dir, run["log"])) != run["log_sha"]:
                 raise Refused("the output of %s is gone or changed: run prove.py again" % run["name"])
-        lacks = {"reviewer", "base-1", "base-2", "earlier", "repaired"} - {run["name"] for run in runs}
-        if data["verdict"] == "proven" and (lacks or not any(p["noticed"] for p in data["probes"])):
-            raise Refused("it says proven, and was not tried: %s" % (", ".join(sorted(lacks)) or "a broken line that a test notices"))
+        lacks = {"reviewer", "base-1", "base-2", "probes", "earlier", "repaired"} - set(code)
+        if data["verdict"] == "proven":
+            if lacks or not any(p["noticed"] for p in data["probes"]):
+                raise Refused("it says proven, and was not tried: %s" % (", ".join(sorted(lacks)) or "a broken line that a test notices"))
+            if data["why"] or data["earlier"] is not True or any(code[n] != 0 for n in code if n in ("reviewer", "repaired") or n.startswith("base-")) or not code["earlier"] or len({run["log"] for run in runs}) != len(runs):
+                raise Refused("it says proven, and its own runs say otherwise: run prove.py again")
         return [run["log"] for run in runs]
 
     def check_plan(self, data):
@@ -305,7 +315,15 @@ class Setup:
         if not text(tree) or not os.path.isdir(tree):
             raise Refused("tree: the worktree it was built in")
         rows(data, "written", "path", "why")
+        if self.git("rev-parse", "HEAD", tree=tree) != data.get("commit") or self.git("status", "--porcelain", tree=tree):
+            raise Refused("commit: the one commit of the setup. It is not the last one in %s, or something there is not committed" % tree + ": " + self.git("status", "--porcelain", tree=tree)[:200])
         self.same(tree, data)
+
+    def git(self, *args, tree=None):
+        out = subprocess.run(["git", "-C", tree or self.repo, "-c", "core.quotePath=false", *args], capture_output=True, text=True)
+        if out.returncode:
+            raise Refused("git %s: %s" % (args[0], out.stderr.strip()))
+        return out.stdout.strip()
 
     def same(self, tree, data):
         """What was built is there, and its gate runs what was proven: these commands, this reviewer, this environment."""
@@ -360,6 +378,9 @@ class Setup:
             print("%s\n  who     %s, roles/%s.md%s" % (name, WHO[name], WHO[name], "" if len(todo) == 1 else "  (at the same time as the others)"))
             print("  reads   %s" % (", ".join(n + ".json" for n in dict.fromkeys(NEEDS[name] + READS.get(name, []))) or "the person"))
             print("  writes  %s" % self.file(name))
+            work = os.path.join(self.dir, "work", name)
+            os.makedirs(work, exist_ok=True)
+            print("  drafts  %s   (its own scripts and notes go there, and nowhere else)" % work)
             for key, question in SURVEYS.get(name[7:], {}).items() if name.startswith("survey-") else ():
                 print("  asked   %-9s %s" % (key, question))
             for b in self.state["back"]:
@@ -418,16 +439,29 @@ class Setup:
         print("ready: merging=%s loop=%s mode=%s" % (plan["merging"], plan["loop"], self.read("intent")["mode"]))
 
     def unchanged(self, proof, build):
-        """The repo goes on living. Its product may change, what checks it may not."""
-        if now() - self.state["done"]["proof"]["at"] > OLD * 10 ** 9:
-            raise Refused("the proof is more than %d days old: steps.py back proof" % (OLD // 86400))
-        out = subprocess.run(["bash", os.path.join(self.repo, ".team", "lane.sh"), "--gate-files", proof["commit"], proof["base"]], cwd=self.repo, capture_output=True, text=True)
-        if out.returncode:
-            raise Refused("cannot tell what changed since the proof: %s" % (out.stderr.strip() or out.stdout.strip()))
-        ours = {row["path"] for row in build["written"]} | set(json.loads(install.read(os.path.join(self.repo, install.LOCK)))["files"]) | {install.CONFIG, install.LOCK, ".claude/settings.json", ".gitignore", ".team/.gitignore"}
-        moved = [path for path in out.stdout.splitlines() if path not in ours]
+        """The repo goes on living. What was tried is what is there, plus what the setup added, exactly as it was tried."""
+        if os.path.exists(self.file("again")):
+            again = self.read("again")
+            if again.get("at", 0) > proof["at"] and again.get("findings") == proof["findings"] and again.get("tests") == proof["tests"]:
+                self.check_proof(again)
+                if again["verdict"] != "proven":
+                    raise Refused("tried again, it is not proven any more: %s" % "; ".join(again["why"]))
+                proof = again
+        renew = "try it again, the plan and the yes stay: prove.py %s --again" % self.repo
+        if now() - proof["at"] > OLD * 10 ** 9:
+            raise Refused("the proof is more than %d days old: %s" % (OLD // 86400, renew))
+        self.git("fetch", "-q", "origin", proof["base"].split("/", 1)[1])
+        changed = lambda a, b: set(filter(None, self.git("diff", "--name-only", "--no-renames", a, b).split("\n")))
+        ours = changed(self.git("merge-base", build["commit"], proof["base"]) if not self.within(build["commit"], proof["base"]) else self.git("rev-parse", build["commit"] + "^"), build["commit"])
+        edited = sorted(ours & changed(build["commit"], proof["base"]))
+        if edited:
+            raise Refused("on %s, this is not what was tried (%s): merge the setup as it is, or steps.py back build" % (proof["base"], ", ".join(edited[:5])))
+        moved = sorted(changed(proof["commit"], proof["base"]) - ours)
         if moved:
-            raise Refused("what checks the repo changed since it was proven (%s): steps.py back proof" % ", ".join(moved[:5]))
+            raise Refused("%s moved since the proof (%s): %s" % (proof["base"], ", ".join(moved[:5]), renew))
+
+    def within(self, commit, branch):
+        return subprocess.run(["git", "-C", self.repo, "merge-base", "--is-ancestor", commit, branch], capture_output=True).returncode == 0
 
     def status(self):
         for name, who, _ in STEPS:

@@ -2,6 +2,8 @@
 """prove.py — try the checks of a repo before anything depends on them. No model, nothing on GitHub, nothing merged.
 
 Usage: prove.py <repo> [--times <n>]     n: how often the same commit is tested. 2 by default, 3 for a thorough setup
+       prove.py <repo> --again           the repo moved, or the proof is old: tried again on what is there today. The
+                                         plan and the owner's yes stay (writes again.json)
 
 It works in fresh copies of the base branch, each with a git of its own, removed at the end: what your project's own
 setup does to git (hooks, settings) stays in there. It gives them the few variables cron has, because that is where the
@@ -49,6 +51,11 @@ def write(path, content, mode="w"):
         fh.write(content)
 
 
+def inside(tree, path):
+    """A real file of this copy, reached without leaving it."""
+    return os.path.isfile(path) and not os.path.islink(path) and os.path.realpath(path).startswith(os.path.realpath(tree) + os.sep)
+
+
 def failures(output):
     found = set()
     for line in FAILED.findall(COLOR.sub("", output)):
@@ -58,10 +65,10 @@ def failures(output):
 
 
 class Prover:
-    def __init__(self, repo, times):
-        self.repo, self.times = repo, times
+    def __init__(self, repo, times, again):
+        self.repo, self.times, self.again = repo, times, again
         self.dir = os.path.join(repo, ".team", ".bootstrap")
-        self.logs = os.path.join(self.dir, "proof")
+        self.logs = os.path.join(self.dir, "again" if again else "proof")
         os.makedirs(self.logs, exist_ok=True)
         self.findings, errors = install.load_findings(os.path.join(self.dir, "findings.json"))
         if errors:
@@ -76,7 +83,8 @@ class Prover:
             used = install.config_in_use(fh.name)
         if used is None:
             raise steps.Refused("the config made from findings.json does not load")
-        self.settings = {k: used.get(k, "") for k in ("AUTOTEAM_BASE_BRANCH", "AUTOTEAM_PATH_PREPEND", "AUTOTEAM_PREPARE_CMD", "AUTOTEAM_VALIDATE_CMD", "AUTOTEAM_VALIDATOR_CMD", "AUTOTEAM_GATE_TIMEOUT")}
+        self.settings = {k: used.get(k, "") for k in ("AUTOTEAM_BASE_BRANCH", "AUTOTEAM_PATH_PREPEND", "AUTOTEAM_PREPARE_CMD", "AUTOTEAM_VALIDATE_CMD", "AUTOTEAM_VALIDATE_LIGHT_CMD",
+                                                    "AUTOTEAM_VALIDATE_FULL_CMD", "AUTOTEAM_NIGHTLY_CMD", "AUTOTEAM_LIGHT_PATHS", "AUTOTEAM_VALIDATOR_CMD", "AUTOTEAM_GATE_TIMEOUT")}
         self.env = {"HOME": os.environ["HOME"], "LOGNAME": os.environ.get("LOGNAME") or os.environ.get("USER") or "", "SHELL": "/bin/sh",
                     "PATH": ":".join(filter(None, [self.settings["AUTOTEAM_PATH_PREPEND"], "/usr/bin:/bin"]))}
         self.prepare, self.validate = self.settings["AUTOTEAM_PREPARE_CMD"] or ":", self.settings["AUTOTEAM_VALIDATE_CMD"]
@@ -106,10 +114,10 @@ class Prover:
                 except ProcessLookupError:
                     pass
                 job.wait()
-        with open(log, encoding="utf-8", errors="replace") as fh:
+        with open(log, encoding="utf-8", errors="replace", newline="") as fh:   # a carriage return is not the end of a line
             said = fh.read()
         took = round(time.time() - began)
-        self.runs.append({"name": name, "command": command, "exit": code, "seconds": took, "log": "proof/%s.log" % name, "log_sha": steps.sha(log)})
+        self.runs.append({"name": name, "command": command, "exit": code, "seconds": took, "log": "%s/%s.log" % (os.path.basename(self.logs), name), "log_sha": steps.sha(log)})
         print("%-12s exit %-3d %4ds  %s" % (name, code, took, command.split("\n")[0][:80]), flush=True)
         return code, said
 
@@ -128,16 +136,23 @@ class Prover:
         return path
 
     def after(self, command):
-        """The command, in the same shell as the preparation: what that one exports, this one sees."""
-        return "{ %s\n} && { %s\n}" % (self.prepare, command)
+        """The command, in the same shell as the preparation: what that one exports, this one sees. It says when that one is done."""
+        self.ready = os.path.join(self.work, "ready")
+        if os.path.exists(self.ready):
+            os.remove(self.ready)
+        return "{ %s\n} && : > %s && { %s\n}" % (self.prepare, shlex.quote(self.ready), command)
+
+    def failed(self, code):
+        """The checks said no. A setup that failed, a crash, a missing tool or a timeout says nothing."""
+        return 0 < code < 124 and os.path.exists(self.ready)
 
     def reviewer(self):
         command = self.settings["AUTOTEAM_VALIDATOR_CMD"] or "codex exec -s read-only"
         code, said = self.run("reviewer", command + " " + shlex.quote("Do not run anything. End with exactly one line: 'VERDICT: PASS'."),
                               self.repo, 300, "diff --git a/x b/x\n+ok\n", apart=True)
-        lines = [line.strip() for line in said.splitlines() if line.strip()]   # as codex_review.sh reads it: the last line, of its answer only
+        lines = [line.strip(" \t\r\f\v") for line in said.split("\n") if line.strip()]   # as codex_review.sh reads it: the last line, of its answer only
         if code or not lines or lines[-1] != "VERDICT: PASS":
-            self.why.append("the external reviewer does not answer from cron (proof/reviewer.log)")
+            self.why.append("the external reviewer does not answer from cron (reviewer.log)")
 
     def baselines(self):
         """The same commit, several times. -> True if the checks pass each time."""
@@ -153,55 +168,58 @@ class Prover:
         if LATE in codes:
             self.why.append("the checks do not finish in %d seconds" % self.limit)
         elif codes & {126, 127}:
-            self.why.append("a command of the checks does not exist where the gate runs (proof/base-1.log)")
+            self.why.append("a command of the checks does not exist where the gate runs (base-1.log)")
         elif len(codes) > 1 or codes != {0} and any(names != seen[0][1] for _, names in seen):
             changed = set().union(*(names for _, names in seen)) - set.intersection(*(names for _, names in seen))
             self.why.append("the same commit does not give the same answer twice: %s" % ("; ".join(sorted(changed)[:5]) or "see the logs"))
         elif codes != {0}:
-            self.why.append("the checks fail on %s as it is: %s" % (self.base, "; ".join(sorted(seen[0][1])[:5]) or "see proof/base-1.log"))
+            self.why.append("the checks fail on %s as it is: %s" % (self.base, "; ".join(sorted(seen[0][1])[:5]) or "see base-1.log"))
+        for name, command in self.others() if codes == {0} else ():
+            if self.run("base-" + name, self.after(command), self.tree("base-" + name))[0]:
+                self.why.append("the %s checks fail on %s as it is (base-%s.log)" % (name, self.base, name))
+        if self.settings["AUTOTEAM_NIGHTLY_CMD"]:
+            self.notes.append("the command of the night was not tried here: its first run says whether it passes")
         return codes == {0}
 
-    def swap(self, tree, probe):
-        path = os.path.realpath(os.path.join(tree, probe["file"]))
-        if not path.startswith(os.path.realpath(tree) + os.sep):
-            raise steps.Refused("a probe leaves the repo: %s" % probe["file"])
-        before = install.read(path)
-        if before.count(probe["find"]) != 1:
-            return False
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(before.replace(probe["find"], probe["replace"]))
-        return True
+    def others(self):
+        """What the gate runs instead for a risky or a light change, when it is something else."""
+        for name in ("full", "light"):
+            command = self.settings["AUTOTEAM_VALIDATE_%s_CMD" % name.upper()]
+            if command and command != self.validate:
+                yield name, command
 
     def probing(self):
         """Which breaks are noticed by the test that should notice them. All in one copy and one shell, prepared once."""
         tree, results = self.tree("probes"), []
-        quote, work = shlex.quote, tempfile.mkdtemp(prefix="nightpack-proof-")
-        script = []
+        quote, work = shlex.quote, self.work
+        # Written by this script, not by the shell: the setup or a test may have moved, or put a link where the file was.
+        put = "%s %s --put" % (quote(sys.executable), quote(os.path.abspath(__file__)))
+        script = ["set +eu; trap - ERR"]
         for n, probe in enumerate(self.probes, 1):
-            right = raw(os.path.join(tree, probe["file"])) if os.path.isfile(os.path.join(tree, probe["file"])) else ""
-            inside = os.path.realpath(os.path.join(tree, probe["file"])).startswith(os.path.realpath(tree) + os.sep)
+            path = os.path.join(tree, probe["file"])
+            right = raw(path) if inside(tree, path) else ""
             results.append(dict(probe, noticed=False))
-            if not inside or right.count(probe["find"]) != 1:
+            if right.count(probe["find"]) != 1:
                 results[-1]["why"] = "its text is not in %s, or more than once" % self.base
                 continue
+            write(os.path.join(work, "%d.right" % n), right)
             write(os.path.join(work, "%d.wrong" % n), right.replace(probe["find"], probe["replace"]))
-            one = "timeout -k 5 %d bash -c %s </dev/null; echo $? > %s" % (min(self.limit, 600), quote(probe["cmd"]), quote(os.path.join(work, "%d." % n)))
-            script += ["echo '== %d, as it is'" % n, one + "ok", "cat %s > %s" % (quote(os.path.join(work, "%d.wrong" % n)), quote(probe["file"])),
-                       "echo '== %d, broken'" % n, one + "broken", "git checkout -q -- %s" % quote(probe["file"])]
-        try:
-            if script:
-                code, _ = self.run("probes", self.after("\n".join(script)), tree)
-                if code == LATE:
-                    self.notes.append("the broken lines were not all tried: it took more than %d seconds" % self.limit)
-            for n, result in enumerate(results, 1):
-                if "why" in result:
-                    continue
-                codes = [int(install.read(os.path.join(work, "%d.%s" % (n, k))) or -1) if os.path.exists(os.path.join(work, "%d.%s" % (n, k))) else None for k in ("ok", "broken")]
-                result["noticed"] = codes[0] == 0 and codes[1] not in (None, -1, 0, LATE, 126, 127, 137)
-                result["why"] = "" if result["noticed"] else "its test was not tried" if None in codes else "its test does not pass before the break" if codes[0] \
-                    else "the test still passes when the line is broken" if codes[1] == 0 else "the test does not finish, or does not start"
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
+            one = "( cd %s && exec timeout -k 5 %d bash -c %s ) </dev/null; echo $? > %s" % (quote(tree), min(self.limit, 600), quote(probe["cmd"]), quote(os.path.join(work, "%d." % n)))
+            swap = lambda which: "%s %s %s %s" % (put, quote(os.path.join(work, "%d.%s" % (n, which))), quote(tree), quote(probe["file"]))
+            script += ["echo '== %d, as it is'" % n, one + "ok", "%s && {" % swap("wrong"), "echo '== %d, broken'" % n, one + "broken", "}", swap("right")]
+        code = self.run("probes", self.after("\n".join(script)), tree)[0] if len(script) > 1 else 0
+        if code == LATE:
+            self.notes.append("the broken lines were not all tried: it took more than %d seconds" % self.limit)
+        for n, result in enumerate(results, 1):
+            if "why" in result:
+                continue
+            codes = []
+            for which in ("ok", "broken"):
+                path = os.path.join(work, "%d.%s" % (n, which))
+                codes.append(int(install.read(path).strip() or -1) if os.path.exists(path) else None)
+            result["noticed"] = codes[0] == 0 and codes[1] is not None and 0 < codes[1] < 124
+            result["why"] = "" if result["noticed"] else "its test was not tried" if None in codes else "its test does not pass before the break" if codes[0] \
+                else "the test still passes when the line is broken" if codes[1] == 0 else "the test crashes, does not finish or does not start"
         for result in results:
             if not result["noticed"]:
                 self.notes.append("not covered: %s, %s" % (result["file"], result["why"]))
@@ -224,15 +242,18 @@ class Prover:
             if repaired:
                 write(path, right)
                 self.commit_in(tree, "repaired", probe["file"])
-            return self.run(name, self.after(self.validate), tree)[0]
-        broken, repaired = branch("earlier", False), branch("repaired", True)
-        if repaired:
-            self.why.append("the checks fail on a harmless branch (proof/repaired.log)")
-        elif broken in (LATE, 126, 127):
-            self.why.append("the checks do not finish when a line is broken (proof/earlier.log)")
-        elif not broken:
-            self.why.append("%s is broken in an earlier commit of the branch, its own test sees it, and the checks let it through (proof/earlier.log)" % probe["file"])
-        return bool(broken) and not repaired
+            return tree
+        tree, seen = branch("earlier", False), True
+        for name, command in [("", self.validate)] + [("-full", c) for n, c in self.others() if n == "full"]:
+            code, _ = self.run("earlier" + name, self.after(command), tree if not name else branch("earlier" + name, False))
+            if not self.failed(code):
+                seen = False
+                self.why.append(("%s is broken in an earlier commit of the branch, its own test sees it, and the checks let it through (earlier%s.log)" if code == 0
+                                 else "%s is broken in an earlier commit, and the checks could not say so: they crash, do not finish or are not set up (earlier%s.log)") % (probe["file"], name))
+        code, _ = self.run("repaired", self.after(self.validate), branch("repaired", True))
+        if code:
+            self.why.append("the checks fail on a harmless branch (repaired.log)")
+        return seen and not code
 
     def commit_in(self, tree, message, path):
         me = ("-c", "user.name=nightpack", "-c", "user.email=nightpack@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
@@ -245,6 +266,7 @@ class Prover:
         self.git("fetch", "-q", "origin", self.findings["repo"]["default_branch"])
         self.commit = self.git("rev-parse", self.base)
         probes, earlier = [], None
+        self.work = tempfile.mkdtemp(prefix="nightpack-proof-")
         try:
             if not self.validate.strip():
                 self.why.append("there is no command to check a change with")
@@ -256,15 +278,15 @@ class Prover:
                     if noticed:
                         earlier = self.earlier(noticed[0])
         finally:
-            for path in self.trees:   # only folders it made itself, see tree()
+            for path in self.trees + [self.work]:   # only folders it made itself
                 shutil.rmtree(path, ignore_errors=True)
         slowest = max([r["seconds"] for r in self.runs if r["name"].startswith("base-")] or [0])
         if slowest * 3 > self.limit:
             self.notes.append("the checks take %ds: gate_timeout_seconds should be at least %d" % (slowest, slowest * 3))
-        proof = {"made_by": "prove.py", "verdict": "not proven" if self.why else "proven", "why": self.why, "notes": self.notes, "commit": self.commit, "base": self.base, "settings": self.settings,
+        proof = {"made_by": "prove.py", "at": time.time_ns(), "verdict": "not proven" if self.why else "proven", "why": self.why, "notes": self.notes, "commit": self.commit, "base": self.base, "settings": self.settings,
                  "findings": steps.sha(os.path.join(self.dir, "findings.json")), "tests": steps.sha(os.path.join(self.dir, "survey-tests.json")),
                  "slowest": slowest, "probes": probes, "earlier": earlier, "runs": self.runs}
-        with open(os.path.join(self.dir, "proof.json"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(self.dir, "again.json" if self.again else "proof.json"), "w", encoding="utf-8") as fh:
             json.dump(proof, fh, indent=1)
         print("\n" + proof["verdict"])
         for line in self.why + self.notes:
@@ -273,10 +295,17 @@ class Prover:
 
 
 def main(args):
-    times = 2
+    if len(args) == 4 and args[0] == "--put":
+        path = os.path.join(args[2], args[3])
+        if not inside(args[2], path):
+            print("%s is not a file of this copy any more: left alone" % path)
+            return 1
+        write(path, raw(args[1]))
+        return 0
+    times, again = 2, args[1:] == ["--again"]
     if len(args) == 3 and args[1] == "--times" and args[2].isdigit() and 2 <= int(args[2]) <= 9:
         times = int(args[2])
-    elif len(args) != 1:
+    elif len(args) != 1 and not again:
         print(__doc__, file=sys.stderr)
         return 2
     top = subprocess.run(["git", "-C", args[0], "rev-parse", "--show-toplevel"], capture_output=True, text=True)
@@ -284,7 +313,7 @@ def main(args):
         print("not a git repository: %s" % args[0], file=sys.stderr)
         return 2
     try:
-        return Prover(top.stdout.strip(), times).prove()
+        return Prover(top.stdout.strip(), times, again).prove()
     except (steps.Refused, OSError, ValueError) as problem:
         print("COULD NOT TRY: %s" % problem, file=sys.stderr)
         return 2

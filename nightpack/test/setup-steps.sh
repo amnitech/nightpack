@@ -21,34 +21,35 @@ edit() { python3 -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); 
 fresh() { git init -q -b main "$tmp/$1" 2>/dev/null; cd "$tmp/$1" || exit 1; echo x > app.py; git add .; git commit -qm base; }
 
 doors() {
-fresh r; no "nothing has begun" 'no installation has begun' next
+fresh r; git init -q --bare "$tmp/r.git"; git remote add origin "$tmp/r.git"; git push -q origin main; no "nothing has begun" 'no installation has begun' next
 s begin; ok "it begins, and git sees nothing"        "$? $(git status --porcelain | wc -l | tr -d ' ')" "0 0"
 s next; ok "first the person, alone"                 "$(grep -c '^[a-z]' "$tmp/out") $(said '^intent')" "1 1"
 no "no step on an empty file" 'intent.json' done intent
 no "nor before its turn" 'comes after survey-code' done picture
-to intent; s next; ok "then four readers at once, with their questions" "$(said '^survey-') $(said 'at the same time') $(said '  asked ')" "4 4 18"
+to intent; s next; ok "then four readers at once, with their questions" "$(said '^survey-') $(said 'at the same time') $(said '  asked ')" "4 4 19"
 to survey-ways; python3 - "$B" <<'P'
 import json, sys
 json.dump({"claims": [{"question": q, "says": "x", "status": "read", "source": "/etc/hostname"} for q in ("rules", "habits", "skills", "private")]}, open(sys.argv[1] + "/survey-ways.json", "w"))
 P
 no "outside the repo, when the owner said no" 'did not say it may be read' done survey-ways
 edit survey-ways 'd["claims"] = d["claims"][:1]; d["claims"][0].update(source="nowhere.md:3")'; no "a source that does not exist" 'does not exist' done survey-ways
-edit survey-ways 'd["claims"][0].update(source="app.py:1")'; no "a question nobody answered" 'no answer to: habits, skills, private' done survey-ways
+edit survey-ways 'd["claims"][0].update(source="app.py:9")'; no "a line that is not there" 'has no line 9' done survey-ways; edit survey-ways 'd["claims"][0].update(source=["app.py:1", "app.py"])'; no "a question nobody answered" 'no answer to: habits, skills, private' done survey-ways
 edit survey-ways 'd["claims"][0].update(status="told", source="")'; no "a claim from nowhere" 'where does it come from' done survey-ways
 edit survey-tests 'd["probes"] = [{"file": "app.py", "find": "zz", "replace": "y", "cmd": "true"}]'; no "a line to break that is not there" 'is 0 times in app.py' done survey-tests
 to survey-ways; edit survey-code 'd["claims"][0].update(status="unknown")'; s done survey-code
 sha() { sha256sum "$B/$1.json" | cut -d' ' -f1; }; cp "$KIT/test/fixtures/example-findings.json" "$B/findings.json"; echo "{\"findings\": \"$(sha findings)\", \"contradictions\": [], \"unknown\": []}" > "$B/picture.json"
 no "what a reader does not know is not lost on the way" 'code/parts' done picture
 to picture; s back proof x; echo '{"made_by": "me"}' > "$B/proof.json"; no "a proof written by hand" 'prove.py writes this file' done proof
-to proof; echo changed > "$B/proof.log"; s next; ok "nor holds one whose output changed" "$(said '^proof')" 1; touch "$B/proof.json"; no "or can be closed again" 'gone or changed' done proof
+to proof; echo changed > "$B/base-1.log"; s next; ok "nor holds one whose output changed" "$(said '^proof')" 1; touch "$B/proof.json"; no "or can be closed again" 'gone or changed' done proof
 to proof; s back proof "again"; no "sent back, the same old file does not close it" 'do it again' done proof
-to proof; edit proof 'd["runs"] = d["runs"][:3]'; no "proven, and not all of it was tried" 'was not tried: earlier, repaired' done proof
+to proof; edit proof 'd["runs"] = d["runs"][:3]'; no "proven, and not all of it was tried" 'was not tried: earlier, probes, repaired' done proof
+to proof; edit proof 'd["runs"][5]["exit"] = 1'; no "proven, against its own runs" 'say otherwise' done proof
 to plan; for c in "a merge above the ceiling|d[\"merging\"] = \"1\"|further than what the owner" "no promise|d[\"promises\"] = []|promises: at least 1" "no pause to try|d[\"promises\"] = [p for p in d[\"promises\"] if p[\"id\"] != \"pause\"]|.pause. is missing" "no example and no reason|del d[\"few_examples\"]|five real issues"; do
 	IFS='|' read -r name how why <<< "$c"; to plan; edit plan "$how"; no "a plan with $name" "$why" done plan; done
 to proof; edit intent 'd["never"] = [{"what": "touch the live database"}]'; s done intent; s next; ok "the owner adds something: all of it is done again" "$(said '^survey-')" 4
 to plan; cp "$B/plan.json" "$tmp/p"; edit proof 'd["verdict"] = "not proven"; d["why"] = ["red"]'; s done proof; no "checks that prove nothing: no loop" 'loop must be tests-first' done plan
 edit plan 'd["loop"] = "tests-first"'; s done plan; ok "but a campaign that adds tests" "$?" 0
-edit proof 'd["verdict"] = "proven"; d["probes"] = [{"noticed": True, "file": "app.py"}, {"noticed": False, "file": "pay.py", "why": "still passes"}]'; s done proof; no "a hole the proof found is in the plan" 'pay.py is missing' done plan
+edit proof 'd["verdict"] = "proven"; d["why"] = []; d["probes"] = [{"noticed": True, "file": "app.py"}, {"noticed": False, "file": "pay.py", "why": "still passes"}]'; s done proof; no "a hole the proof found is in the plan" 'pay.py is missing' done plan
 to intent; edit intent 'd["never"] = [{"what": "live db"}]; d["mode"] = "thorough"; d["ceiling"] = "1"'; s done intent
 for f in survey-code survey-tests survey-machines survey-ways picture proof; do touch "$B/$f.json"; s done $f; done
 edit plan 'd["loop"] = "on"; d["rules"] = [{"what": "x", "strength": "told", "how": "x", "never": "live db"}]; d["uncovered"] = [{"what": "pay.py", "would_cover": "x"}]'; no "what must never happen, only written down" 'telling an agent is not enough' done plan
@@ -58,16 +59,25 @@ to plan; echo '{"by": "m", "read": "x", "plan": "old", "holes": []}' > "$B/attac
 echo "{\"by\": \"m\", \"read\": \"x\", \"plan\": \"$(sha plan)\", \"holes\": [{\"what\": \"a hole\", \"answer\": \"\", \"open\": true}]}" > "$B/attack.json"; no "a hole without an answer" 'answer missing' done attack
 edit attack 'd["holes"][0]["answer"] = "later"'; no "a hole left open" 'still open' done attack
 to attack; no "no agent approves" 'only the owner' done approval; no "maybe is not yes" 'only a yes' approve maybe later; to approval; edit plan 'd["cost"] = "more"'; s status; ok "the plan moves after the yes: no yes any more" "$(grep -c 'to do again' "$tmp/out") $(said 'approval .*to do again')" "3 1"
-cp "$KIT/core/team/lane.sh" .team/; echo '{"files": {".team/lane.sh": ""}}' > .nightpack.json; printf 'AUTOTEAM_AUTOMERGE="0"\n' > .team/autoteam.config.sh; to build; echo 'AUTOTEAM_AUTOMERGE="1"' > .team/autoteam.config.sh; edit build "d['config'] = '$(sha256sum .team/autoteam.config.sh | cut -d' ' -f1)'"; no "the config merges more than the plan" "was planned" done build
-printf 'AUTOTEAM_AUTOMERGE="0"\n' > .team/autoteam.config.sh; to build; printf 'AUTOTEAM_AUTOMERGE="0"\nAUTOTEAM_VALIDATE_CMD="make lint"\n' > .team/autoteam.config.sh; edit build "d['config'] = '$(sha256sum .team/autoteam.config.sh | cut -d' ' -f1)'"; no "the gate runs something else than what was proven" "was proven" done build
-printf 'AUTOTEAM_AUTOMERGE="0"\n' > .team/autoteam.config.sh; to verify; edit verify 'd["promises"][0]["result"] = "it should"'; no "a promise that should hold" 'does not hold' done verify
+printf 'AUTOTEAM_AUTOMERGE="0"\n' > .team/autoteam.config.sh; git add .; git commit -qm setup; git push -q origin main; to build; echo 'AUTOTEAM_AUTOMERGE="1"' > .team/autoteam.config.sh; git commit -qam merging; edit build "d['commit'] = '$(git rev-parse HEAD)'; d['config'] = '$(sha256sum .team/autoteam.config.sh | cut -d' ' -f1)'"; no "the config merges more than the plan" "was planned" done build
+git reset -q --hard origin/main; to build; printf 'AUTOTEAM_AUTOMERGE="0"\nAUTOTEAM_VALIDATE_CMD="make lint"\n' > .team/autoteam.config.sh; git commit -qam lint; edit build "d['commit'] = '$(git rev-parse HEAD)'; d['config'] = '$(sha256sum .team/autoteam.config.sh | cut -d' ' -f1)'"; no "the gate runs something else than what was proven" "was proven" done build
+git reset -q --hard origin/main; to build; echo x > left.txt; touch "$B/build.json"; no "something not committed" 'not the last one' done build; rm left.txt; to verify; edit verify 'd["promises"][0]["result"] = "it should"'; no "a promise that should hold" 'does not hold' done verify
 edit verify 'd["promises"] = []'; no "a promise nobody tried" 'promises: at least 1' done verify; no "not finished: not ready" 'verify' ready
 to verify; : > "$B/verify/pause.txt"; s next; ok "a proof that is emptied afterwards" "$(said '^verify')" 1; touch "$B/verify.json"; no "is no proof" 'with the output' done verify
-to verify; git add -A; git commit -qm built; s ready; ok "all of it: ready, and how far" "$? $(cat "$tmp/out")" "0 ready: merging=0 loop=on mode=fast"
-echo y > app.py; git commit -qam "the product goes on"; s ready; ok "the product changed: still ready" "$?" 0
-mkdir -p .github/workflows; echo x > .github/workflows/ci.yml; git add .; git commit -qm ci; no "what checks it changed: not any more" 'ci.yml): steps.py back proof' ready; git revert --no-edit HEAD > /dev/null
+to verify; s ready; ok "all of it: ready, and how far" "$? $(cat "$tmp/out")" "0 ready: merging=0 loop=on mode=fast"
+again() { cp "$B/proof.json" "$B/again.json"; edit again "d['at'] += 10 ** 9; d['commit'] = '$(git rev-parse HEAD)'; $1"; }
+echo y > app.py; git commit -qam "the product goes on"; git push -q origin main; no "the repo moved: tried again first" 'moved since the proof (app.py)' ready
+again pass; s ready; ok "tried again: ready, with the same yes"       "$?" 0
+again 'd["verdict"] = "not proven"; d["why"] = ["red"]'; no "tried again, and it fails" 'not proven any more: red' ready; again pass
+edit again 'd["at"] -= 8 * 86400 * 10 ** 9'; edit proof 'pass'; mv "$B/again.json" "$tmp/a"; python3 - "$B/run.json" <<'P'
+import json, os, sys, hashlib
+d = os.path.dirname(sys.argv[1]); p = json.load(open(d + "/proof.json")); p["at"] -= 8 * 86400 * 10 ** 9; json.dump(p, open(d + "/proof.json", "w"))
+P
+touch "$B/proof.json"; s done proof; no "a new date on an old proof changes nothing" 'not finished' ready; rm -f "$B/again.json"
+git revert --no-edit HEAD > /dev/null; git push -q origin main; to verify
+echo '# mine' >> .team/autoteam.config.sh; git commit -qam mine; git push -q origin main; no "the setup was edited on its way" 'as it is now' ready; git revert --no-edit HEAD > /dev/null; git push -q origin main; to verify
 echo '# mine' >> .team/autoteam.config.sh; no "the config was edited since" 'as it is now' ready
-to verify; for _ in 1 2 3 4; do s back verify "they disagree"; to verify; done; s next; s back verify "still"; s next; ok "sent back for ever: a person" "$? $(said 'ask the owner')" "3 1"
+git reset -q --hard origin/main; to verify; for _ in 1 2 3 4; do s back verify "they disagree"; to verify; done; s next; s back verify "still"; s next; ok "sent back for ever: a person" "$? $(said 'ask the owner')" "3 1"
 to intent; echo '{"claims": 3, "probes": 4}' > "$B/survey-code.json"; no "a file that holds something else" 'claims' done survey-code
 echo '{' > "$B/run.json"; no "a damaged state" 'is damaged' next
 }
@@ -108,6 +118,11 @@ edit findings 'd["inventory"]["validator"]["resolved_cmd"] = "bash -c \"cat > /d
 make lint 'grep -q add add.sh'; edit findings 'd["prepare_cmd"] = "mkdir .deps"'; prove; ok "checks without the tests, and a setup that runs once" "$? $(p 'd["earlier"]') $(said 'and the checks let it through')" "1 False 1"
 make env '[ "$RATE" = 5 ] && bash t.sh'; edit findings 'd["prepare_cmd"] = "export RATE=5"'; probes '[{"file": "add.sh", "find": "$1 + $2", "replace": "$1 - $2", "cmd": "[ \"$RATE\" = 5 ] && bash t.sh"}]'; prove; ok "what the setup exports, the tests see" "$?" 0
 make hooks 'bash t.sh'; edit findings 'd["prepare_cmd"] = "git config core.hooksPath evil; git tag evil"'; prove; ok "what the setup does to git stays in the copy" "$? $(git config core.hooksPath) $(git tag | wc -l | tr -d ' ')" "0  0"
+make full 'bash t.sh'; edit findings 'd["validate_full_cmd"] = "true"'; prove; ok "the checks for risky changes, weaker than the others" "$? $(said 'let it through (earlier-full.log)')" "1 1"
+make strict 'bash t.sh'; edit findings 'd["prepare_cmd"] = "mkdir -p sub; cd sub; set -e; cd .."'; prove; ok "a setup that stops at the first failure" "$?" 0
+make crash 'bash t.sh'; probes '[{"file": "half.sh", "find": "$1 / 2", "replace": "$1 / 3", "cmd": "grep -q 2 half.sh || kill -SEGV $$"}]'; prove; ok "a test that crashes notices nothing" "$? $(said 'the test crashes')" "1 1"
+make moved 'bash t.sh'; echo keep > "$tmp/theirs"; edit findings "d['prepare_cmd'] = 'rm add.sh; ln -s $tmp/theirs add.sh'"; prove; ok "a link put where the file was is not followed" "$(cat "$tmp/theirs")" keep
+make again 'bash t.sh'; prove; prove --again; ok "--again leaves the first proof alone" "$? $(ls $B/again.json $B/proof.json | wc -l | tr -d ' ')" "0 2"
 make none ''; prove; ok "nothing to check with: said, and it can be closed" "$? $(said 'no command to check') $(p 'd["runs"]')" "1 1 []"
 make taken 'bash t.sh'; mkdir ../wt-proof-base1; echo mine > ../wt-proof-base1/x; prove; ok "a folder in the way is not ours to delete" "$? $(cat ../wt-proof-base1/x)" "2 mine"
 }

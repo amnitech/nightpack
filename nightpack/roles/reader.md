@@ -11,9 +11,16 @@ can hand over.
 {"claims": [{"question": "suites", "says": "…", "status": "read", "source": "package.json:12"}]}
 ```
 
-Answer every question you were given, several claims per question if needed.
+Answer every question you were given, several claims per question if needed. Several files for one claim: `"source": ["a.ts:3", "b.ts:9"]`.
+Look at each line you name once more before you hand over: a wrong line number is a wrong source. Your scripts and notes go in the drafts
+folder you were given: the other readers work at the same time.
 
-- **code**: start from what is built and started, not from the folder names. Say which parts nothing tests.
+- The checkout is older than GitHub (`git fetch`, then compare): say it first, it may change everything. Describe what is on GitHub, as `run`.
+- A file says what another machine does: that the file says so is `read`; whether that machine still does it is `unknown`. Two claims.
+- A script outside the repo that cron or a service of this machine runs here: you may open it. That is not a private note. Its status is `run`.
+
+- **code**: start from what is built and started, not from the folder names. Follow the money, the data and the way a
+  merged change reaches users.
 - **tests**: read what a suite does, not its name. A command counts when you know what it needs to run here. Look for tests
   that are skipped, retried, or allowed to fail. Evaluations of an AI's answers are not tests: score and tolerance.
   Also `"probes"`: lines that a named test must notice when they break, one per important part, three at least if you can.
@@ -23,6 +30,6 @@ Answer every question you were given, several claims per question if needed.
   ```
 - **machines**: CI workflows, cron (`crontab -l`), services, hooks, deploy scripts. Who else puts labels, opens branches, or merges?
   An earlier loop, a bot, another machine named in a file: if you cannot reach it, that is `unknown`, and it matters.
-- **ways**: instruction files, `.claude/`, the last thirty merged and refused pull requests with their comments
-  (`gh pr list --state all`), the commit history. A rule nobody follows is worth saying. Outside the repo, only the folders in `intent.json`,
+- **ways**: instruction files, `.claude/`, the last thirty merged pull requests, and those closed without a merge, with
+  their comments (`gh pr list --state all`), the commit history. A rule nobody follows is worth saying. Outside the repo, only the folders in `intent.json`,
   and only if `allowed` is true. If not, answer `private` with `unknown`. Never quote a session: write the rule it shows.

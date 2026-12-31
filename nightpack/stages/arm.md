@@ -35,7 +35,8 @@ agent holding their `gh` credentials.
 ```
 
 `--print` lists every reason to refuse as `BLOCKED:` lines. Fix each at its source (a missing tool: install
-it; a wrong value: correct the config, commit and push); never edit around the check. The second command creates the
+it; a wrong value: `steps.py . back` to the step it comes from); never edit around the check. "Moved since the proof": `prove.py . --again`, a few
+minutes, and the owner's yes stays. The second command creates the
 missing labels, proves that `.team/PAUSE` stops both the orchestrator and the gate, and only then
 adds the cron lines. Running it again changes nothing.
 

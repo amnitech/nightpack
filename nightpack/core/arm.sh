@@ -18,11 +18,15 @@ command -v crontab >/dev/null || { echo "BLOCKED: no crontab command on this mac
 CUR="$(crontab -l 2>&1)" || { grep -qi 'no crontab' <<< "$CUR" || { echo "BLOCKED: cannot read the crontab: $CUR" >&2; exit 1; }; CUR=""; }
 JOBS="run_orchestrator.sh gate_runner.sh run_sentinel.sh"
 # The path may be written plain or escaped (it has spaces), and ends there.
-# A line that is commented out starts nothing: it is not one of ours, and it stays.
+# Ours is a line that runs it: not a comment, and not another command that only names it.
 mine() {  # job [-v | -q], crontab on stdin
 	J1="$TEAM/$1" J2="$(printf %q "$TEAM/$1")" HOW="${2:-}" awk '
-		function has(p, i, c) { i = index($0, p); if (!i) return 0; c = substr($0, i + length(p), 1); return c == "" || c == " " || c == "\t" || c == ">" || c == ";" || c == "\"" || c == "\047" }
-		{ m = $0 !~ /^[ \t]*#/ && (has(ENVIRON["J1"]) || has(ENVIRON["J2"])); if (m) found = 1; if (ENVIRON["HOW"] == "-v" ? !m : ENVIRON["HOW"] == "" && m) print }
+		function starts(c, p, e) { if (substr(c, 1, length(p)) != p) return 0; e = substr(c, length(p) + 1, 1); return e == "" || index(" \t>;\"\047", e) }
+		{ c = $0; m = 0
+		  if (sub(/^[ \t]*(@[a-z]+|[^ \t#=]+[ \t]+[^ \t]+[ \t]+[^ \t]+[ \t]+[^ \t]+[ \t]+[^ \t]+)[ \t]+/, "", c)) {
+			while (sub(/^[A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+/, "", c)) ; sub(/^((\/usr)?\/bin\/)?(ba)?sh[ \t]+/, "", c); sub(/^["\047]/, "", c)
+			m = starts(c, ENVIRON["J1"]) || starts(c, ENVIRON["J2"]) }
+		  if (m) found = 1; if (ENVIRON["HOW"] == "-v" ? !m : ENVIRON["HOW"] == "" && m) print }
 		END { exit ENVIRON["HOW"] == "-v" ? 0 : !found }'
 }
 line() {  # job -> its cron line

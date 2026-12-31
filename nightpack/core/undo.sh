@@ -16,6 +16,8 @@ B="$(source "$REPO/.team/autoteam.config.sh" 2>/dev/null; echo "${AUTOTEAM_BASE_
 g fetch -q origin "${B:-main}" || { echo "cannot fetch ${B:-main}" >&2; exit 1; }
 SHA="$(g log --first-parent -m --diff-filter=A --format=%H "origin/${B:-main}" -- .nightpack.json | head -1)"
 [ -n "$SHA" ] || { echo "no commit of ${B:-main} brought nightpack here: there is nothing to put back" >&2; exit 1; }
+[ "$(g rev-parse --is-shallow-repository)" = false ] || { echo "this checkout has only a part of the history, so what was there before is not known: git fetch --unshallow, then again" >&2; exit 1; }
+g rev-parse -q --verify "$SHA^" >/dev/null || { echo "$SHA has nothing before it: there is nothing to go back to" >&2; exit 1; }
 echo "installed by: $(g log -1 --format='%h %s (%as)' "$SHA")"
 echo "it changed:   $(g diff --name-only "$SHA^" "$SHA" | wc -l | tr -d ' ') files"
 [ "${2:-}" != --print ] || { echo "would take the cron lines away, and revert it on the branch nightpack-undo"; exit 0; }

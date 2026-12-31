@@ -10,5 +10,5 @@ In a worktree of its own, on a branch of its own: `git worktree add ../<prefix>-
 4. **One commit**: `undo.sh` takes back exactly that. Do not merge it: it is tried first.
 
 ```json
-{"tree": "/path/to/<prefix>-setup", "config": "<sha256 of its .team/autoteam.config.sh>", "written": [{"path": "…", "why": "<the line of the plan>"}]}
+{"tree": "/path/to/<prefix>-setup", "commit": "<its full sha>", "config": "<sha256 of its .team/autoteam.config.sh>", "written": [{"path": "…", "why": "<the line of the plan>"}]}
 ```
