@@ -32,6 +32,7 @@
 - Triage and grooming use one list of types and priorities. Grooming no longer copies the original report, which may hold private details, no longer calls a claim false because the git history shows nothing, and no longer closes what it could not reproduce. The triage agent no longer calls a model after each of its commands.
 - `AUTOTEAM_K` now limits what is in progress, not what each wake starts. While that many pull requests are still being tested, reviewed or fixed, nothing new starts, in a campaign or not, and the log says so. One that passed and waits for you takes no place, and the repair of a red night always gets in.
 - A wave is over only when its reading says yes to "do these changes work together?". Before, a "cannot tell" there weighed as little as one on a single criterion, and the next wave started. Now it waits for you, with the reviewer's reason: `wave.py retry` has it read again, `wave.py accept` goes on.
+- With Python 3.8 the loop no longer fails when it has to read when a usage limit resets: it waits for `AUTOTEAM_COOLDOWN_SECONDS`.
 - The critic reads a plan twice at most. What it still finds is shown to you before the question.
 - `AUTOTEAM_HOURS`: new work starts only at the hours you choose, for example `22-7`.
 - `.team/profile.md`: what every agent that writes code reads first. What the product is, which skill to open for what (yours first), how you work with the evidence for it, what is refused. It comes from the plan you approve.

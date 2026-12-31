@@ -8,7 +8,10 @@ import datetime
 import re
 import sys
 import time
-import zoneinfo
+try:
+    import zoneinfo
+except ImportError:   # Python 3.8: a time in a named zone cannot be read, so the default is waited
+    zoneinfo = None
 
 # "You've hit your 5-hour limit · resets 6:30pm (Europe/Paris)", "... weekly limit · resets Dec 7, 4am (Europe/Paris)", older ones, and codex:
 # "You've hit your usage limit. ... or try again at Dec 3rd, 2026 12:00 AM."
@@ -27,6 +30,8 @@ def until(line, now, default):
     if said is None and found:
         month, day, hour, minute, half, zone = found.groups()
         try:
+            if zone and not zoneinfo:
+                raise ValueError(zone)
             here = datetime.datetime.fromtimestamp(now, zoneinfo.ZoneInfo(zone) if zone else None)
             at = here.replace(hour=int(hour) % 12 + (12 if half.lower() == "pm" else 0), minute=int(minute or 0), second=0, microsecond=0)
             if month:
