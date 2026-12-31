@@ -11,7 +11,8 @@ except the repair of a red night. A wave is over when all of it is merged. Then:
   3. not met: one correction issue, twice at most, and the whole wave is checked again
      met: the next wave starts. What nobody could tell is shown to the owner, first thing
 
-Usage: wave.py start <plan.json>   freeze this plan and begin
+Usage: wave.py start <plan.json>   freeze this plan and begin. With --leave-open after it: what the corrections of a wave could
+                                   not settle waits for you, listed as not met, and the next wave starts meanwhile
        wave.py status              where it is, and what waits for you
        wave.py retry               you removed the obstacle: try again
        wave.py accept              you accept this wave as it is: go to the next one
@@ -273,6 +274,7 @@ class Campaign:
                 self.save("blocked", *self.state["stuck"])
                 return []
             merged, busy, todo, person, later = self.state["merged"], 0, [], [], []
+            planned = {batch["id"] for batch in self.wave["batches"]}
             batches = self.batches()
             here = {batch["id"] for batch in batches}   # an earlier wave is over: it holds nothing back
             found = {}
@@ -298,6 +300,11 @@ class Campaign:
                 else:
                     todo.append((batch, detail, "batch %d" % number))
             most = int(self.cfg["K"]) if self.cfg["K"].isdigit() and int(self.cfg["K"]) else 3
+            if person and not (todo or busy or later) and planned <= merged.keys() and self.may_leave():   # only a correction waits for a person
+                if not self.tested(tip):
+                    return []
+                self.advance(tip, left=person)
+                continue
             if todo or busy or person or later:
                 out = [self.offer(*one) for one in todo[:most]]
                 self.save("working" if out or busy else "blocked", *person, *(later if person else []))
@@ -307,8 +314,14 @@ class Campaign:
         return []
 
     # ── All of it is merged: is the whole any good? ─────────────────────────────────────────────
-    def judge(self, tip):
-        """True if there is something new to look at: the next wave, or a correction."""
+    def may_leave(self):
+        """Did the owner say that the next wave may start without this point? Never what a later batch was promised to stand on."""
+        here = {batch["id"] for batch in self.wave["batches"]}
+        rest = [batch for wave in self.plan["waves"][self.state["wave"] + 1:] for batch in wave["batches"]]
+        return bool(self.state.get("open") and self.state["corrections"] and self.state.get("read") and rest) and not any(here & set(batch["depends_on"]) for batch in rest)
+
+    def tested(self, tip):
+        """Do the night's tests pass on this commit? If not, they are asked for."""
         wanted = self.journal / "night-wanted"
         if not self.proven(tip):
             if (self.journal / "unproven").exists():
@@ -323,6 +336,12 @@ class Campaign:
             self.save("testing", why)
             return False
         wanted.unlink(missing_ok=True)
+        return True
+
+    def judge(self, tip):
+        """True if there is something new to look at: the next wave, or a correction."""
+        if not self.tested(tip):
+            return False
         seen = self.state["review"]
         if seen.get("commit") != tip:   # the tries go on: merges from elsewhere must not buy reviews for ever
             seen = self.state["review"] = dict(commit=tip, tries=seen.get("tries", 0), refused=seen.get("refused", 0), answers=None)
@@ -346,7 +365,11 @@ class Campaign:
         bad = [a for a in answers if a["answer"] == "NOT MET"]
         unknown = [a for a in answers if a["answer"] == "CANNOT TELL"]
         if bad:
+            self.state["read"] = answers   # what a correction leaves unsettled is told with these words
             if len(self.state["corrections"]) >= self.state["limit"]:
+                if self.may_leave():
+                    self.advance(tip, left=["%d corrections were not enough" % len(self.state["corrections"])])
+                    return True
                 self.stuck("%d corrections were not enough" % len(self.state["corrections"]), *(a["text"] + ": " + a["reason"] for a in bad))
                 return False
             try:
@@ -367,12 +390,12 @@ class Campaign:
         self.advance(tip)
         return True
 
-    def advance(self, tip, accepted=False):
-        seen = self.state["review"]
+    def advance(self, tip, accepted=False, left=()):
+        seen = self.state["review"] if not left else dict(commit=tip, answers=self.state["read"])
         self.state["done"].append(dict(
-            id=self.wave["id"], baseline=self.state["baseline"], end=tip, at=int(time.time()), accepted=accepted,
+            id=self.wave["id"], baseline=self.state["baseline"], end=tip, at=int(time.time()), accepted=accepted, left=list(left),
             corrections=self.state["corrections"], merged=self.state["merged"], answers=(seen.get("answers") or []) if seen.get("commit") == tip else []))
-        self.state.update(wave=self.state["wave"] + 1, baseline=tip, merged={}, offered={}, cuts={}, last=[], corrections=[], limit=ROUNDS, review={}, stuck=[], pending=None)
+        self.state.update(wave=self.state["wave"] + 1, baseline=tip, merged={}, offered={}, cuts={}, last=[], corrections=[], limit=ROUNDS, review={}, stuck=[], pending=None, read=None)
         self.save("finished" if self.state["wave"] >= len(self.plan["waves"]) else "working")
 
     def criteria(self):
@@ -453,7 +476,7 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
         except BlockingIOError:
             raise Refused("the loop is at work: %s when it is done, see .team/journal/cron-orchestrator.log" % what) from None
 
-    def start(self, path):
+    def start(self, path, leave=False):
         if self.load() and self.state["status"] != "finished":
             raise Refused("campaign %s is active: wave.py stop first" % self.plan["campaign"])
         self.alone("start")
@@ -501,7 +524,7 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
         self.archive()
         self.plan = plan
         self.write("plan.json", plan)
-        self.state = dict(version=1, reopened=reopened, wave=0, begin=tip, baseline=tip, status="working", why=[], merged={}, offered={}, cuts={}, last=[], corrections=[], limit=ROUNDS, review={}, stuck=[], pending=None, done=[])
+        self.state = dict(version=1, reopened=reopened, wave=0, begin=tip, baseline=tip, status="working", why=[], merged={}, offered={}, cuts={}, last=[], corrections=[], limit=ROUNDS, review={}, stuck=[], pending=None, done=[], open=leave, read=None)
         self.save()
 
     def drop(self, name):
@@ -562,12 +585,16 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
         lines += ["  - the last try did not get through: " + self.state["error"]] if self.state["error"] else []
         for wave in self.state["done"]:
             met = sum(a["answer"] == "MET" for a in wave["answers"])
-            lines.append("  wave %s done%s: %d of %d criteria met" % (wave["id"], ", accepted by you" if wave["accepted"] else "", met, len(wave["answers"])))
+            lines.append("  wave %s done%s: %d of %d criteria met" % (wave["id"], ", accepted by you" if wave["accepted"] else ", left open for you" if wave.get("left") else "", met, len(wave["answers"])))
+            lines += ["    waits for you: " + why for why in wave.get("left") or []]
+            lines += ["    not met: " + a["text"] for a in wave["answers"] if a["answer"] == "NOT MET"]
             lines += ["    could not tell: " + a["text"] for a in wave["answers"] if a["answer"] == "CANNOT TELL"]
         return "\n".join(lines)
 
 
 def main(args):
+    leave = args[:1] == ["start"] and args[2:] == ["--leave-open"]
+    args = args[:2] if leave else args
     if not args or args[0] not in ("start", "status", "retry", "accept", "stop", "next", "active", "refund", "cut", "drop") or len(args) != (2 if args[0] in ("start", "drop") else 1):
         print(__doc__.split("\n\n")[2], file=sys.stderr)
         return 2
@@ -577,7 +604,7 @@ def main(args):
     if command not in ("status", "active"):
         campaign.claim()
     if command == "start":
-        campaign.start(path)
+        campaign.start(path, leave)
     elif not campaign.load():
         if command in ("next", "active"):
             return 3

@@ -20,6 +20,7 @@
 - `core/prove.py` tries your checks where the loop will run them, twice on the same commit, breaks lines on purpose to see whether a test notices, and hides a break in an earlier commit of a branch.
 - You approve once, on a plan that shows what would become of your own issues. It asks before it reads anything outside the repo.
 - After a fast setup the loop opens tested pull requests and merges none. A thorough setup can go further, if you want: it breaks each part of the product on purpose, and only where your whole checks stop the break may a change merge without you (`AUTOTEAM_MERGE_PATHS`). Everything else waits, and says which proof is missing. Once a night one of those breaks is put back in a copy: if the checks let it through, a person merges until they stop it again.
+- `wave.py start plan.json --leave-open`: what the corrections of a wave could not settle waits for you, and the next wave starts meanwhile, unless one of its batches depends on it.
 - Few or no tests: it offers to add some first, instead of starting a loop without a net. One plan for the tests, a yes, an agent writes them on a branch without touching the product, a script shows that each one turns red when its line breaks. You merge them, and the setup goes on to the plan of the loop.
 - The critic reads a plan twice at most. What it still finds is shown to you before the question.
 - `AUTOTEAM_HOURS`: new work starts only at the hours you choose, for example `22-7`.

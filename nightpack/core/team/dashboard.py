@@ -79,7 +79,7 @@ def campaign(team):
     return dict(
         name=plan["campaign"], status=state["status"], why=state["why"][:50] + (["The last try did not get through: " + state["error"]] if state["error"] else []), at=state["at"], total=len(waves), number=min(state["wave"] + 1, len(waves)),
         wave=waves[min(state["wave"], len(waves) - 1)],
-        done=[dict(id=w["id"], at=w["at"], accepted=w["accepted"], corrections=len(w["corrections"]), criteria=len(w["answers"]),
+        done=[dict(id=w["id"], at=w["at"], accepted=w["accepted"], left=w.get("left") or [], corrections=len(w["corrections"]), criteria=len(w["answers"]),
                    met=sum(a["answer"] == "MET" for a in w["answers"]), open=[a for a in w["answers"] if a["answer"] != "MET"],
                    merged=sorted(pr for prs in w["merged"].values() for pr, _ in prs)) for n, w in enumerate(state["done"])
               # What nobody could tell stays, however old the wave.
