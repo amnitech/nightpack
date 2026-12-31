@@ -116,6 +116,12 @@ state 'del(.default)'; ok "all of it: the next one"  "$(next)" "batch 2: #3"
 state '.issues["1"] |= (.state = "OPEN" | .stateReason = "REOPENED")'; ok "reopened after its merge: done again" "$(next)" "batch 1: #1 #2"
 state '.issues["1"] |= (.state = "CLOSED" | .stateReason = "COMPLETED")'
 state '.issues["3"].state = "CLOSED"'; ok "closed by hand is not done" "$(next) $(is) $(why 'issue #3 was closed')" " blocked 0 0 1"
+state '.issues["3"].state = "OPEN"'; cp "$GH_STATE" "$tmp/before"; cp -r .team/journal/campaign "$tmp/kept"; next >/dev/null; lands 78 "Closes #3"; state '.stale = 99'
+ok "GitHub's lists stay late: asked again later, nobody is called" "$(python3 -c 'import sys, time; time.sleep = lambda s: 0; sys.dont_write_bytecode = True; sys.path.insert(0, ".team"); import wave
+try: wave.main(["next"])
+except wave.Stop as e: print(e)') $(why 'was closed')" "#78 was merged while the campaign was being read 0"
+state '.stale = 2'; ok "merged while it looked: read again, the wave is over" "$(next) $(is)" " testing 0 0"
+cp "$tmp/before" "$GH_STATE"; rm -rf .team/journal/campaign; cp -r "$tmp/kept" .team/journal/campaign
 state '.issues["3"] |= (.state = "OPEN" | .labels = ["paused"])'; ok "paused: said" "$(next) $(why 'carries the label paused')" " 1"
 state '.issues["3"].labels = []'; w retry; for _ in 1 2 3 4 5; do next >/dev/null; done
 ok "five tries, no pull request: a person"  "$(next) $(is) $(why 'tried 5 times')" " blocked 0 0 1"

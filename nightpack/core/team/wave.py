@@ -57,6 +57,10 @@ class Stop(Exception):
     """Could not: nothing was changed, ask again later."""
 
 
+class Moved(Exception):
+    """A pull request was merged between two questions to GitHub: look again."""
+
+
 class Refused(Exception):
     """Not like this: a person has to change something first."""
 
@@ -215,6 +219,9 @@ class Campaign:
                 proof.append([pr["number"], pr["commit"]])
                 self.state["reopened"] = [x for x in self.state["reopened"] if x != n]   # the next time counts
             else:
+                for late in opened:   # open when the list was read. If it is merged by now, that is what closed the issue
+                    if n in late["closes"] and run("gh", "pr", "view", str(late["number"]), "--json", "state", "--jq", ".state") == "MERGED":
+                        raise Moved("#%d was merged while the campaign was being read" % late["number"])
                 why.append("issue #%d was closed, and no pull request merged since the campaign began closes it" % n)
         if len(proof) == len(batch["issues"]):
             return "merged", [list(x) for x in sorted({tuple(x) for x in proof})]
@@ -258,6 +265,18 @@ class Campaign:
 
     def next(self):
         """Moves the campaign on as far as it goes now. Returns the batches to hand out."""
+        for wait in (2, 5, 15):
+            try:
+                return self.look()
+            except Moved:   # what was found is forgotten: GitHub's lists are read again, a little later
+                self.load()
+                time.sleep(wait)
+        try:
+            return self.look()
+        except Moved as problem:
+            raise Stop(str(problem)) from None   # its lists are late: the next wake asks again, and nobody is called
+
+    def look(self):
         self.state["last"] = []
         while self.state["status"] != "finished":
             tip = self.tip()
