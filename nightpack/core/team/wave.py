@@ -198,7 +198,7 @@ class Campaign:
     def room(self, opened):
         """How many may start, K, and how many are being checked, whoever opened them: they all go through the same gate, one at a time."""
         most = int(self.cfg["K"]) if re.fullmatch("[0-9]+", self.cfg["K"]) and int(self.cfg["K"]) else 3   # what is not a number is not "no limit"
-        queue = [pr for pr in opened if CHECKED & set(pr["labels"]) and not (pr["draft"] or pr["fork"] or self.held(pr["labels"]))]
+        queue = [pr for pr in opened if CHECKED & set(pr["labels"]) and not (pr["draft"] or pr.get("fork") or self.held(pr["labels"]))]
         # Those that wait for a broken base wait for its repair, which needs a place. K more at most: it may take a person.
         stopped = sum(1 for pr in queue if "gate:unavailable" in pr["labels"] and self.verdict(pr["number"]) == "base-red")
         return max(0, min(most - len(queue) + stopped, 2 * most - len(queue))), most, len(queue)
