@@ -19,7 +19,7 @@
 - `/nightpack` is now a chain of agents, one per step: four readers at once, an architect, a critic from another model, a builder, a verifier. A script, `core/steps.py`, holds their order: a step closes only on a complete file, made from what the others say today, and a plan that changes needs a new yes.
 - `core/prove.py` tries your checks where the loop will run them, twice on the same commit, breaks lines on purpose to see whether a test notices, and hides a break in an earlier commit of a branch.
 - You approve once, on a plan that shows what would become of your own issues. It asks before it reads anything outside the repo.
-- After the setup the loop opens tested pull requests and merges none. You turn merging on later, in the config.
+- After a fast setup the loop opens tested pull requests and merges none. A thorough setup can go further, if you want: it breaks each part of the product on purpose, and only where your whole checks stop the break may a change merge without you (`AUTOTEAM_MERGE_PATHS`). Everything else waits, and says which proof is missing.
 - Few or no tests: it offers to add some first, instead of starting a loop without a net. One plan for the tests, a yes, an agent writes them on a branch without touching the product, a script shows that each one turns red when its line breaks. You merge them, and the setup goes on to the plan of the loop.
 - The critic reads a plan twice at most. What it still finds is shown to you before the question.
 - `AUTOTEAM_HOURS`: new work starts only at the hours you choose, for example `22-7`.

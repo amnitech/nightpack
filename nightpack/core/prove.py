@@ -17,12 +17,15 @@ It answers these questions:
   - do they say the same thing twice about the same commit?
   - does each line named by the tests' reader ("probes") turn its test red when it breaks?
   - which tests already fail, when the checks run them through known_red.py? The owner accepts that list, or not;
+  - thorough only: do the whole checks catch a break in each part of the product ("parts" of findings.json)? Only the
+    parts where they do may ever merge without a person;
   - do the checks still see a break that sits in an earlier commit of the branch, not in the last one?
 
 Reads   .team/.bootstrap/findings.json and survey-tests.json
 Writes  .team/.bootstrap/proof.json, and the full output of every run in .team/.bootstrap/proof/
 Exit: 0 = proven · 1 = not proven, it says why · 2 = usage, or it could not try
 """
+import fnmatch
 import json
 import os
 import re
@@ -323,6 +326,40 @@ class Prover:
                 self.why.append("the checks fail on a harmless branch (repaired%s.log)" % name)
         return seen
 
+    def parts(self, probes):
+        """For each part: does its own test notice each break named there, and do the whole checks stop one? -> what may merge alone later."""
+        known = self.git("ls-tree", "-r", "--name-only", "-z", self.commit).split("\0")
+        found = []
+        for n, part in enumerate(self.findings.get("parts") or [], 1):
+            mine = lambda name: any(fnmatch.fnmatchcase(name, p) for p in part["paths"])
+            here, files = [p for p in probes if mine(p["file"])], [f for f in known if f and mine(f)]
+            blind, why = [p for p in here if not p["noticed"]], ""
+            if not here:
+                why = "no line of it was broken"
+            elif blind:
+                why = "a break in %s is not noticed: %s" % (blind[0]["file"], blind[0]["why"])
+            elif len(files) > 1 and len({p["file"] for p in here}) < 2:
+                why = "%d files, and a break was tried in one only" % len(files)
+            for name, command in [("", self.validate)] + list(self.others()) if not why else ():
+                if name == "light":   # a light change is not one of a part
+                    continue
+                for i, probe in enumerate(here, 1):
+                    run = "part-%d-%d%s" % (n, i, "-" + name if name else "")
+                    tree = self.tree(run)
+                    path = os.path.join(tree, probe["file"])
+                    replace(path, raw(path).replace(probe["find"], probe["replace"]))
+                    self.commit_in(tree, "a break", probe["file"])
+                    code, _ = self.run(run, self.after(command), tree)
+                    shutil.rmtree(tree)   # there may be many
+                    if not self.failed(code):
+                        why = "%s is broken, its own test sees it, and the checks %s (%s.log)" % (probe["file"], "let it through" if code == 0 else "could not say so", run)
+                        break
+                if why:
+                    break
+            found.append({"name": part["name"], "paths": part["paths"], "files": len(files), "proven": not why, "why": why})
+            self.notes.append("%s, %d files: %s" % (part["name"], len(files), why or "proven, the checks stop a break there"))
+        return found
+
     def commit_in(self, tree, message, path):
         me = ("-c", "user.name=nightpack", "-c", "user.email=nightpack@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
         self.git("add", "-f", "--", path, tree=tree)
@@ -350,7 +387,7 @@ class Prover:
     def prove(self):
         self.git("fetch", "-q", "origin", self.findings["repo"]["default_branch"])
         self.commit = self.git("rev-parse", self.base)
-        probes, earlier = [], None
+        probes, earlier, parts = [], None, []
         self.work = tempfile.mkdtemp(prefix="nightpack-proof-")
         try:
             if not self.validate.strip():
@@ -365,6 +402,8 @@ class Prover:
                     noticed = [p for p in probes if p["noticed"]]
                     if noticed:
                         earlier = self.earlier(noticed[0])
+                        if self.times > 2 and not self.why:
+                            parts = self.parts(probes)
         finally:
             for path in self.trees + [self.work]:   # only folders it made itself
                 shutil.rmtree(path, ignore_errors=True)
@@ -377,7 +416,7 @@ class Prover:
             self.notes.append("%d tests already fail, and would be accepted: known-red.json" % count)
         proof = {"made_by": "prove.py", "at": time.time_ns(), "verdict": "not proven" if self.why else "proven", "why": self.why, "notes": self.notes, "commit": self.commit, "base": self.base, "settings": self.settings,
                  "findings": steps.sha(os.path.join(self.dir, "findings.json")), "tests": steps.sha(os.path.join(self.dir, "survey-tests.json")),
-                 "known_red": {"sha": steps.sha(self.known), "count": count} if os.path.exists(self.known) else None, "slowest": slowest, "probes": probes, "earlier": earlier, "runs": self.runs}
+                 "known_red": {"sha": steps.sha(self.known), "count": count} if os.path.exists(self.known) else None, "slowest": slowest, "probes": probes, "earlier": earlier, "parts": parts, "runs": self.runs}
         with open(os.path.join(self.dir, "again.json" if self.again else "proof.json"), "w", encoding="utf-8") as fh:
             json.dump(proof, fh, indent=1)
         print("\n" + proof["verdict"])

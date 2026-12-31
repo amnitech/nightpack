@@ -312,6 +312,18 @@
       "description": "Dir prepended to PATH under cron so local tools (codex) resolve. -> AUTOTEAM_PATH_PREPEND. Default '~/.local/bin' expanded. May be '' if none needed.",
       "type": "string"
     },
+    "parts": {
+      "description": "Thorough setup: the parts of the product that could one day merge without a person, each with its own files and tests as shell patterns (`*` crosses `/`). prove.py breaks lines there; only proven parts go to AUTOTEAM_MERGE_PATHS.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "paths"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "paths": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[A-Za-z0-9_.@-][^ '\"$`\\\\]*$"}}
+        }
+      }
+    },
     "hours": {
       "description": "When new work may start, e.g. \"22-7\", in the machine's time. Empty: day and night. -> AUTOTEAM_HOURS.",
       "type": "string",

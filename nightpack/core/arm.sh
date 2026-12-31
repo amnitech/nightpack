@@ -77,6 +77,7 @@ case "${AUTOTEAM_AUTOMERGE:-0}" in
 	all) echo "merging: ON, for everything that passes every check, risky changes included. Only .team/ and the $AUTOTEAM_HUMAN_LABEL label wait for a person" ;;
 	*)   echo "merging: off, every pull request waits for a person" ;;
 esac
+[ "${AUTOTEAM_AUTOMERGE:-0}" = 0 ] || [ -z "${AUTOTEAM_MERGE_PATHS:-}" ] || echo "         but only changes to $AUTOTEAM_MERGE_PATHS: the checks were seen to stop a break there"
 echo "night run: $([ -n "${AUTOTEAM_NIGHTLY_CMD:-}" ] && echo "at ${AUTOTEAM_NIGHT_AT:-02:00}, and a first one now" || echo "off, only the checks of each pull request run (AUTOTEAM_NIGHTLY_CMD)")"
 if [ "$MODE" = --print ]; then
 	echo "every check passes"; [ -n "$ADD" ] && printf 'would add to your crontab:\n%s' "$ADD" || echo "the cron lines are already there"; exit 0

@@ -13,6 +13,9 @@
 #                     the owner reads about it the next morning. Never for .team/ itself: what stops the
 #                     machine, and what it may do, is not for the machine to change.
 #
+# AUTOTEAM_MERGE_PATHS: the parts of the product where the setup saw the checks catch a break. A change to
+# any other file is LANE=2 and never ALONE, and its WHY says what is missing. Empty = the owner did not limit it.
+#
 # Usage: lane.sh <base-ref> <commit>               prints LANE=<n>, then one WHY=<reason> per line
 #        lane.sh --gate-files <base-ref> <commit>  prints the changed files that are part of the gate
 # Exit:  0 = decided · 2 = usage · 3 = could not decide (it still prints LANE=2: doubt is risk)
@@ -99,11 +102,22 @@ if [ -n "${AUTOTEAM_SENSITIVE_PATHS:-}" ]; then
 fi
 [ -z "$DELETED" ] || why+=("deletes or renames: $(paste -sd' ' - <<< "$DELETED")")
 [ "$N_LINES" -le "$MAX" ] || why+=("$N_LINES changed lines, more than $MAX")
+unproven=""
+if [ -n "${AUTOTEAM_MERGE_PATHS:-}" ] && [ "${AUTOTEAM_AUTOMERGE:-0}" != 0 ]; then
+	while IFS= read -r f; do
+		ok=0
+		# shellcheck disable=SC2053
+		for pat in $AUTOTEAM_MERGE_PATHS ${AUTOTEAM_LIGHT_PATHS:-}; do [[ "$f" == $pat ]] && ok=1; done
+		[ "$ok" = 1 ] || unproven="${unproven:+$unproven }$f"
+	done <<< "$CHANGED"
+	[ -z "$unproven" ] || why+=("outside the parts proven for automatic merging: $unproven")
+fi
 if [ "${#why[@]}" -gt 0 ]; then
 	echo LANE=2; printf 'WHY=%s\n' "${why[@]}"
 	if [ "${AUTOTEAM_AUTOMERGE:-0}" = all ]; then
 		# A name between quotes may hide any path: it counts as .team/ too.
 		if grep -qiE '^"|^\.team/' <<< "$GATE_FILES"; then echo "WHY=.team/ is only changed by a person"
+		elif [ -n "$unproven" ]; then :   # said above
 		elif [ -z "${AUTOTEAM_NIGHTLY_CMD:-}" ] || [ "${AUTOTEAM_MORNING:-0}" != 1 ]; then echo "WHY=merging risky changes alone needs a night run and the morning page (AUTOTEAM_NIGHTLY_CMD, AUTOTEAM_MORNING)"
 		else echo ALONE=1; fi
 	fi
