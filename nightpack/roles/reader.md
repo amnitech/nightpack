@@ -27,7 +27,9 @@ folder you were given: the other readers work at the same time.
 - **tests**: read what a suite does, not its name. A command counts when you know what it needs to run here. Look for tests
   that are skipped, retried, or allowed to fail. Evaluations of an AI's answers are not tests: score and tolerance.
   Also `"probes"`: lines that a named test must notice when they break, one per important part, three at least if you can.
-  Thorough setup (`intent.json`): two per part, in different files.
+  Thorough setup (`intent.json`): two per part, in different files when it has several.
+  A break that no test sees is worth as much: put it there too, with the command that should have seen it. The part then waits, and the
+  plan says which test would open it.
   `cmd` runs only that test, in seconds. `find` is there exactly once; `replace` is wrong but still compiles, or it does not count.
   ```json
   "probes": [{"file": "src/price.ts", "find": "return a + b", "replace": "return a - b", "cmd": "npx vitest run src/price.test.ts"}]

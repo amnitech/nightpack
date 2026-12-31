@@ -105,6 +105,8 @@ MARK="$TEAM/journal/unproven"; mine=0
 exec 6>"$TEAM/.deploy.lock"   # until this script ends: nobody deploys between the merge and the check
 flock -w "${AUTOTEAM_LOCK_WAIT:-60}" 6 || cannot "a deploy is running"
 [ -e "$MARK" ] || { echo "$PR" > "$MARK" && mine=1; } || cannot "$MARK is not writable"
+NOTE="$TEAM/journal/changes/.can-write"   # what merges is written down for the morning: tried before, not regretted after
+mkdir -p "$TEAM/journal/changes" && : > "$NOTE" && rm "$NOTE" || { [ "$mine" = 0 ] || rm -f "$MARK"; cannot "$TEAM/journal/changes is not writable: nobody would read about this merge"; }
 gh pr merge "$PR" --squash --match-head-commit "$SHA"; rc=$?
 # Ask GitHub, not the exit code: with a merge queue, gh succeeds and nothing is merged yet.
 after() { gh pr view "$PR" --json state,mergeCommit --jq '.state + " " + (.mergeCommit.oid // "")'; }

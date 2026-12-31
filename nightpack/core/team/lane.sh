@@ -86,6 +86,23 @@ if [ "$ONLY_GATE" = 1 ]; then [ -z "$GATE_FILES" ] || printf '%s\n' "$GATE_FILES
 
 # ── The lane.
 DELETED="$(git -c core.quotePath=false diff --name-only --no-renames --diff-filter=D "$RANGE")" || cannot "diff failed"
+# One test less in a file that stays, or one that is skipped now, says as little. Counted over all test files, so moving one is fine.
+# Known: the usual words of Python, JavaScript, Go, Rust, Java, C#, Ruby and PHP. In another language only the reviewer sees it.
+TESTS='(^|/)(tests?|__tests__|specs?|e2e|cypress)/|(^|/)tests?[._][^/]*$|(^|/)test_[^/]*$|[._-](tests?|specs?)\.[^/]+$|(Tests?|Spec)\.[A-Za-z]+$|(^|/)conftest\.py$'
+FEWER="$(git -c core.quotePath=false diff -U0 --text --no-renames --no-ext-diff --no-textconv --diff-filter=d "$RANGE" | tr -d '\r' | TESTS="$TESTS" python3 -c '
+import os, re, sys
+name = re.compile(os.environ["TESTS"])
+a_test = re.compile(r"""^\s*(async\s+)?def\s+test|^\s*(it|test|specify)(\.each\b.*)?\s*(\(|["\x27])|^\s*func\s+(\(.*\)\s*)?Test|^\s*@(Test|ParameterizedTest)\b|^\s*#\[(\w+::)*test\b|^\s*\[(Fact|Theory|Test|TestMethod|TestCase)\b|\bfunction\s+test""")
+off = re.compile(r"""^\s*@(pytest\.mark\.|unittest\.)?(skip|xfail)|\b(it|test|describe)\.(skip|todo|only|fixme)\b|^\s*[xf](it|test|describe)\b|\bt\.Skip|^\s*#\[ignore|^\s*@(Disabled|Ignore)\b|\bpytest\.skip\(|\bself\.skipTest\(|Skip\s*=""")
+tests = skips = 0; inside = head = False
+for line in sys.stdin.buffer.read().decode("utf-8", "replace").split("\n"):
+    if line.startswith("diff --git "): head = True; inside = False
+    elif head and line.startswith(("--- a/", "+++ b/")): inside = inside or bool(name.search(line[6:].rstrip("\t")))
+    elif line.startswith("@@"): head = False
+    elif not head and inside and line[:1] in "+-" and line:
+        way = 1 if line[0] == "+" else -1
+        tests += way * bool(a_test.search(line[1:])); skips += way * bool(off.search(line[1:]))
+print("%d fewer in the test files that stay" % -tests if tests < 0 else "%d skipped" % skips if skips > 0 else "")')" || cannot "cannot count the tests"
 # Counted on the patch: --numstat reports no lines at all for a file marked -diff in .gitattributes.
 N_LINES="$(git diff -U0 --text --no-renames --no-ext-diff --no-textconv "$RANGE" \
 	| awk '/^diff --git /{h=1} /^@@/{h=0; next} !h && /^[+-]/{n++} END{print n+0}')" || cannot "diff failed"
@@ -101,7 +118,8 @@ if [ -n "${AUTOTEAM_SENSITIVE_PATHS:-}" ]; then
 	[ -z "$HIT" ] || why+=("sensitive path: $(paste -sd' ' - <<< "$HIT")")
 fi
 # A test that is gone cannot turn red, so nothing green says whether this one may go. A person does, whatever AUTOMERGE says.
-LOST="$(grep -E '(^|/)(tests?|__tests__|specs?|e2e|cypress)/|(^|/)tests?[._][^/]*$|(^|/)test_[^/]*$|[._-](tests?|specs?)\.[^/]+$|(Tests?|Spec)\.[A-Za-z]+$|(^|/)conftest\.py$' <<< "$DELETED" | grep -viE '(^|/)docs?/.*\.(md|txt|rst)$' | paste -sd' ' -)"
+LOST="$(grep -E -- "$TESTS" <<< "$DELETED" | grep -viE '(^|/)docs?/.*\.(md|txt|rst)$' | paste -sd' ' -)"
+[ -z "$FEWER" ] || { LOST="${LOST:+$LOST, }$FEWER"; why+=("tests are taken away: $FEWER"); }
 [ -z "$DELETED" ] || why+=("deletes or renames: $(paste -sd' ' - <<< "$DELETED")")
 [ "$N_LINES" -le "$MAX" ] || why+=("$N_LINES changed lines, more than $MAX")
 unproven=""

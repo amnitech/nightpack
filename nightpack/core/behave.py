@@ -164,6 +164,9 @@ def attempt(source, task, minutes, trace):
         # Its history must not show the bug: a doer reads the log.
         shutil.rmtree(os.path.join(tree, ".git"))
         git(tree, "init", "-q", "-b", base)
+        for name in ("user.name", "user.email"):   # what the doer commits with there. The copy has lost it
+            said = subprocess.run(["git", "-C", source, "config", name], capture_output=True, text=True).stdout.strip()
+            git(tree, "config", name, said or "nightpack@localhost")
         git(tree, "add", "-A", "-f")   # exactly what was tracked: nothing else is in a fresh copy
         git(tree, "commit", "-q", "--no-verify", "-m", "the project")
         git(tree, "remote", "add", "origin", os.path.join(room, "remote"))
