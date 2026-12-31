@@ -216,6 +216,13 @@ lands 71 "nothing"; night green; says 3 | answers; ok "a merge from elsewhere do
 says 3 | sed 's/C[23]: MET/C2: CANNOT TELL/' | answers
 printf 'cat <<A\nCRITERION C1: MET - a\nCRITERION C2: CANNOT TELL - needs a week\nCRITERION C3: CANNOT TELL - b\nTOGETHER: CANNOT TELL - c\nA\n' > "$tmp/answer"; w retry
 ok "mostly unknown is not a review"         "$(next) $(is) $(why '3 of 4')" " blocked 0 2 1"
+unsure() { says "$1" | sed 's/^TOGETHER: MET - .*/TOGETHER: CANNOT TELL - no test runs both/' | answers; }
+unsure 3; w retry; ok "each one met, the whole unknown: a person, with the reason" "$(next) $(is) $(why 'work together: no test runs both') $(jq '.done | length' .team/journal/campaign/state.json)" " blocked 0 2 1 0"
+ok "it stays so, and is not read again"     "$(next) $(is) $(reads)" " blocked 0 2 1"
+cp -r .team/journal/campaign "$tmp/held"; lands 72 "nothing"; night green; w accept; w status; ok "you accept it: what was not known is kept" "$(is) $(grep -c 'could not tell: The changes of this wave work together' "$tmp/out") $(grep -c 'accepted by you: 3 of 4' "$tmp/out")" "working 1 0 1 1"
+rm -rf .team/journal/campaign; mv "$tmp/held" .team/journal/campaign
+says 3 | sed 's/C[12]: MET - .*/C1: CANNOT TELL - x/; 2s/C1/C2/' | answers; w retry; cp -r .team/journal/campaign "$tmp/held"; ok "half unknown, and the whole is a yes: the next wave" "$(next) $(is)" "batch 1: #4 working 1 0"
+rm -rf .team/journal/campaign; mv "$tmp/held" .team/journal/campaign
 says 3 | sed 's/C2: MET - seen/C2: CANNOT TELL - needs a week/' | answers; w retry
 ok "one unknown is noted, and the next wave starts" "$(next) $(is) $(jq -r '.done[0].answers[1].answer' .team/journal/campaign/state.json)" "batch 1: #4 working 1 0 CANNOT TELL"
 w status; ok "status says what nobody could tell" "$(grep -c 'could not tell: thing 2 works' "$tmp/out") $(grep -c 'wave W2 (2 of 2)' "$tmp/out")" "1 1"
@@ -235,6 +242,9 @@ w status; ok "it stays listed, not met"      "$(grep -c "waits for you: #83" "$t
 again '.waves[1].batches[0].depends_on = []' 84 85; lands 86 "Closes #$fix"; night green; fix="$(next | grep -oE '#[0-9]+$' | tr -d '#')"; lands 87 "Closes #$fix"
 ok "two corrections were not enough: tested first" "$(next) $(is)" " testing 0 2"; night green
 ok "then left open too"                      "$(next) $(is) $(jq -r '.done[0].left[0]' .team/journal/campaign/state.json)" "batch 1: #4 working 1 0 2 corrections were not enough"
+again '.waves[1].batches[0].depends_on = []' 73 74; opened 75 "Closes #$fix" '["human-required"]'; jq '.read[-1].answer = "CANNOT TELL"' .team/journal/campaign/state.json > "$tmp/s"; cp "$tmp/s" .team/journal/campaign/state.json
+ok "left open, but not known to work together: it waits" "$(next) $(is)" " blocked 0 1"
+free '.waves[1].batches[0].depends_on = []'; lands 76 "Closes #1, closes #2"; lands 77 "Closes #3"; night green; unsure 3; ok "nor without any correction" "$(next) $(is) $(why 'work together')" " blocked 0 0 1"
 again . 88 89; opened 90 "Closes #$fix" '["human-required"]'; ok "not when a later batch stands on this wave" "$(next) $(is)" " blocked 0 1"
 w accept; w status; ok "you accept it so: the last reading is told, not 0 of 0" "$(is) $(grep -c 'accepted by you: 3 of 4 criteria met' "$tmp/out") $(grep -c 'not met: thing 2 works' "$tmp/out")" "working 1 0 1 1"
 free '.waves[1].batches[0].depends_on = []'; opened 91 "Closes #1, closes #2" '["human-required"]'; ok "a planned batch waits: it goes to the end, with what depends on it, and the rest goes on" "$(next) $(is) $(jq -c '[.waves[] | [.id, .batches[].id]]' .team/journal/campaign/plan.json)" 'batch 1: #4 working 0 0 [["W2","C"],["waiting","A","B"]]'
