@@ -23,6 +23,15 @@
   "paused"
  ],
  "queue_label": "team-auto",
+ "open_pull_requests": [
+  {
+   "number": 90,
+   "files": [
+    "docs/worker.md"
+   ],
+   "closes": []
+  }
+ ],
  "issues": [
   {
    "id": 101,

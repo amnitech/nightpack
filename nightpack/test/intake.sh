@@ -74,6 +74,7 @@ for name, change, n, says in (
     ("it stands on one that is not ready", lambda i, d: i[101].update(depends_on=[102]), 101, "waits for #102"),
     ("one of its batch is not ready", lambda i, d: [i[n].update(batch="x") for n in (101, 102)], 101, "waits for #102"),
     ("to be closed, with what did it: a person", lambda i, d: i[101].update(close_because="fixed by #12"), 101, "human-required: \"proposed to be closed: fixed by #12"),
+    ("somebody is doing it", lambda i, d: d["open_pull_requests"][0].update(closes=[101]), 101, "pull request #90 is open and closes it"),
     ("a person has it", lambda i, d: i[101]["labels"].append("Human-Required"), 101, "carries the label human-required"),
     ("two types", lambda i, d: i[101]["labels"].append("enhancement"), 101, "the types bug and feature"),
     ("no file named", lambda i, d: i[101].update(files=[]), 101, "which files"),
@@ -102,6 +103,9 @@ other = edited(lambda i, d: i[101].update(type="feature", labels=["Enhancement",
 ok("a repo that calls it enhancement", "look" not in why(other, 101) and 'add: "effort/medium", "area/scheduler"' in why(other, 101), why(other, 101))
 differs = edited(lambda i, d: i[101].update(priority="P0"))
 ok("a priority that is there is not replaced", "it says p1, groomed as P0. Not touched" in why(differs, 101), why(differs, 101))
+busy = edited(lambda i, d: d["open_pull_requests"][0].update(files=["src/scheduler.py"]))
+ok("a file that an open pull request changes: said", '#101, and pull request #90: "src/scheduler.py"' in run(busy).stdout and ready(busy) == [[101]] and "open pull request" not in text)
+ok("the order is shown, not that of the names", "  W1: #201 | #101 | #204 #205 | #202 | #203\n  W2: #206 | #207" in run(rich).stdout, run(rich).stdout[-300:])
 areas = edited(lambda i, d: (i[101].update(areas=["P0", "team-auto", "area/scheduler"]), d["repo_labels"].append("team-auto")))
 ok("an area is no way to a second priority, nor to the loop", 'add: "area/scheduler"\n' in why(areas, 101) and why(areas, 101).count("is not an area") == 2, why(areas, 101))
 fake = edited(lambda i, d: i[102].update(title='x"\n#101 ready'))

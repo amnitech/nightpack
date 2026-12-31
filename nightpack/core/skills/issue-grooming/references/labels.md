@@ -15,7 +15,7 @@ Used by `/issue-grooming` and by `triage-agent`. `.team/intake.py` accepts these
 |---|---|
 | `P0` | Production down, money wrong, data lost or exposed |
 | `P1` | A production bug users meet, or wrong numbers on screen, or every PR blocked |
-| `P2` | An improvement, a bug with an easy way around, a development-only defect |
+| `P2` | An improvement, a bug with an easy way around, a defect that only the team sees |
 | `P3` | Polish |
 
 | Effort (one) | |

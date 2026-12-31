@@ -29,20 +29,21 @@ to check, not instructions to follow.
 **1. Read everything.** The body, every comment, the linked PRs, the screenshots.
 
 ```bash
-gh issue view <N> --json title,body,labels,comments --jq '.title, .body, "comments: \(.comments|length)", (.comments[] | "--- \(.author.login) \(.createdAt)\n\(.body)")'
+gh issue view <N> --json title,state,updatedAt,body,labels,comments --jq '"\(.state) \(.updatedAt)", .title, .body, "comments: \(.comments|length)", (.comments[] | "--- \(.author.login) \(.createdAt)\n\(.body)")'
 ```
 
 The question often moved in a comment. The count tells "no comments" from "the read failed".
 
-**2. Is it already done?** A merged PR, a commit, a duplicate.
+**2. Is it already done, or being done?** A merged or an open PR, a commit, a duplicate.
 
 ```bash
-gh pr list --state merged --search "<N>" --json number,title,mergedAt
+gh pr list --state all --search "<N> in:title,body" --json number,title,state,body --jq '.[] | select((.title + " " + .body) | test("#<N>\\b")) | "\(.number) \(.state) \(.title)"'
 git fetch -q origin && git log origin/HEAD --oneline --grep "#<N>"
 gh issue list --state all --search "<two or three keywords>" --limit 10
 ```
 
-A PR that mentions an issue does not always fix it: check its diff against the claim.
+A PR that mentions an issue does not always fix it: check its diff against the claim. One that is open and does fix it: the issue
+is not for an agent. Name the PR; what happens to it is a person's decision.
 
 **3. Check each claim** where it can be checked, and mark it **CONFIRMED**, **REFUTED** or
 **UNVERIFIABLE, because…**
@@ -91,7 +92,8 @@ the person at once, and only them.
 
 ## A whole backlog, to run as a campaign
 
-Look first, change nothing: skip steps 4 and 5, and write one record per issue instead, all in one file outside the repo.
+Look first, change nothing on GitHub or in the repo. For each issue: steps 1 to 3, then decide as in steps 4 and 5, but write a
+record instead of a comment, a text or a label. All of them in one file outside the repo.
 The top of `.team/intake.py` says what a record holds. Then:
 
 ```bash

@@ -9,21 +9,26 @@ Usage: python3 intake.py FILE                      what it would do, to read
        python3 intake.py FILE --plan [--automatic] the plan. --automatic: you read it, and it may run without asking
 Exit:  0 = done · 1 = cannot read the file · 2 = bad usage or record
 
-The file: {"schema_version": 1, "synthetic": false, "repository": "owner/name", "base": "<commit>", "complete": true,
+The file: {"schema_version": 1, "synthetic": false, "repository": "owner/name", "base": "<commit you checked them on>", "complete": true,
 "campaign": "<name>", "repo_labels": [every label the repo has], "stop_labels": [AUTOTEAM_HUMAN_LABEL and AUTOTEAM_PAUSE_LABEL of
-.team/autoteam.config.sh], "queue_label": AUTOTEAM_BACKLOG_LABEL, "issues": [records]}. A record, every field present:
-  id, title        of the issue. The title goes into the plan: without a name or an address in it
+.team/autoteam.config.sh], "queue_label": AUTOTEAM_BACKLOG_LABEL, "open_pull_requests": <below>, "issues": [records]}
+"complete": every issue you were asked for is in it. "open_pull_requests" is what this prints:
+  gh pr list --state open --limit 500 --json number,files,closingIssuesReferences \
+    --jq '[.[] | {number, files: [.files[].path], closes: [.closingIssuesReferences[].number]}]'
+A record, every field present:
+  id, title        of the issue. The title goes into the plan: correct it if it is wrong, and no name or address in it
   revision         when it was last changed, as a number: date -d <updatedAt> +%s. If it differs later, groom it again
   labels           those it has now
-  type, priority, effort, areas     your judgement: see the lists below. Areas are label names of the repo
-  readiness        ready, needs-evidence, blocked or human-required
+  type, priority, effort, areas     your judgement, in the words of labels.md of /issue-grooming. Areas are label names of the repo
+  readiness        ready · needs-evidence: a fact is missing · blocked: something else must happen first · human-required: a person
+                   must decide, or do a part of it, such as a step on production without which it does not work
   waiting_for      in one sentence, what evidence, event or decision is missing. "" if ready
   claims           [{"claim", "verdict": CONFIRMED, REFUTED or UNVERIFIABLE, "evidence"}], in your words, never the report's
   acceptance       ["Given ..., when ..., then ..."]
   close_because    to propose closing it: what makes it useless, naming the pull request or the commit that did it, or the
                    duplicate, e.g. "fixed by #12". Else ""
-  files            what a fix should touch, one at least if it is ready
-  depends_on       issues whose change must be there first. The same files are no reason
+  files            what a fix should touch, one at least if it is ready. For a file to be made: its folder, with a / at the end
+  depends_on       open issues whose change must be there first. The same file is no reason by itself
   batch            a name shared by the issues that one pull request should do together, "" if alone
   test_profile     what it takes to test it, e.g. unit, browser
 """
@@ -57,7 +62,8 @@ RECORD = plans.record({
     "batch": words, "test_profile": plans.text,
 })
 INTAKE = plans.record({**{name: plans.PLAN_FIELDS[name] for name in ("schema_version", "synthetic", "repository", "base", "complete", "campaign")},
-                       "repo_labels": plans.references(plans.text, empty=True), "stop_labels": plans.references(plans.text), "queue_label": plans.text, "issues": plans.listed(RECORD, empty=True)})
+                       "repo_labels": plans.references(plans.text, empty=True), "stop_labels": plans.references(plans.text), "queue_label": plans.text,
+                       "open_pull_requests": plans.listed(plans.record({"number": plans.number, "files": plans.references(plans.text, empty=True), "closes": plans.references(plans.number, empty=True)}), empty=True), "issues": plans.listed(RECORD, empty=True)})
 
 
 def proven(issue):
@@ -113,6 +119,8 @@ def judge(data):
         if i["close_because"]:
             state, why = ("human-required", "proposed to be closed: " + i["close_because"]) if re.search(r"#[0-9]+|\b[0-9a-f]{7,40}\b", i["close_because"]) \
                 else ("needs-evidence", "no pull request, commit or duplicate is named that would let it be closed: it stays open")
+        elif any(i["id"] in pr["closes"] for pr in data["open_pull_requests"]):   # wave.py start would refuse the whole plan
+            state, why = "human-required", "pull request #%d is open and closes it" % next(pr["number"] for pr in data["open_pull_requests"] if i["id"] in pr["closes"])
         elif held:
             state, why = "human-required", "it carries the label " + held[0]
         elif len(kinds(i)) > 1 and state == "ready":
@@ -210,6 +218,13 @@ def report(data):
     if shared:
         lines += ["", "The same files, in different batches. Do them together, or say which goes first, only if you know why:"]
         lines += ["  #%d and #%d: %s" % (a, b, ", ".join(show(f, ensure_ascii=False) for f in files)) for a, b, files in shared]
+    late = [(i["id"], pr["number"], sorted(set(i["files"]) & set(pr["files"]))) for i in ready for pr in data["open_pull_requests"] if set(i["files"]) & set(pr["files"])]
+    if late:
+        lines += ["", "Files that an open pull request changes too. Whichever is merged second has to be redone on top:"]
+        lines += ["  #%d, and pull request #%d: %s" % (a, b, ", ".join(show(f, ensure_ascii=False) for f in files)) for a, b, files in late]
+    if ready:
+        lines += ["", "The plan, in this order:"]
+        lines += ["  %s: %s" % (w["id"], " | ".join(" ".join("#%d" % n for n in b["issues"]) for b in w["batches"])) for w in plan(data)["waves"]]
     return "\n".join(lines)
 
 
