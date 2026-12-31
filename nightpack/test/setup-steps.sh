@@ -94,13 +94,14 @@ for f in survey-code survey-tests survey-machines survey-ways picture proof; do 
 edit plan 'd["loop"] = "on"; d["rules"] = [{"what": "x", "strength": "told", "how": "x", "never": "live db"}]; d["uncovered"] = [{"what": "pay.py", "would_cover": "x"}]'; no "what must never happen, only written down" 'telling an agent is not enough' done plan
 edit plan 'd["rules"][0]["strength"] = "blocked"'; s done plan; ok "blocked by a hook: fine" "$?" 0
 edit plan 'd["merging"] = "1"'; no "nothing merges alone without a proven part" 'earned by a part' done plan
-for l in 1 2; do echo $l > "$B/part-$l-1.log"; done
-edit proof "import hashlib; d['probes'] = [dict(d['probes'][0], find='x', noticed=True)]; d['parts'] = [{'name': 'the app', 'paths': ['app.py', 't/*'], 'files': 1, 'proven': True, 'why': ''}, {'name': 'the shop', 'paths': ['shop/*'], 'files': 3, 'proven': False, 'why': 'nothing broken'}]; d['runs'].append({'name': 'part-1-1', 'log': 'part-1-1.log', 'log_sha': hashlib.sha256(open('$B/part-1-1.log', 'rb').read()).hexdigest(), 'exit': 0})"
+for l in part-1-1 part-1-1-repaired base-3; do echo $l > "$B/$l.log"; done
+edit proof "import hashlib; d['probes'] = [dict(d['probes'][0], find='x', replace='y', noticed=True)]; d['parts'] = [{'name': 'the app', 'paths': ['app.py', 't/*'], 'files': 1, 'proven': True, 'why': ''}, {'name': 'the shop', 'paths': ['shop/*'], 'files': 3, 'proven': False, 'why': 'nothing broken'}]; d['runs'] += [{'name': l, 'log': l + '.log', 'log_sha': hashlib.sha256(open('$B/' + l + '.log', 'rb').read()).hexdigest(), 'exit': 0} for l in ('base-3', 'part-1-1-repaired', 'part-1-1')]"
 no "a part that let its break through" 'its own runs say otherwise' done proof; edit proof 'd["runs"][-1]["exit"] = 1'; s done proof; ok "one that stopped it" "$?" 0
 touch "$B/plan.json"; no "the plan says what still waits" 'waits: the shop is missing' done plan
 edit plan 'd["merging"] = "all"; d["waits"] = [{"what": "the shop: nothing was broken there"}]'; no "all needs a night" 'further than what the owner' done plan
 edit plan 'd["merging"] = "1"'; s done plan; ok "then that part merges alone" "$?" 0
 PYTHONPATH="$KIT/core" python3 -c 'import steps; s = steps.Setup("."); s.load(); print(s.merges())' > "$tmp/out"; ok "and no other" "$(cat "$tmp/out")" "{'AUTOTEAM_AUTOMERGE': '1', 'AUTOTEAM_MERGE_PATHS': 'app.py t/*'}"
+PYTHONPATH="$KIT/core" python3 -c 'import steps, json; s = steps.Setup("."); s.load(); print(json.loads(s.breaks()))' > "$tmp/out"; ok "its break is kept for the nights" "$(cat "$tmp/out")" "[{'file': 'app.py', 'find': 'x', 'replace': 'y', 'part': 'the app'}]"
 edit intent 'd["mode"] = "fast"'; for f in intent survey-code survey-tests survey-machines survey-ways picture proof; do touch "$B/$f.json"; s done $f; done; touch "$B/plan.json"; no "not after a fast setup" 'in a thorough setup' done plan
 to plan; echo '{"by": "m", "read": "x", "plan": "old", "holes": []}' > "$B/attack.json"; no "an attack on another plan" 'another version' done attack
 echo "{\"by\": \"m\", \"read\": \"x\", \"plan\": \"$(sha plan)\", \"holes\": [{\"what\": \"a hole\", \"answer\": \"\", \"open\": true}]}" > "$B/attack.json"; no "a hole without an answer" 'answer missing' done attack
@@ -163,13 +164,16 @@ P
 )" 6
 ok "every run left its output"                       "$(ls $B/proof | paste -sd' ' -)" "base-1.log base-2.log earlier.log probes.log repaired.log reviewer.log reviewer.log.err"
 prove --times 3; ok "three times when asked"         "$(p '[r["name"] for r in d["runs"]].count("base-3")')" 1
-edit findings 'd["parts"] = [{"name": "sums", "paths": ["add.sh"]}, {"name": "halves", "paths": ["half.sh"]}, {"name": "tests", "paths": ["t.sh"]}, {"name": "all", "paths": ["*.sh"]}]'
+edit findings 'd["parts"] = [{"name": "sums", "paths": ["add.sh"]}, {"name": "halves", "paths": ["half.sh"]}, {"name": "tests", "paths": ["test/*"]}, {"name": "a", "paths": ["ad*"]}]'
 prove; ok "a fast proof gives no rights"              "$(p 'd["parts"]')" "[]"
-prove --times 3; ok "a thorough one, part by part"    "$? $(p '[x["proven"] for x in d["parts"]]') $(said '^part-1-1  *exit 1')" "0 [True, False, False, False] 1"
-ok "each says why not"                               "$(p '[x["why"][:23] for x in d["parts"]][1:]')" "['a break in half.sh is n', 'no line of it was broke', 'a break in half.sh is n']"
+prove --times 3; ok "a thorough one, part by part"    "$? $(p '[x["proven"] for x in d["parts"]]') $(said '^part-1-1  *exit 1')" "0 [False, False, False, False] 0"
+ok "each says why not"                               "$(p '[x["why"][:23] for x in d["parts"]][1:]')" "['a break in half.sh is n', 'no line of it was broke', 'it shares files with su']"
+edit findings 'del d["parts"][3]'; prove --times 3; ok "a file belongs to one part only" "$(p '[x["proven"] for x in d["parts"]]') $(said '^part-1-1  *exit 1')" "[True, False, False] 1"
 make apart 'bash t.sh && bash u.sh'; echo '. ./half.sh; [ "$(half 8)" = 4 ]' > u.sh; git add .; git commit -qm more; git push -q origin main; edit findings 'd["validate_cmd"] = "bash t.sh"; d["parts"] = [{"name": "halves", "paths": ["half.sh"]}, {"name": "sums", "paths": ["add.sh"]}]'
 probes '[{"file": "add.sh", "find": "$1 + $2", "replace": "$1 - $2", "cmd": "bash t.sh"}, {"file": "half.sh", "find": "$1 / 2", "replace": "$1 / 3", "cmd": "bash u.sh"}]'
 prove --times 3; ok "a test that the checks do not run proves nothing" "$? $(p '[x["proven"] for x in d["parts"]]') $(said 'let it through (part-1-1.log)')" "0 [False, True] 1"
+probes '[{"file": "half.sh", "find": "$1 / 2", "replace": "$1 / 3", "cmd": "bash u.sh"}, {"file": "add.sh", "find": "$1 + $2", "replace": "$1 - $2", "cmd": "bash t.sh"}]'
+prove --times 3; ok "whatever comes first"            "$? $(p '[x["proven"] for x in d["parts"]], d["earlier"]')" "0 ([False, True], True)"
 make python 'python3 t.py'; unset PYTHONDONTWRITEBYTECODE; printf 'def f(a, b):\n    return a - b\n\ndef g(a, b):\n    return a - b - 1\n' > m.py; printf 'import m\nassert m.f(3, 1) == 2\nassert m.g(3, 1) == 1\n' > t.py; git add m.py t.py; git commit -qm py; git push -q origin main
 edit findings 'd["parts"] = [{"name": "m", "paths": ["m.py", "test/*"]}]'
 probes '[{"file": "m.py", "find": "a - b\n\n", "replace": "a + b\n\n", "cmd": "python3 t.py"}, {"file": "m.py", "find": "a - b - 1", "replace": "a + b - 1", "cmd": "python3 t.py"}, {"file": "m.py", "find": "b - 1", "replace": "b - 2", "cmd": "python3 t.py"}]'

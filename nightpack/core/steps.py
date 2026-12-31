@@ -10,7 +10,7 @@ Usage: steps.py <repo> begin                 start; continue if it was interrupt
        steps.py <repo> back <step> <why>     a later step found a hole: this one is done again, and all that follows
        steps.py <repo> approve yes <words>   the owner's yes to the plan, and the owner's own words. Anything but yes is refused
        steps.py <repo> profile <tree>        write there what comes from the plan: .team/profile.md, that every agent that writes code reads
-                                             first, and in the config what may merge alone
+                                             first, and what may merge alone: in the config, and .team/breaks.json
        steps.py <repo> ready                 may the loop be switched on? Prints how far it may go
        steps.py <repo> status
 
@@ -90,7 +90,7 @@ WHO = {name: who for name, who, _ in STEPS}
 # No tests yet: what is built is tests, and a script tries them. The loop is not installed.
 FIRST = {"build": "tester", "verify": "prover"}
 # What a branch of tests may touch: tests, and what declares or configures them.
-A_TEST = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|cypress)/|(^|/)test_[^/]*$|[._-](test|spec)s?\.[^/]+$|(^|/)conftest\.py$")
+A_TEST = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|cypress)/|(^|/)tests?[._][^/]*$|(^|/)test_[^/]*$|[._-](tests?|specs?)\.[^/]+$|(Tests?|Spec)\.[A-Za-z]+$|(^|/)conftest\.py$")   # lane.sh has the same
 RUNNER = re.compile(r"(^|/)(package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-(lock|workspace)\.yaml|bun\.lockb?|pyproject\.toml|poetry\.lock|uv\.lock|Pipfile(\.lock)?|requirements[^/]*\.txt|setup\.cfg"
                     r"|tox\.ini|pytest\.ini|noxfile\.py|go\.(mod|sum)|Cargo\.(toml|lock)|Gemfile(\.lock)?|composer\.(json|lock)|phpunit[^/]*|[Mm]akefile|justfile|(jest|vitest|vite|playwright|karma|babel)\.config\.[^/]+|tsconfig[^/]*\.json|\.gitignore)$")
 READINGS = 2   # of the critic. What it still finds then is the owner's to weigh: there is always one more thing
@@ -129,6 +129,7 @@ def rows(data, key, *fields, least=1):
 
 
 PROFILE = ".team/profile.md"
+BREAKS = ".team/breaks.json"
 
 
 def profile_text(plan):
@@ -253,6 +254,8 @@ class Setup:
                     found = install.read(os.path.join(self.repo, probe["file"])).count(probe["find"])
                 except (OSError, UnicodeDecodeError):
                     found = 0
+                if A_TEST.search(probe["file"]) or os.path.normpath(probe["file"]) != probe["file"]:
+                    raise Refused("probes[%d]: file is a file of the product, from the root of the repo: %s is not" % (i, probe["file"]))
                 if found != 1:
                     raise Refused("probes[%d]: its text is %d times in %s, once is needed" % (i, found, probe["file"]))
 
@@ -294,8 +297,9 @@ class Setup:
         for part in (p for p in data.get("parts") or [] if p["proven"]):
             mine = [p for p in data["probes"] if any(fnmatch.fnmatchcase(p["file"], q) for q in part["paths"])]
             n = str(data["parts"].index(part) + 1)
-            tried = [name for name in code if name.startswith("part-%s-" % n)]
-            if data["verdict"] != "proven" or not mine or not all(p["noticed"] for p in mine) or len(tried) < len(mine) or not all(code[t] and 0 < code[t] < 124 for t in tried):
+            broken = ["part-%s-%d" % (n, i) for i in range(1, len(mine) + 1)]
+            if data["verdict"] != "proven" or code.get("base-3") != 0 or not mine or not all(p["noticed"] for p in mine) \
+                    or not all(0 < (code.get(b) or 0) < 124 and code.get(b + "-repaired") == 0 for b in broken):
                 raise Refused("it says that %s is proven, and its own runs say otherwise: run prove.py again" % part["name"])
         beside = [run["log"] for run in runs]
         if data.get("known_red"):
@@ -376,6 +380,12 @@ class Setup:
         """The files that may merge without a person: those of the proven parts, nothing else."""
         return " ".join(path for part in proof.get("parts") or [] if part["proven"] for path in part["paths"])
 
+    def breaks(self):
+        """One of these is put back each night, to see whether the checks still stop it."""
+        proof = self.read("proof")
+        return json.dumps([dict({k: p[k] for k in ("file", "find", "replace")}, part=part["name"]) for part in proof["parts"] if part["proven"]
+                           for p in proof["probes"] if any(fnmatch.fnmatchcase(p["file"], q) for q in part["paths"])], indent=1, ensure_ascii=False) + "\n"
+
     def merges(self):
         """What the plan and the proof put in the config."""
         merging = self.read("plan")["merging"]
@@ -419,6 +429,10 @@ class Setup:
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(config)
             print("written: what may merge alone, in %s" % path)
+            if self.read("plan")["merging"] != "0":
+                with open(os.path.join(tree, BREAKS), "w", encoding="utf-8") as fh:
+                    fh.write(self.breaks())
+                print("written: %s, one of them is tried each night" % BREAKS)
 
     def first(self):
         """The owner said yes to tests, not to a loop."""
@@ -476,6 +490,8 @@ class Setup:
             raise Refused("config must be the sha256 of %s in %s, as it is now" % (install.CONFIG, tree))
         if not os.path.exists(os.path.join(tree, PROFILE)) or install.read(os.path.join(tree, PROFILE)) != profile_text(self.read("plan")):
             raise Refused("%s is not what the plan says: steps.py %s profile %s" % (PROFILE, self.repo, tree))
+        if self.read("plan")["merging"] != "0" and (not os.path.exists(os.path.join(tree, BREAKS)) or install.read(os.path.join(tree, BREAKS)) != self.breaks()):
+            raise Refused("%s is not what the proof says: steps.py %s profile %s" % (BREAKS, self.repo, tree))
         known = self.read("proof").get("known_red")
         if known and sha(os.path.join(tree, ".team", "known-red.json")) != known["sha"]:
             raise Refused(".team/known-red.json is not the list that was proven and accepted: copy it from %s" % self.dir)

@@ -101,7 +101,7 @@ if [ -n "${AUTOTEAM_SENSITIVE_PATHS:-}" ]; then
 	[ -z "$HIT" ] || why+=("sensitive path: $(paste -sd' ' - <<< "$HIT")")
 fi
 # A test that is gone cannot turn red, so nothing green says whether this one may go. A person does, whatever AUTOMERGE says.
-LOST="$(grep -E '(^|/)(tests?|__tests__|specs?|e2e|cypress)/|(^|/)test_[^/]*$|[._-](test|spec)s?\.[^/]+$' <<< "$DELETED" | paste -sd' ' -)"
+LOST="$(grep -E '(^|/)(tests?|__tests__|specs?|e2e|cypress)/|(^|/)tests?[._][^/]*$|(^|/)test_[^/]*$|[._-](tests?|specs?)\.[^/]+$|(Tests?|Spec)\.[A-Za-z]+$|(^|/)conftest\.py$' <<< "$DELETED" | grep -viE '\.(md|txt|rst)$' | paste -sd' ' -)"
 [ -z "$DELETED" ] || why+=("deletes or renames: $(paste -sd' ' - <<< "$DELETED")")
 [ "$N_LINES" -le "$MAX" ] || why+=("$N_LINES changed lines, more than $MAX")
 unproven=""

@@ -83,6 +83,7 @@ fi
 
 why=()
 [[ "${AUTOTEAM_AUTOMERGE:-0}" =~ ^(1|all)$ ]] || why+=("automatic merging is off (AUTOTEAM_AUTOMERGE)")
+[ ! -s "$TEAM/journal/blind" ] || why+=("last night a break put on purpose went through the checks ($(cut -f2,3 "$TEAM/journal/blind" | tr '\t' ' ')), so their green says less")
 case "$LABELS" in *",$(low "$HUMAN"),"*) why+=("it carries the $HUMAN label") ;; esac
 if [ "$LANE" != 0 ] && [ "$LANE" != 1 ] && ! grep -qx ALONE=1 <<< "$LANE_OUT"; then
 	while IFS= read -r w; do why+=("$w"); done < <(sed -n 's/^WHY=//p' <<< "$LANE_OUT")

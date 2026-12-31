@@ -339,32 +339,50 @@ class Prover:
         return seen
 
     def parts(self, probes):
-        """For each part: does its own test notice each break named there, and do the whole checks stop one? -> what may merge alone later."""
-        known = self.git("ls-tree", "-r", "--name-only", "-z", self.commit).split("\0")
-        found = []
-        for n, part in enumerate(self.findings.get("parts") or [], 1):
-            mine = lambda name: any(fnmatch.fnmatchcase(name, p) for p in part["paths"])
-            here, files = [p for p in probes if mine(p["file"])], [f for f in known if f and mine(f) and not steps.A_TEST.search(f)]
-            blind, why = [p for p in here if not p["noticed"]], ""
-            if not here:
+        """For each part: does its own test notice each break named there, and do the whole checks stop each one, and only for that?
+        -> what may merge alone later."""
+        known = [f for f in self.git("ls-tree", "-r", "--name-only", "-z", self.commit).split("\0") if f and not steps.A_TEST.search(f)]
+        parts, found = self.findings.get("parts") or [], []
+        mine = lambda part, name: any(fnmatch.fnmatchcase(name, p) for p in part["paths"])
+        for n, part in enumerate(parts, 1):
+            files = [f for f in known if mine(part, f)]
+            here, why = [p for p in probes if p["file"] in files], ""
+            blind = [p for p in here if not p["noticed"]]
+            # A right given by one part must not cover what another one does not prove.
+            shared = [q["name"] for q in parts if q is not part and (any(mine(q, f) for f in files) or any(mine(part, p) for p in q["paths"]) or any(mine(q, p) for p in part["paths"]))]
+            if shared:
+                why = "it shares files with %s: a file belongs to one part" % ", ".join(shared)
+            elif not here:
                 why = "no line of it was broken"
             elif blind:
                 why = "a break in %s is not noticed: %s" % (blind[0]["file"], blind[0]["why"])
             elif len(files) > 1 and len({p["file"] for p in here}) < 2:
                 why = "%d files besides its tests, and a break was tried in one only" % len(files)
-            for name, command in [("", self.validate)] + list(self.others()) if not why else ():
-                if name == "light":   # a light change is not one of a part
-                    continue
+            for name, command in [("", self.validate)] + [("-full", c) for k, c in self.others() if k == "full"] if not why else ():
                 for i, probe in enumerate(here, 1):
-                    run = "part-%d-%d%s" % (n, i, "-" + name if name else "")
+                    run = "part-%d-%d%s" % (n, i, name)
                     tree = self.tree(run)
                     path = os.path.join(tree, probe["file"])
-                    replace(path, raw(path).replace(probe["find"], probe["replace"]))
+                    right = raw(path)
+                    replace(path, right.replace(probe["find"], probe["replace"]))
                     self.commit_in(tree, "a break", probe["file"])
                     code, _ = self.run(run, self.after(command), tree)
-                    shutil.rmtree(tree)   # there may be many
                     if not self.failed(code):
                         why = "%s is broken, its own test sees it, and the checks %s (%s.log)" % (probe["file"], "let it through" if code == 0 else "could not say so", run)
+                    shutil.rmtree(tree)   # there may be many
+                    if why:
+                        break
+                    # Red, but because of the break? Repaired, it must be green: a database that is down stops both.
+                    tree = self.tree(run + "-repaired")
+                    path = os.path.join(tree, probe["file"])
+                    replace(path, right.replace(probe["find"], probe["replace"]))
+                    self.commit_in(tree, "a break", probe["file"])
+                    replace(path, right)
+                    self.commit_in(tree, "repaired", probe["file"])
+                    code, _ = self.run(run + "-repaired", self.after(command), tree)
+                    shutil.rmtree(tree)
+                    if code:
+                        why = "the checks fail there with the break and without it (%s-repaired.log)" % run
                         break
                 if why:
                     break
@@ -413,7 +431,19 @@ class Prover:
                     probes = self.probing()
                     noticed = [p for p in probes if p["noticed"]]
                     if noticed:
-                        earlier = self.earlier(noticed[0])
+                        for n, probe in enumerate(noticed[:3], 1):   # a part that the checks do not test says nothing about the others
+                            before, runs, trees = len(self.why), len(self.runs), len(self.trees)
+                            earlier = self.earlier(probe)
+                            if earlier or n == len(noticed[:3]):
+                                break
+                            self.notes += self.why[before:]
+                            del self.why[before:]
+                            for path in self.trees[trees:]:
+                                shutil.rmtree(path)
+                            for run in self.runs[runs:]:
+                                log = os.path.join(self.dir, run["log"])
+                                os.replace(log, log[:-4] + "-try%d.log" % n)
+                                run.update(name="%s-try%d" % (run["name"], n), log=run["log"][:-4] + "-try%d.log" % n)
                         if self.times > 2 and not self.why:
                             parts = self.parts(probes)
         finally:

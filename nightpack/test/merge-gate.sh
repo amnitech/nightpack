@@ -90,6 +90,8 @@ setup; mkdir -p .github; echo x > .github/ci.yml;    check "a change to the gate
 setup; AUTO=all; echo k1 >> app.py;                  check "all: an ordinary change merges" 0
 setup; AUTO=all; mkdir -p auth; echo x > auth/a.py;  check "all: a sensitive one too" 0
 setup; AUTO=all; git rm -q old.py;                   check "all: so does a deletion" 0
+for f in src/tests.py src/test.js src/CartTests.cs src/a.spec.ts conftest.py; do setup; git checkout -q trunk; mkdir -p src; echo x > "$f"; git add "$f"; git commit -qm t; git push -q origin trunk; setup; AUTO=all; git rm -q "$f"; check "all: nor $f" 5; done
+setup; git checkout -q trunk; mkdir -p docs/specs; echo x > docs/specs/old.md; git add docs; git commit -qm t; git push -q origin trunk; setup; AUTO=all; git rm -q docs/specs/old.md; check "all: a page about specs is not a test" 0
 setup; AUTO=all; git rm -q test/old_test.py;         check "all: but nobody takes a test away alone" 5
 setup; AUTO=all; mkdir -p .github; echo y > .github/ci.yml; check "all: so does a change to CI" 0
 setup; AUTO=all; mkdir -p .team; echo x > .team/lane.sh; git add -f .team/lane.sh; check "all: never .team/, the brakes" 5
