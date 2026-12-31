@@ -89,7 +89,7 @@ MUST = {"break": "a real bug in a change turns the gate red",
 WHO = {name: who for name, who, _ in STEPS}
 # No tests yet: what is built is tests, and a script tries them. The loop is not installed.
 FIRST = {"build": "tester", "verify": "prover"}
-# What a branch of tests may change in a file that was there: tests, and what declares or configures them.
+# What a branch of tests may touch: tests, and what declares or configures them.
 OF_TESTS = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|cypress)/|(^|/)test_[^/]*$|[._-](test|spec)s?\.[^/]+$|(^|/)conftest\.py$"
                       r"|(^|/)(package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-(lock|workspace)\.yaml|bun\.lockb?|pyproject\.toml|poetry\.lock|uv\.lock|Pipfile(\.lock)?|requirements[^/]*\.txt|setup\.cfg"
                       r"|tox\.ini|pytest\.ini|noxfile\.py|go\.(mod|sum)|Cargo\.(toml|lock)|Gemfile(\.lock)?|composer\.(json|lock)|phpunit[^/]*|[Mm]akefile|justfile|(jest|vitest|vite|playwright|karma|babel)\.config\.[^/]+|tsconfig[^/]*\.json|\.gitignore)$")
@@ -314,7 +314,8 @@ class Setup:
         first = data.get("loop") == "tests-first"
         promises = rows(data, "promises", "id", "what", "tried_by", least=1 if data.get("loop") == "on" else 0)
         if first:
-            rows(data, "campaign", "part", "file", "should", "source")
+            if len({row["part"] for row in rows(data, "campaign", "part", "file", "should", "source")}) != len(data["campaign"]):
+                raise Refused("campaign: two rows have the same part. One row for each thing that must hold, each with a name of its own")
             for row in data["campaign"]:
                 if not os.path.isfile(os.path.join(self.repo, row["file"])):
                     raise Refused("campaign: %s is not a file of this repo" % row["file"])
@@ -327,7 +328,7 @@ class Setup:
         for rule in rules:
             if rule["strength"] not in ("blocked", "checked", "told"):
                 raise Refused("rules: strength must be blocked, checked or told")
-        for never in intent["never"]:
+        for never in intent["never"] if data.get("loop") == "on" else ():   # nothing else installs a hook or a gate
             if not any(r.get("never") == never["what"] and r["strength"] in ("blocked", "checked") for r in rules):
                 raise Refused("the owner said this must never happen: %r. It needs a rule with never set to that text, blocked or checked: telling an agent is not enough" % never["what"])
         if not text(data.get("about")):
@@ -386,7 +387,7 @@ class Setup:
         if data.get("plan") != sha(self.file("plan")):
             raise Refused("it attacked another version of the plan: plan must be %s" % sha(self.file("plan")))
         still = [hole["what"] for hole in rows(data, "holes", "what", "answer", least=0) if hole.get("open") is not False]
-        read = self.state.setdefault("readings", [])   # the plans that were read and had something open
+        read = self.state["readings"] = self.state["readings"] if isinstance(self.state.get("readings"), list) else []   # the plans that were read and had something open
         if still and len([p for p in read if p != data["plan"]]) < READINGS - 1:
             if data["plan"] not in read:
                 read.append(data["plan"])
@@ -458,8 +459,7 @@ class Setup:
         for row in self.read("plan")["campaign"]:
             if row["part"] not in wrong and (row["part"], row["file"]) not in {(p["part"], p["file"]) for p in probes}:
                 raise Refused("probes: no line of %s to break for %r, and the plan promises a test for it. The product does something else than it should there? Say so in found" % (row["file"], row["part"]))
-        there = set(filter(None, self.git("ls-tree", "-r", "--name-only", base, tree=tree).split("\n")))
-        product = sorted(name for name in changed & there if not OF_TESTS.search(name))
+        product = sorted(name for name in changed if not OF_TESTS.search(name))
         if product:
             raise Refused("the branch changes %s, which is not a test: a repair is a change of its own, with the owner's yes" % ", ".join(product[:5]))
 
@@ -494,7 +494,10 @@ class Setup:
         if self.first():
             if data.get("made_by") != "prove.py" or data.get("commit") != self.read("build")["commit"] or data.get("build") != sha(self.file("build")):
                 raise Refused("prove.py %s --tests writes this file, about what is built today" % self.repo)
-            for run in rows(data, "runs", "name", "log", "log_sha"):
+            exits = {run.get("name"): run.get("exit") for run in rows(data, "runs", "name", "log", "log_sha")}
+            if [exits.get(n) for n in ("base-1", "base-2", "probes")] != [0, 0, 0] or len(data["probes"]) != len(self.read("build")["probes"]):
+                raise Refused("these tests are not proven: %s" % "; ".join(data["why"] or ["not all of it was tried"]))
+            for run in data["runs"]:
                 if sha(os.path.join(self.dir, run["log"])) != run["log_sha"]:
                     raise Refused("the output of %s is gone or changed: run prove.py again" % run["name"])
             if data["verdict"] != "proven" or data["why"] or not data["probes"] or not all(p["noticed"] for p in data["probes"]):
@@ -562,7 +565,7 @@ class Setup:
         if not todo:
             print(self.merged() if self.first() else "every step holds: core/arm.sh %s" % self.repo)
         for name in todo:
-            print("%s\n  who     %s, roles/%s.md%s" % (name, self.who(name), self.who(name), "" if len(todo) == 1 else "  (at the same time as the others)"))
+            print("%s\n  who     %s%s" % (name, "the person" if name == "approval" else "%s, roles/%s.md" % (self.who(name), self.who(name)), "" if len(todo) == 1 else "  (at the same time as the others)"))
             print("  reads   %s" % (", ".join(n + ".json" for n in dict.fromkeys(NEEDS[name] + READS.get(name, []))) or "the person"))
             print("  writes  %s" % self.file(name))
             if name == "picture":
@@ -597,7 +600,9 @@ class Setup:
         print("%s holds" % name)
 
     def merged(self):
-        found = "".join("\nTell the owner what the product does and should not: %s, %s" % (row["part"], row["what"]) for row in self.read("build").get("found") or [])
+        beside = sorted(row["path"] for row in self.read("build")["written"] if not re.search(r"test|spec", row["path"], re.I))
+        found = "\nBesides tests it changes %s: they look at that first" % ", ".join(beside) if beside else ""
+        found += "".join("\nTell the owner what the product does and should not: %s, %s" % (row["part"], row["what"]) for row in self.read("build").get("found") or [])
         return "the tests hold. The owner reads and merges %s, updates this checkout, then the setup goes on from there: steps.py %s back survey-tests \"the first tests are merged\"" % (
             self.git("branch", "--show-current", tree=self.read("build")["tree"]) or "the branch", self.repo) + found
 
@@ -609,6 +614,9 @@ class Setup:
                 paths = [row["path"] for row in build["written"]]
                 if self.git("diff", "--name-only", build["commit"], "origin/HEAD", "--", *paths):
                     raise Refused("the first tests are not on the main branch as they were tried: the owner merges them first")
+                self.state["back"] = []   # another road begins: what sent the first plan back says nothing about the next
+                self.state["done"].pop("survey-code", None)   # it said that nothing is tested
+                self.state["back"].append({"step": "survey-code", "why": " ".join(why.split()), "at": now()})
         if not self.state["done"].pop(name, None):
             raise Refused("%s is not done" % name)
         after = {name}

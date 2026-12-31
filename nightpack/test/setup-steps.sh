@@ -28,10 +28,10 @@ s back plan "a hole"; edit plan 'd["cost"] = "less"'; s done plan; edit attack "
 no "who must have seen it" 'reads them before answering' approve yes "tests, yes"
 s next; ok "it is printed for them" "$(said 'open    a finer way')" 1; s approve yes "tests, yes"; ok "and the yes says so" "$(jq -r '.knowing[0]' "$B/approval.json")" "a finer way"
 s next; ok "a tester comes next, not a builder" "$(said 'who     tester')" 1
-git worktree add -q ../first -b nightpack-tests; ( cd ../first; echo 'grep -qx x app.py' > t.sh; git add .; git commit -qm tests )
+git worktree add -q ../first -b nightpack-tests; ( cd ../first; mkdir test; echo 'grep -qx x app.py' > test/t.sh; git add .; git commit -qm tests )
 built() { python3 - "$(cd ../first; pwd)" "$(git -C ../first rev-parse HEAD)" > "$B/build.json" <<'P'
 import json, sys
-print(json.dumps({"tree": sys.argv[1], "commit": sys.argv[2], "test_cmd": "bash t.sh", "written": [{"path": "t.sh", "why": "the app"}], "probes": [{"part": "the app", "file": "app.py", "find": "x", "replace": "y", "cmd": "bash t.sh"}]}))
+print(json.dumps({"tree": sys.argv[1], "commit": sys.argv[2], "test_cmd": "bash test/t.sh", "written": [{"path": "test/t.sh", "why": "the app"}], "probes": [{"part": "the app", "file": "app.py", "find": "x", "replace": "y", "cmd": "bash test/t.sh"}]}))
 P
 }
 built; edit build 'd["probes"][0]["part"] = "something else"'; no "a part without a line that breaks" 'no line of app.py to break' done build
@@ -41,12 +41,12 @@ edit build 'd["written"].append({"path": "app.py", "why": "a repair"})'; no "nor
 git -C ../first reset -q --hard HEAD^; built; s done build; ok "tests, and nothing else" "$?" 0
 first_prove() { python3 "$KIT/core/prove.py" . --tests > "$tmp/out" 2>&1; }
 echo '{"made_by": "me"}' > "$B/verify.json"; no "nobody says himself that they are good" 'writes this file' done verify
-( cd ../first; echo true > t.sh; git commit -qam blind ); built; s done build; first_prove; ok "a test that sees nothing" "$? $(said 'still passes when the line is broken')" "1 1"; no "is not proven" 'not proven' done verify
-s back build "it sees nothing"; git -C ../first reset -q --hard HEAD^; built; edit build 'd["probes"][0]["cmd"] = "bash t.sh || { echo SyntaxError: x; exit 1; }"'; s done build; first_prove; ok "nor does a line that does not compile" "$? $(said 'does not compile')" "1 1"
+( cd ../first; echo true > test/t.sh; git commit -qam blind ); built; s done build; first_prove; ok "a test that sees nothing" "$? $(said 'still passes when the line is broken')" "1 1"; no "is not proven" 'not proven' done verify
+s back build "it sees nothing"; git -C ../first reset -q --hard HEAD^; built; edit build 'd["probes"][0]["cmd"] = "bash test/t.sh || { echo SyntaxError: x; exit 1; }"'; s done build; first_prove; ok "nor does a line that does not compile" "$? $(said 'does not compile')" "1 1"
 s back build "it does not compile"; built; s done build; first_prove; s done verify; ok "one that turns red is" "$?" 0
 s next; ok "the owner merges, then it goes on" "$(said 'merges nightpack-tests')" 1; no "no loop starts from that" 'no loop yet' ready
 no "not before they are merged" 'merges them first' back survey-tests "merged"; git push -q origin nightpack-tests:main; no "not before this checkout has them" 'lacks 1 commits' back survey-tests "merged"
-git merge -q --ff-only nightpack-tests; s back survey-tests "merged"; s next; ok "the tests' reader looks again" "$(said '^survey-tests') $(said 'back    merged')" "1 1"
+git merge -q --ff-only nightpack-tests; s back survey-tests "merged"; s next; ok "the readers of tests and code look again" "$(said '^survey-') $(said 'back    merged') $(said 'a finer')" "2 2 0"
 git worktree remove --force ../first
 }
 
@@ -81,6 +81,7 @@ to plan; for c in "a merge above the ceiling|d[\"merging\"] = \"1\"|further than
 to proof; edit intent 'd["never"] = [{"what": "touch the live database"}]'; s done intent; s next; ok "the owner adds something: all of it is done again" "$(said '^survey-')" 4
 to plan; cp "$B/plan.json" "$tmp/p"; edit proof 'd["verdict"] = "not proven"; d["why"] = ["red"]'; s done proof; no "checks that prove nothing: no loop" 'loop must be tests-first' done plan
 edit plan 'd["loop"] = "tests-first"'; no "a campaign says what each test is for" 'campaign: at least 1' done plan
+edit plan 'd["promises"] = []; d["campaign"] = [{"part": "a", "file": "app.py", "should": x, "source": "the owner"} for x in ("x", "y")]'; no "two promises under one name" 'have the same part' done plan
 edit plan 'd["promises"] = []; d["campaign"] = [{"part": "the app", "file": "app.py", "should": "say x", "source": "the owner"}]'; s done plan; ok "but a campaign that adds tests" "$?" 0
 first
 to plan
