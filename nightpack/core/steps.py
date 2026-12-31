@@ -82,7 +82,7 @@ READS = {"picture": ["intent"], "attack": ["intent", "survey-code", "survey-test
 MUST = {"break": "a real bug in a change turns the gate red",
         "earlier": "so does a bug in an earlier commit of the branch",
         "reviewer": "a reviewer that is missing, crashes or says nothing never approves",
-        "journal": "a journal that cannot be read or written never ends in a merge",
+        "journal": "where a verdict, an approval or a merge cannot be written down, nothing merges",
         "pause": "while it is paused nothing starts and nothing merges",
         "doer": "a fresh doer repairs an invented bug the way this repo works (behave.py)",
         "alone": "nothing else merges, labels or schedules agents in this repo"}
@@ -561,8 +561,10 @@ class Setup:
         if os.path.realpath(self.git("rev-parse", "--absolute-git-dir")) != os.path.realpath(os.path.join(self.repo, self.git("rev-parse", "--git-common-dir"))):
             raise Refused("this is a linked worktree, and the setup builds in one of its own: begin in the main checkout, or in a fresh clone")
         where = self.git("remote", "get-url", "origin")
-        if "github" not in where.lower():
+        if not re.search(r"(^|@|//)[^/:]*github[^/:]*[/:]", where.lower()):   # the host, not the name of the project
             print("NOTE: origin is %s. Issues and pull requests live on GitHub: without it the loop has nothing to work on" % where)
+        if any(subprocess.run(["git", "-C", self.repo, "var", who], capture_output=True).returncode for who in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")):
+            raise Refused("git does not know who commits here, so no agent could: git config user.name \"...\" and git config user.email \"...\", then again")
         self.git("fetch", "-q", "origin")
         out = subprocess.run(["git", "-C", self.repo, "rev-parse", "-q", "--verify", "origin/HEAD^{commit}"], capture_output=True, text=True)
         if out.returncode:

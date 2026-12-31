@@ -105,6 +105,10 @@ MARK="$TEAM/journal/unproven"; mine=0
 exec 6>"$TEAM/.deploy.lock"   # until this script ends: nobody deploys between the merge and the check
 flock -w "${AUTOTEAM_LOCK_WAIT:-60}" 6 || cannot "a deploy is running"
 [ -e "$MARK" ] || { echo "$PR" > "$MARK" && mine=1; } || cannot "$MARK is not writable"
+# What merges is written down for the morning. Written before, renamed after: a full disk is found out while nothing is merged yet.
+mkdir -p "$TEAM/journal/changes" && NOTE="$(mktemp "$TEAM/journal/changes/.merging.XXXXXX")" && echo "$PR" > "$NOTE" \
+	|| { rm -f "${NOTE:-}"; [ "$mine" = 0 ] || rm -f "$MARK"; cannot "$TEAM/journal/changes is not writable: nobody would read about this merge"; }
+trap 'rm -f "$NOTE"' EXIT
 gh pr merge "$PR" --squash --match-head-commit "$SHA"; rc=$?
 # Ask GitHub, not the exit code: with a merge queue, gh succeeds and nothing is merged yet.
 after() { gh pr view "$PR" --json state,mergeCommit --jq '.state + " " + (.mergeCommit.oid // "")'; }
@@ -127,5 +131,5 @@ if [ "$UNDER" != "$ON" ] || [ "$(git rev-parse -q --verify "${AFTER#* }^{tree}")
 fi
 [ "$mine" = 0 ] || rm -f "$MARK"
 # The proof of this very merge, for the morning page: what is on the base now is what was tested.
-mkdir -p "$TEAM/journal/changes" && echo "$PR" > "$TEAM/journal/changes/${AFTER#* }.gate" || echo "WARNING: could not record the merge" >&2
+mv "$NOTE" "$TEAM/journal/changes/${AFTER#* }.gate" || echo "WARNING: could not record the merge" >&2
 echo "MERGED PR #$PR at $SHA"

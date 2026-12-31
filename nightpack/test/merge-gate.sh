@@ -92,6 +92,22 @@ setup; AUTO=all; mkdir -p auth; echo x > auth/a.py;  check "all: a sensitive one
 setup; AUTO=all; git rm -q old.py;                   check "all: so does a deletion" 0
 for f in src/tests.py src/test.js src/CartTests.cs src/a.spec.ts conftest.py; do setup; git checkout -q trunk; mkdir -p src; echo x > "$f"; git add "$f"; git commit -qm t; git push -q origin trunk; setup; AUTO=all; git rm -q "$f"; check "all: nor $f" 5; done
 setup; git checkout -q trunk; mkdir -p docs/specs; echo x > docs/specs/old.md; git add docs; git commit -qm t; git push -q origin trunk; setup; AUTO=all; git rm -q docs/specs/old.md; check "all: a page about specs is not a test" 0
+base() { setup; git checkout -q trunk; mkdir -p "$(dirname "$1")"; printf "$2" > "$1"; git add "$1"; git commit -qm t; git push -q origin trunk; setup; AUTO=all; }
+two='def test_a():\n    assert f(1)\n\ndef test_b():\n    assert f(2)\n'
+base test/test_two.py "$two"; printf 'def test_a():\n    assert f(1)\n' > test/test_two.py; check "all: nor one test out of a file" 5
+ok_says() { grep -q "$1" "$tmp/out" && echo "ok    and it says so" || { echo "FAIL  and it says so"; cat "$tmp/out"; failed=1; }; }; ok_says 'tests are taken away: 1 fewer'
+base test/test_two.py "$two"; printf 'def test_a():\n    assert f(1)\n' > test/test_two.py; printf 'def test_b():\n    assert f(2)\n' > test/test_moved.py; check "all: moved to another file is fine" 0
+base test/test_two.py "$two"; printf 'def test_a():\n    assert f(3)\n\ndef test_c():\n    assert f(2)\n' > test/test_two.py; check "all: so is a test renamed, or changed" 0
+base test/test_two.py "$two"; sed -i 's/^def test_b/@pytest.mark.skip\n&/' test/test_two.py; check "all: nor one that is skipped now" 5
+base src/a.test.ts 'it("adds", () => {})\nit("removes", () => {})\n'; sed -i 's/^it("rem/it.skip("rem/' src/a.test.ts; check "all: nor in JavaScript" 5
+AUTO=1; base src/a.test.ts 'it("adds", () => {})\nit("removes", () => {})\n'; AUTO=1; echo 'it("adds", () => {})' > src/a.test.ts; check "nor when only ordinary changes merge" 5
+base test/test_two.py "$two"; git config diff.noprefix true; git config color.diff always; printf 'def test_a():\n    assert f(1)\n' > test/test_two.py; check "all: whatever git is set to show" 5; git config --unset diff.noprefix; git config --unset color.diff
+base src/lib.rs '#[test]\nfn a() {}\n#[test]\nfn b() {}\n'; printf '#[test]\nfn a() {}\n' > src/lib.rs; check "all: nor in Rust, next to the code" 5
+base spec/a_spec.rb 'it "adds" do\nend\n'; printf 'it "adds" do\n  skip "later"\nend\n' > spec/a_spec.rb; check "all: nor in Ruby" 5
+base src/a.test.ts 'it("adds", () => {})\n'; printf 'it.concurrent("adds", () => { expect(shouldSkip == false) })\n' > src/a.test.ts; check "all: another way to run it is fine" 0
+base test/test_two.py '@pytest.mark.skip("a")\ndef test_a():\n    pass\n\ndef test_b():\n    pass\n'; printf 'def test_a():\n    pass\n\n@pytest.mark.skip("b")\ndef test_b():\n    pass\n' > test/test_two.py; check "all: one that runs again does not hide another" 5
+setup; AUTO=all; echo 'def test_x(): pass' > notatest.py; git add notatest.py; check "all: a file that is no test is not counted" 0
+setup; rm -rf .team/journal/changes; : > .team/journal/changes; echo z > z.txt; check "what cannot be written down does not merge" 3; rm .team/journal/changes
 setup; AUTO=all; git rm -q test/old_test.py;         check "all: but nobody takes a test away alone" 5
 setup; AUTO=all; mkdir -p .github; echo y > .github/ci.yml; check "all: so does a change to CI" 0
 setup; AUTO=all; mkdir -p .team; echo x > .team/lane.sh; git add -f .team/lane.sh; check "all: never .team/, the brakes" 5

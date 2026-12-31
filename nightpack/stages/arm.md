@@ -19,8 +19,8 @@ The plan settled them, and what was proven is what runs. Changing one now means 
 After a first week, the config is theirs: `.team/autoteam.config.sh` explains each setting. The three people ask about:
 
 - `AUTOTEAM_AUTOMERGE`: `"1"` merges what passes, risky changes still wait. `"all"` merges those too, and they review the next morning: a
-  sensitive change can then be live for a night before a person reads it. It needs a night run and the morning page. Never before a week
-  went by without catching something the gate had missed.
+  sensitive change can then be live for a night before a person reads it. It needs a night run and the morning page. Advise a week of
+  `"1"` first, without catching something the gate had missed: the plan says so when they chose it at once.
 - `AUTOTEAM_LIGHT_PATHS`: files so harmless that the second model skips them. None to start with.
 - `AUTOTEAM_HOLDOUT`: hidden acceptance scenarios, written from the issue before the work. Two more model calls per issue.
 
