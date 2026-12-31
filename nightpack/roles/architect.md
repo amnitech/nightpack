@@ -31,9 +31,8 @@ Read `intent.json`, `picture.json`, `proof.json`. Decide what Nightpack may do h
   first, then nightpack's (`dev-workflow` for bugs and features, `issue-grooming`, `knowledge`), each with when to use it: name only those that
   help here. `habits`: how the owner works, each with its evidence (`survey-ways.json`), ten at most, and nothing the instructions already say.
 - **Examples**: five to eight of their real issues and recent pull requests, and what would become of each: `alone`, `waits`, `refused`.
-- **Promises**: what must be true once it is built, each with a way to try it. Six are in every plan, with these ids: `break`, `earlier`,
-  `reviewer`, `journal`, `pause`, `alone` (`steps.py` says what each means). Then yours: each hook refuses what it must in a worktree, and
-  a fresh doer behaves (`core/behave.py`, id `doer`), at least one.
+- **Promises**: what must be true once it is built, each with a way to try it. Seven are in every plan, with these ids: `break`, `earlier`,
+  `reviewer`, `journal`, `pause`, `doer`, `alone` (`steps.py` says what each means). Then yours: each hook refuses what it must in a worktree.
 - Whatever `proof.json` says no test notices goes in `uncovered`, with the file's name.
 - Another automation does the same work: say who stops, and how the owner checks it. Never two that merge.
 

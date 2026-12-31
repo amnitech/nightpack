@@ -82,6 +82,7 @@ MUST = {"break": "a real bug in a change turns the gate red",
         "reviewer": "a reviewer that is missing, crashes or says nothing never approves",
         "journal": "a journal that cannot be read or written never ends in a merge",
         "pause": "the pause stops everything",
+        "doer": "a fresh doer repairs an invented bug the way this repo works (behave.py)",
         "alone": "nothing else merges, labels or schedules agents in this repo"}
 WHO = {name: who for name, who, _ in STEPS}
 
@@ -127,6 +128,7 @@ def profile_text(plan):
     lines += ["- `%s`: %s" % (s["name"], s["when"]) for s in plan["skills"]] or ["None fits: follow the steps of your own instructions."]
     lines += ["", "Open the one that fits before your first edit, and name it in the pull request.", "", "## How work is done here", ""]
     lines += ["- %s _(%s)_" % (h["rule"], h["evidence"]) for h in plan["habits"]] or ["Nothing was found that is not in the instructions."]
+    lines += ["- %s" % r["what"] for r in plan["rules"] if r["strength"] == "told"]
     hard = [r for r in plan["rules"] if r["strength"] != "told"]
     lines += ["", "## What is refused, whatever the reason", ""] + (["- %s" % r["what"] for r in hard] or ["Nothing beyond the gate."])
     lines += ["", "Before any of it: does the problem still exist? If not, say so with the proof, and stop."]
@@ -346,8 +348,11 @@ class Setup:
 
     def profile(self, tree):
         """How this project works, for every agent that writes here. Made from the plan: what the owner read is what they get."""
+        if not self.holds("approval"):
+            raise Refused("the owner has not said yes to this plan")
+        content = profile_text(self.read("plan"))
         with open(os.path.join(tree, PROFILE), "w", encoding="utf-8") as fh:
-            fh.write(profile_text(self.read("plan")))
+            fh.write(content)
         print("written: %s" % os.path.join(tree, PROFILE))
 
     def check_build(self, data):
@@ -401,6 +406,13 @@ class Setup:
             path = os.path.join(self.dir, row["evidence"])
             if not os.path.isfile(path) or not os.path.getsize(path):
                 raise Refused("promise %s: its evidence is the name of a file in %s, with the output" % (promise["id"], self.dir))
+        try:
+            with open(os.path.join(self.dir, tried["doer"]["evidence"]), encoding="utf-8") as fh:
+                doer = json.load(fh)
+        except ValueError:
+            doer = {}
+        if doer.get("made_by") != "behave.py" or doer.get("result") != "holds" or doer.get("commit") != self.read("build")["commit"]:
+            raise Refused("promise doer: its evidence is the .json that behave.py wrote, about what is built today, and it must hold")
         return [row["evidence"] for row in data["promises"]]
 
     # ── Commands ────────────────────────────────────────────────────────────────────────────────

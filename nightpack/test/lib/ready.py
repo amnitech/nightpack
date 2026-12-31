@@ -32,9 +32,10 @@ def build():
     if git("status", "--porcelain", "--", ".team/profile.md") or not git("ls-files", ".team/profile.md"):
         git("add", "-f", ".team/profile.md"); git("commit", "-q", "--amend", "--no-edit"); git("push", "-qf", "origin", "HEAD:" + git("branch", "--show-current"))
     return {"tree": repo, "commit": git("rev-parse", "HEAD"), "config": sha(os.path.join(repo, ".team/autoteam.config.sh")), "written": [{"path": p, "why": "x"} for p in (".team/autoteam.config.sh", ".team/profile.md")]}
-MUST = ("break", "earlier", "reviewer", "journal", "pause", "alone")
+MUST = ("break", "earlier", "reviewer", "journal", "pause", "doer", "alone")
 def verify():
     for m in MUST: open(os.path.join(B, "verify", m + ".txt"), "w").write("seen")
+    json.dump({"made_by": "behave.py", "result": "holds", "commit": json.load(open(at("build")))["commit"]}, open(os.path.join(B, "verify/doer.txt"), "w"))
     return {"promises": [{"id": m, "tried": "x", "result": "holds", "evidence": "verify/%s.txt" % m} for m in MUST]}
 steps = [("intent", lambda: {"goal": "g", "never": [], "mode": "fast", "ceiling": "0", "budget": "x", "private": {"allowed": False, "folders": [], "answer": "no"}}),
     ("survey-code", lambda: {"claims": say("parts", "depends", "danger", "untested", "start")}), ("survey-tests", lambda: {"claims": say("suites", "needs", "length", "red", "evals", "probes"), "probes": []}),
