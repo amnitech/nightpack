@@ -53,7 +53,7 @@ rm -f "$REPO/.team/journal/campaign/wake"   # gate_runner.sh asks again until so
 # NOTE: no worktree-count cap here — flock above already guarantees single-flight
 # (one batch at a time; the next hourly fire skips while this one holds the lock).
 # Counting `agent-*` worktrees was unreliable: prior-session worktrees inflate it.
-# The K limit is enforced inside the playbook.
+# K counts what is being made or checked: see "room" in wave.py.
 
 # What was merged meanwhile goes live at any hour.
 hours || { "$REPO/.team/deploy.sh" 2>&1 | sed "s/^/$(ts) /" >> "$LOG"; exit 0; }
@@ -111,6 +111,16 @@ if [ -z "$FORCE_ISSUE" ] && [ "$CAMPAIGN" = 0 ]; then
 		"$REPO/.team/deploy.sh" 2>&1 | sed "s/^/$(ts) /" >> "$LOG"; exit 0
 	fi
 	echo "$(ts) WAITING: $WAITING" >> "$LOG"
+	# The gate checks one at a time. More work than it can check only makes each of them wait longer, and grow old.
+	read -r ROOM K QUEUE < <(python3 "$REPO/.team/wave.py" room 2>>"$LOG")
+	[ -n "${QUEUE:-}" ] || { echo "$(ts) SKIP: cannot read what is being checked from GitHub" >> "$LOG"; exit 1; }
+	# After a red night nothing merges but its repair, so nothing would ever make room for it.
+	read -r _ REPAIR < <(cat "$REPO/.team/journal/night-red" 2>/dev/null)
+	if [ -n "${REPAIR:-}" ] && [[ " $WAITING " == *" $REPAIR "* ]]; then ROOM=1; else REPAIR=""; fi
+	if [ "$ROOM" -le 0 ]; then
+		echo "$(ts) FULL: $QUEUE pull requests are still being checked (AUTOTEAM_K=$K), nothing new starts" >> "$LOG"
+		"$REPO/.team/deploy.sh" 2>&1 | sed "s/^/$(ts) /" >> "$LOG"; exit 0
+	fi
 fi
 
 hours || { [ "$CAMPAIGN" = 0 ] || python3 "$REPO/.team/wave.py" refund 2>>"$LOG"; exit 0; }   # what came before may have taken an hour
@@ -131,7 +141,14 @@ PROMPT_FILE=$(mktemp)
 		echo "off: finish it there. Batches that would edit the same files: one after the other, not in parallel."
 		printf '%s\n' "$BATCHES"
 	else
-		echo "PICK up to K=$AUTOTEAM_K highest-priority, non-conflicting (disjoint file sets) $AUTOTEAM_BACKLOG_LABEL issues."
+		if [ -n "$FORCE_ISSUE" ]; then
+			echo "The owner named GitHub issue #$FORCE_ISSUE: PICK that one and no other, and finish nothing else that was left behind."
+		else
+			echo "PICK up to $ROOM highest-priority, non-conflicting (disjoint file sets) $AUTOTEAM_BACKLOG_LABEL issues. A pull request left"
+			echo "behind that you finish counts as one of them."
+			[ "$ROOM" = "$K" ] || echo "It is $ROOM, whatever K is above: the rest is still being checked."
+		fi
+		[ -z "${REPAIR:-}" ] || echo "THE NIGHT RUN IS RED: issue #$REPAIR asks for its repair. Do that one and no other, and finish nothing else that was left behind."
 	fi
 	echo "DISPATCH them as PARALLEL subagents via the Agent tool with isolation: worktree (agent"
 	echo "definitions load from .claude/agents/). Then review and hand over each item INDEPENDENTLY:"
@@ -144,7 +161,6 @@ PROMPT_FILE=$(mktemp)
 		echo "when the issue did not ask for that part, or when it cannot be undone (data deleted or rewritten, money, secrets)."
 		echo "Tell this to each doer."
 	fi
-	if [ -n "$FORCE_ISSUE" ]; then echo "FORCED: include GitHub issue #$FORCE_ISSUE in this batch."; fi
 	echo "Finish when every picked item is at a terminal state (handed to the gate / human-required / dropped)."
 } > "$PROMPT_FILE"
 
