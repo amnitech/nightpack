@@ -553,7 +553,7 @@ run; ok "until the limit resets"                      "$(lines "$tmp/fixes")" 0
 rm .team/.cooldown; printf 'echo "You'"'"'ve hit your 5-hour limit · resets %s (UTC)"; exit 1\n' "$(date -u -d '+150 minutes' '+%-I:%M%P')" > "$tmp/fixer"; run
 ok "as the message says it"                           "$(( ($(cat .team/.cooldown) - $(date +%s)) / 3600 )) $(grep -c 'no agent before' "$tmp/out")" "2 1"
 rm .team/.cooldown; close 19
-cp "$tmp/bin/reviewer" "$tmp/reviewer-ok"; printf '#!/usr/bin/env bash\necho "+usage limit reached" >&2; exit 1\n' > "$tmp/bin/reviewer"; pr 127 src/o5.txt x; run
+cp "$tmp/bin/reviewer" "$tmp/reviewer-ok"; printf '#!/usr/bin/env bash\necho " Usage limit reached" >&2; exit 1\n' > "$tmp/bin/reviewer"; pr 127 src/o5.txt x; run
 ok "a reviewer that fails on a change about limits is not at its own" "$(got 127) $([ -e .team/journal/reviewer-until ]; echo $?)" "OPEN gate:unavailable 1"; close 127
 printf '#!/usr/bin/env bash\necho "ERROR: You have hit your usage limit. Upgrade, or try again at %s." >&2; exit 1\n' "$(LC_ALL=C date -d '+3 hours' '+%b %-dth, %Y %-I:%M %p')" > "$tmp/bin/reviewer"; pr 128 src/o3.txt x; run
 ok "the reviewer's limit: it waits, and is no failed try" "$(got 128) $(.team/gate_runner.sh --status | grep -c 'nothing new is judged')" "OPEN gate:unavailable 1"

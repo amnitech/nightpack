@@ -12,8 +12,8 @@ import zoneinfo
 
 # "You've hit your 5-hour limit · resets 6:30pm (Europe/Paris)", "... weekly limit · resets Dec 7, 4am (Europe/Paris)", older ones, and codex:
 # "You've hit your usage limit. ... or try again at Dec 3rd, 2026 12:00 AM."
-# At the start of its line, and among the last ones: the output of a reviewer also holds what it read, which may be about limits.
-LIMIT = re.compile(r"\s*(?:(?:api )?error:?\s*)?(?:(?:you.?ve|you have) hit your (?:[\w-]+ ){0,3}limit\b|(?:claude )?(?:ai )?usage limit (?:reached|hit|exceeded)|(?:api )?rate limit (?:exceeded|reached)|quota exceeded)", re.I)
+# At the very start of its line (in a diff every line begins with a sign or a space), and among the last ones: the output of a reviewer also holds what it read, which may be about limits.
+LIMIT = re.compile(r"(?:(?:api )?error:?\s*)?(?:(?:you.?ve|you have) hit your (?:[\w-]+ ){0,3}limit\b|(?:claude )?(?:ai )?usage limit (?:reached|hit|exceeded)|(?:api )?rate limit (?:exceeded|reached)|quota exceeded)", re.I)
 STAMP = re.compile(r"limit reached\|(\d{10})\b")
 RESET = re.compile(r"\b(?:resets?(?: at)?|try again at) (?:([A-Z][a-z]{2}) (\d{1,2})(?:st|nd|rd|th)?(?:, (?:\d{4} )?| at ))?(\d{1,2})(?::(\d{2}))? ?([ap]m)\b(?: \(([\w/+-]+)\))?", re.I)
 MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()

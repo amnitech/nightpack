@@ -59,11 +59,12 @@ def put(tree, one, text):
 
 def renew(breaks, tree, part, k):
     with open(breaks, encoding="utf-8") as fh:
-        files = sorted({b["file"] for b in json.load(fh) if " ".join(b["part"].split()) == part})
+        ours = [b for b in json.load(fh) if " ".join(b["part"].split()) == part]
+    files, names = sorted({b["file"] for b in ours}), [b["part"] for b in ours]
     found = simple(tree, files)
     if int(k) >= len(found):
         return 4
-    one = dict(found[int(k)], part=part)
+    one = dict(found[int(k)], part=names[0])
     print(json.dumps(one))
     return put(tree, one, there(tree, one))
 
@@ -78,7 +79,8 @@ def main(args):
         breaks = []
     if breaks and len(args) > 4 and os.path.exists(args[4]):
         with open(args[4], encoding="utf-8") as fh:
-            breaks += [json.loads(line) for line in fh if line.strip()]
+            ours = {(b["part"], b["file"]) for b in breaks}   # a later setup may have drawn the parts anew
+            breaks += [b for b in map(json.loads, filter(str.strip, fh)) if (b["part"], b["file"]) in ours]
     held = None
     if os.path.exists(args[3]):
         with open(args[3], encoding="utf-8") as fh:

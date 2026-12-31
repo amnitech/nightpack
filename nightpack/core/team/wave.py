@@ -475,8 +475,8 @@ CRITERION C<n>: MET|NOT MET|CANNOT TELL - <reason, one sentence>
 TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
         command = self.cfg["VALIDATOR_CMD"]
         command = command or "codex exec -s read-only"
-        if command.startswith("codex exec") and "--skip-git-repo-check" not in command:   # it reads a copy that is no repository
-            command = "codex exec --skip-git-repo-check" + command[len("codex exec"):]
+        if "--skip-git-repo-check" not in command:   # it reads a copy that is no repository
+            command = re.sub(r"^((?:/\S*/)?codex exec)\b", r"\1 --skip-git-repo-check", command)
         with tempfile.TemporaryDirectory() as folder:
             product = folder + "/product"
             os.mkdir(product)

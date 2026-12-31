@@ -511,6 +511,7 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 		&& [ "$read" = "$(cat "$J/approvals/$sha.read" 2>/dev/null)" ]; then   # the same change, and the same question asked about it
 		echo "=== already approved at this commit, only the base moved" >> "$LOG"
 	else
+		! reviewer_sleeps || { result=reviewer-limit note="the reviewer's plan reached its usage limit, until $(date -u -d "@$(cat "$J/reviewer-until")" '+%F %H:%M UTC')"; return; }   # approved, but the change reads otherwise on the new base
 		git -C "$tree" checkout -q -f --detach "$sha" >>"$LOG" 2>&1 || { note="git checkout failed"; return; }
 		rm -f "$J/tested/$sha.holdout"   # another question may have other hidden scenarios
 		earlier="$(last_review "$pr")"   # one that passed too: what it called minor stays minor
