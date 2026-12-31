@@ -145,10 +145,19 @@ class Prover:
         self.git("remote", "set-url", "--push", "origin", "nowhere:a-proof-pushes-nothing", tree=path)
         self.git("checkout", "-q", "--detach", self.commit, tree=path)
         if any(map(self.wraps, self.settings.values())):   # the setup brings these two: here they are, before they are installed
-            os.makedirs(os.path.join(path, ".team"), exist_ok=True)
-            shutil.copy(known_red.__file__, os.path.join(path, ".team", "known_red.py"))
-            if os.path.exists(self.known):
-                shutil.copy(self.known, os.path.join(path, ".team", "known-red.json"))
+            team = os.path.join(path, ".team")   # committed, as they will be: a setup that cleans the folder leaves them
+            if os.path.islink(team):
+                raise steps.Refused(".team is a link: nightpack needs a folder of the repo there")
+            os.makedirs(team, exist_ok=True)
+            names = [("known_red.py", known_red.__file__)] + ([("known-red.json", self.known)] if os.path.exists(self.known) else [])
+            for name, source in names:
+                target = os.path.join(team, name)
+                if os.path.lexists(target):
+                    os.remove(target)   # it may be a link, or shared
+                write(target, raw(source), "x")
+                self.git("add", "-f", "--", ".team/" + name, tree=path)
+            if self.git("status", "--porcelain", "--untracked-files=no", tree=path):
+                self.commit_in(path, "known failures", ".team/known_red.py")
         return path
 
     @staticmethod
@@ -157,16 +166,22 @@ class Prover:
 
     def record(self):
         """Which tests fail before any change? What failed in one of several runs is in the list."""
-        note, self.env[known_red.RECORD] = os.path.join(self.work, "known"), os.path.join(self.work, "known")
-        commands = [("", self.validate)] + [("-" + name, command) for name, command in self.others()]
-        for name, command in commands:
-            for n in range(self.times if self.wraps(command) else 0):
-                code, _ = self.run("known%s-%d" % (name, n + 1), self.after(command), self.tree("known%s%d" % (name, n + 1)))
+        records = []
+        for name, command in [("", self.validate)] + [("-" + name, command) for name, command in self.others()]:
+            for n in range(1, self.times + 1 if self.wraps(command) else 1):
+                run = "known%s-%d" % (name, n)
+                note = self.env[known_red.RECORD] = os.path.join(self.work, run)
+                code, _ = self.run(run, self.after(command), self.tree(run))
+                seen = [json.loads(line) for line in raw(note).splitlines()] if os.path.exists(note) else []
+                names = [suite for record in seen for suite in record]
                 if code:
-                    self.why.append("something else than a known test fails on %s as it is (known%s-%d.log)" % (self.base, name, n + 1))
+                    self.why.append("something else than a known test fails on %s as it is (%s.log)" % (self.base, run))
+                elif len(names) != len(set(names)):
+                    self.why.append("two test commands have the same name in known_red.py, so each would hide the other's failures: %s" % ", ".join(sorted(names)))
+                if self.why:
                     break
-        del self.env[known_red.RECORD]
-        records = [json.loads(line) for line in raw(note).splitlines()] if os.path.exists(note) else []
+                records += seen
+        self.env.pop(known_red.RECORD, None)
         known = known_red.join(records)
         for report, seen in known.items():
             now_and_then = [n for n in seen["failed"] if any(report in r and n not in r[report]["failed"] for r in records)]

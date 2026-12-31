@@ -127,14 +127,17 @@ make strict 'bash t.sh'; edit findings 'd["prepare_cmd"] = "mkdir -p sub; cd sub
 make failing 'bash t.sh'; edit findings 'd["prepare_cmd"] = "set -e; grep -q [+] add.sh; true"'; prove; ok "a setup that fails with the break is not a test that sees it" "$? $(said 'not set up')" "1 1"
 make light 'bash t.sh'; edit findings 'd["validate_light_cmd"] = "true"'; prove; ok "light checks that check nothing" "$? $(said 'check nothing')" "1 1"
 # one test of three is red before anything starts
-make old 'python3 .team/known_red.py r.xml -- bash j.sh && test -e add.sh'
+make old 'python3 .team/known_red.py web -- bash j.sh && test -e add.sh'
 cat > j.sh <<'P'
 . ./add.sh; . ./half.sh; c() { echo "<testcase classname='m' name='$1'>$2</testcase>"; }; bad() { [ "$1" = "$2" ] || { echo "<failure/>"; touch .red; }; }
-{ echo "<testsuite>"; c old "$(bad 1 2)"; c add "$(bad "$(add 2 3)" 5)"; c half "$(bad "$(half 8)" 4)"; echo "</testsuite>"; } > r.xml; [ ! -e .red ] || { rm .red; exit 1; }
+{ echo "<testsuite>"; c old "$(bad 1 2)"; c add "$(bad "$(add 2 3)" 5)"; c half "$(bad "$(half 8)" 4)"; echo "</testsuite>"; } > "$KNOWN_RED_REPORT"; [ ! -e .red ] || { rm .red; exit 1; }
 P
 git add j.sh; git commit -qm tests; git push -q origin main; prove
-ok "a test that was red before: listed, and the others still count" "$? $(jq -c '.["r.xml"]' "$B/known-red.json") $(jq -r .known_red.count "$B/proof.json") $(said '^earlier  *exit 1')" '0 {"failed":{"m :: old":1},"ran":3} 1 1'
+ok "a test that was red before: listed, and the others still count" "$? $(jq -c '.web' "$B/known-red.json") $(jq -r .known_red.count "$B/proof.json") $(said '^earlier  *exit 1')" '0 {"failed":{"m > old":1},"ran":3} 1 1'
+cp "$B/known-red.json" "$tmp/list"; echo '{}' > "$B/known-red.json"; prove --again; ok "a list that somebody changed" "$?" 1; cp "$tmp/list" "$B/known-red.json"
 prove --again; ok "again, against the same list" "$? $(said '^known-1')" "0 0"
+edit findings 'd["prepare_cmd"] = "git clean -fdxq"; d["validate_full_cmd"] = d["validate_cmd"] + " && python3 .team/known_red.py web -- bash j.sh"'; prove
+ok "a setup that cleans, and two suites of one name" "$? $(said 'have the same name')" "1 1"
 make shared 'bash t.sh'; cp add.sh "$tmp/store"; edit findings "d['prepare_cmd'] = 'ln -f $tmp/store add.sh'"; prove; ok "a file shared with the owner is not written into" "$(cmp add.sh "$tmp/store" && echo same)" "same"
 make crash 'bash t.sh'; probes '[{"file": "half.sh", "find": "$1 / 2", "replace": "$1 / 3", "cmd": "grep -q 2 half.sh || kill -SEGV $$"}]'; prove; ok "a test that crashes notices nothing" "$? $(said 'the test crashes')" "1 1"
 make moved 'bash t.sh'; echo keep > "$tmp/theirs"; edit findings "d['prepare_cmd'] = 'rm add.sh; ln -s $tmp/theirs add.sh'"; prove; ok "a link put where the file was is not followed" "$(cat "$tmp/theirs")" keep

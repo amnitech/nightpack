@@ -459,6 +459,7 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 		echo "=== already approved at this commit, only the base moved" >> "$LOG"
 	else
 		git -C "$tree" checkout -q -f --detach "$sha" >>"$LOG" 2>&1 || { note="git checkout failed"; return; }
+		rm -f "$J/tested/$sha.holdout"   # another question may have other hidden scenarios
 		earlier="$(last_review "$pr")"   # one that passed too: what it called minor stays minor
 		answer="${earlier%.review.md}.fix.log"   # what the fixer of that report said, if this commit is its work
 		[ -n "$earlier" ] && [ -s "$answer" ] && [ "$(cut -d' ' -f2 "${answer%.fix.log}.fixed" 2>/dev/null)" = "$sha" ] || answer=""
@@ -499,8 +500,8 @@ asked() {  # pr: the issues it says it closes, as their authors wrote them. Noth
 	local info when issues i out; info="$("$HERE/holdout.sh" issues "$1")" && [ -n "$info" ] || return 1
 	read -r when issues <<< "$info"
 	for i in $issues; do
-		if out="$(gh issue view "$i" --json number,title,body --jq '"# Issue \(.number): \(.title)\n\n\(.body)\n"' 2>&1)"; then printf '%s\n\n' "$out"
-		elif grep -qi "could not resolve to an issue" <<< "$out"; then printf '# Issue %s: there is no such issue\n\n' "$i"   # a typo must not block for ever
+		if out="$(gh issue view "$i" --json number,title,body --jq '"# Issue \(.number): \(.title)\n\n\(.body)\n"' 2>"$J/gates/.asked.err")"; then printf '%s\n\n' "$out"
+		elif grep -qi "could not resolve to an issue" "$J/gates/.asked.err"; then printf '# Issue %s: there is no such issue\n\n' "$i"   # a typo must not block for ever
 		else return 1; fi
 	done
 }
@@ -594,9 +595,9 @@ merge_one() {  # pr sha
 	# Approved against these criteria. Edited since, one more issue closed, or approved before this was kept: read again.
 	if [ -e "$J/approvals/$sha" ] && ! grep -qx "light lane" "$J/approvals/$sha"; then
 		out="$(asked "$pr")" || { say "#$pr cannot read the issues it closes, not merged now"; return; }
-		[ "$out" = "$(cat "$J/approvals/$sha.asked" 2>/dev/null || echo none)" ] || { say "#$pr what was asked has changed since the review"; rm -f "$J/approvals/$sha.read"; set_state "$pr" gate:requested; return; }
+		[ "$out" = "$(cat "$J/approvals/$sha.asked" 2>/dev/null || echo none)" ] || { say "#$pr what was asked has changed since the review"; rm -f "$J/approvals/$sha.read" "$J/tested/$sha.holdout"; set_state "$pr" gate:requested; return; }
 	fi
-	out="$("$HERE/merge_pr.sh" "$pr" 2>&1)"; rc=$?
+	out="$("$HERE/merge_pr.sh" "$pr" "$sha" 2>&1)"; rc=$?
 	say "#$pr merge_pr.sh ($rc): $(tail -1 <<< "$out")"
 	case "$rc" in 0|9) did; left_for_later "$pr" "$sha" ;; esac
 	case "$rc" in

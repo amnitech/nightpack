@@ -4,7 +4,7 @@
 # Whatever a model concluded, a PR merges only if every fact below checks out, and it merges
 # exactly the commit that was tested and approved.
 #
-# Usage: merge_pr.sh <pr-number>     gate_runner.sh calls the copy that lives on the BASE branch.
+# Usage: merge_pr.sh <pr-number> [<sha>]   only if it is still at that commit. gate_runner.sh calls the copy that lives on the BASE branch.
 # Exit:  0 = merged · 2 = usage · 3 = could not check, nothing merged · 4 = CI is red ·
 #        5 = a person must merge (the PR gets the human label and a comment) · 6 = paused ·
 #        7 = CI is still running, ask again later · 8 = never tested against the current base ·
@@ -35,6 +35,7 @@ TEAM="$(dirname "$GITDIR")/.team"
 INFO="$(gh pr view "$PR" --json headRefOid,baseRefName,state,headRefName,labels --jq '[.headRefOid, .baseRefName, .state, .headRefName, "," + ([.labels[].name] | join(",")) + ","] | join(" ")')" || cannot "gh pr view failed"
 read -r SHA PR_BASE STATE HEAD_NAME LABELS <<< "$INFO"
 low() { tr "[:upper:]" "[:lower:]" <<< "$1"; }; LABELS="$(low "$LABELS")"; HOLD="$(low "${AUTOTEAM_PAUSE_LABEL:-paused}")"   # GitHub label names ignore case
+[ -z "${2:-}" ] || [ "$2" = "$SHA" ] || stop 8 "PR #$PR has a new commit, $SHA: what was looked at is $2"
 [ "$STATE" = OPEN ] || cannot "PR #$PR is ${STATE:-unknown}"
 [ "$PR_BASE" = "$BRANCH" ] || cannot "PR #$PR targets $PR_BASE, not $BRANCH"
 case "$LABELS" in *",$HOLD,"*) stop 6 "PR #$PR carries the ${AUTOTEAM_PAUSE_LABEL:-paused} label" ;; esac
