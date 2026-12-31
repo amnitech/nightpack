@@ -32,6 +32,9 @@ what the team already trusts.
 - **`validate_cmd`**: what must pass before a merge. One command if the repo has one (`make ci`), else
   lint, types, tests and build of every stack joined with `&&`. A shell command, never a slash command: no
   model runs the gate.
+  A command that plays only the tests linked to the change (`vitest related`, `jest --findRelatedTests`) misses the tests that
+  read the repo as text: a rule checked over every file, a list compared with a folder. Nothing imports the change, so they turn red the
+  night after. Find them (`readdirSync`, `glob`, `os.walk`, `git ls-files` in the tests), time them, and add them to the command.
 - **`prepare_cmd`**: the gate works in a fresh worktree, without anything gitignored. What must happen there
   first? `npm ci`, `uv sync`, copying a test config. Empty if nothing.
 - **`validate_full_cmd`**: slower suites that `validate_cmd` leaves out, for risky changes only.
