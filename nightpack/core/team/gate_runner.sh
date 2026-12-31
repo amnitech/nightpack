@@ -447,8 +447,8 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 
 	if [ "$LANE" = 0 ]; then : > "$asked"; else
 		asked "$pr" > "$asked" || { note="cannot read the issues it closes"; return; }
-		# One argument of a command holds 128 KB. Cutting the text would hide a criterion, and merging would still close the issue.
-		[ "$(wc -c < "$asked")" -le 90000 ] || { note="the issues it closes are too long for the reviewer to read whole: close fewer of them, or shorten them"; return; }
+		# One argument of a command holds 128 KB, and an earlier report and an answer may take 52 of them. Cutting the text would hide a criterion, and merging would still close the issue.
+		[ "$(wc -c < "$asked")" -le 60000 ] || { note="the issues it closes are too long for the reviewer to read whole: close fewer of them, or shorten them"; return; }
 	fi
 	# What the reviewer reads: the change as it lands on this base, wherever a rename there has carried it.
 	read="$(git diff --no-ext-diff --no-textconv --text "$base_sha" "$merged" | git patch-id --stable | cut -d' ' -f1) $(paste -sd' ' - <<< "$own")$(sha256sum < "$asked" | cut -c1-16)"
@@ -590,9 +590,10 @@ $(head -c 40000 "$review")
 
 merge_one() {  # pr sha
 	local pr="$1" sha="$2" out rc LANE="" LANE_WHY=""
-	if [ -e "$J/approvals/$sha.asked" ]; then   # approved against these criteria. Edited since, or one more issue closed: read again
+	# Approved against these criteria. Edited since, one more issue closed, or approved before this was kept: read again.
+	if [ -e "$J/approvals/$sha" ] && ! grep -qx "light lane" "$J/approvals/$sha"; then
 		out="$(asked "$pr")" || { say "#$pr cannot read the issues it closes, not merged now"; return; }
-		[ "$out" = "$(cat "$J/approvals/$sha.asked")" ] || { say "#$pr what was asked has changed since the review"; set_state "$pr" gate:requested; return; }
+		[ "$out" = "$(cat "$J/approvals/$sha.asked" 2>/dev/null || echo none)" ] || { say "#$pr what was asked has changed since the review"; rm -f "$J/approvals/$sha.read"; set_state "$pr" gate:requested; return; }
 	fi
 	out="$("$HERE/merge_pr.sh" "$pr" 2>&1)"; rc=$?
 	say "#$pr merge_pr.sh ($rc): $(tail -1 <<< "$out")"
