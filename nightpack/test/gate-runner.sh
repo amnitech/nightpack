@@ -125,6 +125,11 @@ close 6
 
 }
 limits() {
+mkdir -p "$tmp/old"; echo 'raise ImportError("Python 3.8")' > "$tmp/old/zoneinfo.py"; soon="$(TZ=Asia/Tokyo date -d '+2 hours' '+%-I:%M%P' 2>/dev/null)"
+waits() { echo "$2" > "$tmp/said"; local at; at="$(PYTHONPATH="$1" python3 -B .team/limit.py 18000 "$tmp/said")" || { echo no; return; }; echo $(( (at - $(date +%s) + 1200) / 3600 )); }
+[ -z "$soon" ] || ok "limit: the time it says, in its zone"      "$(waits "" "You've hit your 5-hour limit · resets $soon (Asia/Tokyo)")" 2
+ok "limit: no list of zones (Python 3.8): the default, not a crash" "$(waits "$tmp/old" "You've hit your 5-hour limit · resets 1:00am (Asia/Tokyo)") $(waits "$tmp/old" "all is well")" "5 no"
+ok "limit: a zone nobody knows: the default"          "$(waits "" "You've hit your 5-hour limit · resets 1:00am (Nowhere/Land)")" 5
 pr 7 src/auth/login.txt x; run
 ok "a sensitive path is judged, then a person merges" "$(got 7) $(lines "$tmp/reviews") $(said 7 '^- sensitive path')" "OPEN gate:green,human-required 1 1"
 ok "and the journal says who it waits for"             "$(cut -f3 .team/journal/gates/7.tsv | head -2 | paste -sd" " -)" "green human"
