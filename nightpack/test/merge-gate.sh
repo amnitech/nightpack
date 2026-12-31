@@ -101,6 +101,11 @@ base test/test_two.py "$two"; printf 'def test_a():\n    assert f(3)\n\ndef test
 base test/test_two.py "$two"; sed -i 's/^def test_b/@pytest.mark.skip\n&/' test/test_two.py; check "all: nor one that is skipped now" 5
 base src/a.test.ts 'it("adds", () => {})\nit("removes", () => {})\n'; sed -i 's/^it("rem/it.skip("rem/' src/a.test.ts; check "all: nor in JavaScript" 5
 AUTO=1; base src/a.test.ts 'it("adds", () => {})\nit("removes", () => {})\n'; AUTO=1; echo 'it("adds", () => {})' > src/a.test.ts; check "nor when only ordinary changes merge" 5
+base test/test_two.py "$two"; git config diff.noprefix true; git config color.diff always; printf 'def test_a():\n    assert f(1)\n' > test/test_two.py; check "all: whatever git is set to show" 5; git config --unset diff.noprefix; git config --unset color.diff
+base src/lib.rs '#[test]\nfn a() {}\n#[test]\nfn b() {}\n'; printf '#[test]\nfn a() {}\n' > src/lib.rs; check "all: nor in Rust, next to the code" 5
+base spec/a_spec.rb 'it "adds" do\nend\n'; printf 'it "adds" do\n  skip "later"\nend\n' > spec/a_spec.rb; check "all: nor in Ruby" 5
+base src/a.test.ts 'it("adds", () => {})\n'; printf 'it.concurrent("adds", () => { expect(shouldSkip == false) })\n' > src/a.test.ts; check "all: another way to run it is fine" 0
+base test/test_two.py '@pytest.mark.skip("a")\ndef test_a():\n    pass\n\ndef test_b():\n    pass\n'; printf 'def test_a():\n    pass\n\n@pytest.mark.skip("b")\ndef test_b():\n    pass\n' > test/test_two.py; check "all: one that runs again does not hide another" 5
 setup; AUTO=all; echo 'def test_x(): pass' > notatest.py; git add notatest.py; check "all: a file that is no test is not counted" 0
 setup; rm -rf .team/journal/changes; : > .team/journal/changes; echo z > z.txt; check "what cannot be written down does not merge" 3; rm .team/journal/changes
 setup; AUTO=all; git rm -q test/old_test.py;         check "all: but nobody takes a test away alone" 5

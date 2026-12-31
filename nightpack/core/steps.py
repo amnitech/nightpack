@@ -563,7 +563,7 @@ class Setup:
         where = self.git("remote", "get-url", "origin")
         if not re.search(r"(^|@|//)[^/:]*github[^/:]*[/:]", where.lower()):   # the host, not the name of the project
             print("NOTE: origin is %s. Issues and pull requests live on GitHub: without it the loop has nothing to work on" % where)
-        if subprocess.run(["git", "-C", self.repo, "var", "GIT_COMMITTER_IDENT"], capture_output=True).returncode:
+        if any(subprocess.run(["git", "-C", self.repo, "var", who], capture_output=True).returncode for who in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")):
             raise Refused("git does not know who commits here, so no agent could: git config user.name \"...\" and git config user.email \"...\", then again")
         self.git("fetch", "-q", "origin")
         out = subprocess.run(["git", "-C", self.repo, "rev-parse", "-q", "--verify", "origin/HEAD^{commit}"], capture_output=True, text=True)
