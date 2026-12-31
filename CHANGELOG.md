@@ -21,6 +21,8 @@
 - You approve once, on a plan that shows what would become of your own issues. It asks before it reads anything outside the repo.
 - After the setup the loop opens tested pull requests and merges none. You turn merging on later, in the config.
 - Few or no tests: it offers to add some first, instead of starting a loop without a net.
+- `.team/profile.md`: what every agent that writes code reads first. What the product is, which skill to open for what (yours first), how you work with the evidence for it, what is refused. It comes from the plan you approve.
+- `core/behave.py`: a fresh agent gets a small invented task in a copy, and a script checks what it did, not what it says.
 - `core/undo.sh`: the loop off, and a branch that puts back what the installation changed.
 - `install.py` works from a worktree of the repo.
 - A commented-out cron line no longer counts as a running loop.

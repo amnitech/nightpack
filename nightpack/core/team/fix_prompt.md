@@ -7,6 +7,7 @@ are these and nothing else.
 
 ## 1. Understand
 - Read the verdict, then the end of the gate's log, then the external reviewer's report if there is one.
+- If `.team/profile.md` exists, read it now: how this project works, and which skill to open for what. Open the one that fits before your first edit.
 - `gh pr view <number> --comments`, and the linked issue: the original intent is what you serve.
 - "CI is red" means GitHub's checks: `gh pr checks <number>`.
 - If `scripts/knowledge/kb.py` exists: `python3 scripts/knowledge/kb.py route <files you will edit>`.

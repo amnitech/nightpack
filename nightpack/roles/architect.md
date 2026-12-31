@@ -3,7 +3,7 @@
 ## Step `picture`
 
 Read the four surveys. Write two files:
-- `findings.json`: the values `install.py` needs. [read.md](../stages/read.md) explains each one, and
+- `findings.json`: the values `install.py` needs, the settings of the loop included (`nightly_cmd`, `morning`, `k`): they are proven as they are. [read.md](../stages/read.md) explains each one, and
   `install.py --check-findings` checks them. A value comes from a claim with a source. A claim that is `unknown` gives `null` and a note.
 - `picture.json`: where the readers disagree and how you settled it (look at the source yourself), and what each unknown means for
   the plan. Every unknown of every reader must be there.
@@ -19,18 +19,22 @@ Read `intent.json`, `picture.json`, `proof.json`. Decide what Nightpack may do h
 - The checks are proven → `loop: "on"`. Few or no tests, or nothing notices a break → `"tests-first"`: a first campaign adds tests to
   the parts that matter most, the owner merges them, and the loop starts after a new proof. A new test counts when it turns red as the code it covers is broken, and it says
   what the product should do, not what it happens to do today. The checks fail on the base branch → repair comes first: `"off"`.
+  Proven, but another loop works in this repo and stays → `"off"` too, and say what would change that.
   Unless the failures are single tests that nobody can repair now: put `python3 .team/known_red.py <name> -- ` before each test command in
   `validate_cmd` (its first lines say how), and prove again. The proof makes the list, `known_red` in the plan says what these tests are and
   what accepting them hides, and the owner says yes to that too. Any other failure still stops a change.
 - `merging`: `"0"` in this version of the setup.
-- `settings`: what the config decides besides (`nightly_cmd`, `morning`, `light_paths`, `holdout`, `required_checks`, `k`), and why. They go in
-  `findings.json`: what is there is what gets proven and built. `tolerances`: what may differ later without asking again.
+- `settings`: what the config decides besides (`nightly_cmd`, `morning`, `light_paths`, `holdout`, `required_checks`, `k`), and why. They are
+  already in `findings.json`, proven as they are: another value means `steps.py back picture`, and a new proof. `tolerances`: what may differ later without asking again.
 - **Rules**: `blocked` (a hook refuses), `checked` (the gate refuses), `told` (written, for judgement). What the owner said must never
   happen is blocked or checked. Hooks already there stay; a conflict is shown.
-- **Examples**: five to eight of their real issues and recent pull requests, and what would become of each: `alone`, `waits`, `refused`.
-- **Promises**: what must be true once it is built, each with a way to try it. Six are in every plan, with these ids: `break`, `earlier`,
-  `reviewer`, `journal`, `pause`, `alone` (`steps.py` says what each means). Then yours: each hook refuses what it must in a worktree, each
-  doer finds the repo's skills.
+- **Profile**: what every agent that writes code reads first. `about`: the product and its parts, in a few lines. `skills`: the repo's own skills
+  first, then nightpack's (`dev-workflow` for bugs and features, `issue-grooming`, `knowledge`), each with when to use it: name only those that
+  help here. `habits`: how the owner works, each with its evidence (`survey-ways.json`), ten at most, and nothing the instructions already say.
+- **Examples**: five to eight of their real issues and recent pull requests, and what would become of each: `alone` (nobody is asked; while
+  `merging` is `"0"`, that means a pull request opened without a question), `waits`, `refused`.
+- **Promises**: what must be true once it is built, each with a way to try it. Seven are in every plan, with these ids: `break`, `earlier`,
+  `reviewer`, `journal`, `pause`, `doer`, `alone` (`steps.py` says what each means). Then yours: each hook refuses what it must in a worktree.
 - Whatever `proof.json` says no test notices goes in `uncovered`, with the file's name.
 - Another automation does the same work: say who stops, and how the owner checks it. Never two that merge.
 
@@ -40,6 +44,7 @@ Read `intent.json`, `picture.json`, `proof.json`. Decide what Nightpack may do h
  "examples": [{"ref": "#12", "outcome": "waits", "why": "…"}],
  "rules": [{"what": "…", "strength": "blocked", "how": "…", "never": "<the owner's words, copied, or absent>"}],
  "promises": [{"id": "break", "what": "…", "tried_by": "…"}],
+ "about": "…", "skills": [{"name": "…", "when": "…"}], "habits": [{"rule": "…", "evidence": "…"}],
  "uncovered": [{"what": "…", "would_cover": "…"}],
  "where": "…", "cost": "…", "changes": "…", "stop": "…", "undo": "…", "settings": "…", "tolerances": "…"}
 ```
