@@ -22,7 +22,8 @@ fresh() { git init -q -b main "$tmp/$1" 2>/dev/null; cd "$tmp/$1" || exit 1; ech
 
 doors() {
 fresh r; git init -q --bare "$tmp/r.git"; git remote add origin "$tmp/r.git"; git push -q origin main; git remote set-head origin main
-git commit -q --allow-empty -m ahead; git push -q origin main; git reset -q --hard HEAD^; no "a checkout older than GitHub" 'lacks 1 commits' begin; git merge -q --ff-only origin/main; no "nothing has begun" 'no installation has begun' next
+git commit -q --allow-empty -m ahead; git push -q origin main; git reset -q --hard HEAD^; no "a checkout older than GitHub" 'lacks 1 commits' begin; git merge -q --ff-only origin/main
+git worktree add -q ../linked HEAD; cd ../linked; no "a linked worktree" 'begin in the main checkout' begin; cd ../r; git worktree remove ../linked; no "nothing has begun" 'no installation has begun' next
 s begin; ok "it begins, and git sees nothing"        "$? $(git status --porcelain | wc -l | tr -d ' ')" "0 0"
 s next; ok "first the person, alone"                 "$(grep -c '^[a-z]' "$tmp/out") $(said '^intent')" "1 1"
 no "no step on an empty file" 'intent.json' done intent

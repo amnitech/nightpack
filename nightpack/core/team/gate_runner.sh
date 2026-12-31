@@ -375,7 +375,7 @@ gate_one() {  # pr
 }
 
 judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
-	local pr="$1" sha="$2" review="$3" out rc tree="$TREES-gate-$1" base_sha tree_sha t0 cmd merged own="" read f HOLDOUT="" earlier answer
+	local pr="$1" sha="$2" review="$3" out rc tree="$TREES-gate-$1" base_sha tree_sha t0 cmd merged own="" read f HOLDOUT="" earlier answer asked="$J/gates/$1.asked.md"
 	result=unavailable note=""; t0="$(now)"
 	git fetch -q origin "$B" "pull/$pr/head" || { note="git fetch failed"; return; }
 	base_sha="$(git rev-parse "origin/$B")"
@@ -445,8 +445,13 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 		esac
 	fi
 
+	if [ "$LANE" = 0 ]; then : > "$asked"; else
+		asked "$pr" > "$asked" || { note="cannot read the issues it closes"; return; }
+		# One argument of a command holds 128 KB, and an earlier report and an answer may take 52 of them. Cutting the text would hide a criterion, and merging would still close the issue.
+		[ "$(wc -c < "$asked")" -le 60000 ] || { note="the issues it closes are too long for the reviewer to read whole: close fewer of them, or shorten them"; return; }
+	fi
 	# What the reviewer reads: the change as it lands on this base, wherever a rename there has carried it.
-	read="$(git diff --no-ext-diff --no-textconv --text "$base_sha" "$merged" | git patch-id --stable | cut -d' ' -f1) $(paste -sd' ' - <<< "$own")"
+	read="$(git diff --no-ext-diff --no-textconv --text "$base_sha" "$merged" | git patch-id --stable | cut -d' ' -f1) $(paste -sd' ' - <<< "$own")$(sha256sum < "$asked" | cut -c1-16)"
 	if [ "$LANE" = 0 ]; then
 		echo "light lane" > "$J/approvals/$sha"
 	elif [ -e "$J/tested/$sha" ] && [ -e "$J/approvals/$sha" ] && ! grep -qx "light lane" "$J/approvals/$sha" \
@@ -458,9 +463,9 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 		answer="${earlier%.review.md}.fix.log"   # what the fixer of that report said, if this commit is its work
 		[ -n "$earlier" ] && [ -s "$answer" ] && [ "$(cut -d' ' -f2 "${answer%.fix.log}.fixed" 2>/dev/null)" = "$sha" ] || answer=""
 		t0="$(now)"
-		( cd "$tree" && timeout -k 60 "${AUTOTEAM_REVIEW_TIMEOUT:-1800}" "$HERE/codex_review.sh" --base "origin/$B" --result "$merged" --out "$review" ${earlier:+--earlier "$earlier"} ${answer:+--answer "$answer"} ) >>"$LOG" 2>&1 8>&-; rc=$?
+		( cd "$tree" && timeout -k 60 "${AUTOTEAM_REVIEW_TIMEOUT:-1800}" "$HERE/codex_review.sh" --base "origin/$B" --result "$merged" --out "$review" --asked "$asked" ${earlier:+--earlier "$earlier"} ${answer:+--answer "$answer"} ) >>"$LOG" 2>&1 8>&-; rc=$?
 		tree_sha="$(git rev-parse "$sha^{tree}")" timed review "$t0" "$rc"
-		[ "$rc" != 0 ] || echo "$read" > "$J/approvals/$sha.read"
+		[ "$rc" != 0 ] || { cp "$asked" "$J/approvals/$sha.asked" && echo "$read" > "$J/approvals/$sha.read"; } || { note="cannot write to $J"; return; }
 		case "$rc" in
 			0) ;;
 			1) result=red note="the external reviewer asks for changes"; return ;;
@@ -488,6 +493,16 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 	fi
 	echo "$merged" > "$J/tested/$sha.merged" && echo "$base_sha" > "$J/tested/$sha" || { note="cannot write to $J"; return; }
 	result=green note="tested on top of \`$B\` at ${base_sha:0:12}$HOLDOUT"
+}
+
+asked() {  # pr: the issues it says it closes, as their authors wrote them. Nothing is left out in silence
+	local info when issues i out; info="$("$HERE/holdout.sh" issues "$1")" && [ -n "$info" ] || return 1
+	read -r when issues <<< "$info"
+	for i in $issues; do
+		if out="$(gh issue view "$i" --json number,title,body --jq '"# Issue \(.number): \(.title)\n\n\(.body)\n"' 2>&1)"; then printf '%s\n\n' "$out"
+		elif grep -qi "could not resolve to an issue" <<< "$out"; then printf '# Issue %s: there is no such issue\n\n' "$i"   # a typo must not block for ever
+		else return 1; fi
+	done
 }
 
 kb_check() {  # worktree, base
@@ -576,6 +591,11 @@ $(head -c 40000 "$review")
 
 merge_one() {  # pr sha
 	local pr="$1" sha="$2" out rc LANE="" LANE_WHY=""
+	# Approved against these criteria. Edited since, one more issue closed, or approved before this was kept: read again.
+	if [ -e "$J/approvals/$sha" ] && ! grep -qx "light lane" "$J/approvals/$sha"; then
+		out="$(asked "$pr")" || { say "#$pr cannot read the issues it closes, not merged now"; return; }
+		[ "$out" = "$(cat "$J/approvals/$sha.asked" 2>/dev/null || echo none)" ] || { say "#$pr what was asked has changed since the review"; rm -f "$J/approvals/$sha.read"; set_state "$pr" gate:requested; return; }
+	fi
 	out="$("$HERE/merge_pr.sh" "$pr" 2>&1)"; rc=$?
 	say "#$pr merge_pr.sh ($rc): $(tail -1 <<< "$out")"
 	case "$rc" in 0|9) did; left_for_later "$pr" "$sha" ;; esac

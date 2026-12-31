@@ -47,6 +47,8 @@ again "a second reading is given what was refused"     0 'cat >/dev/null; case "
 again "what is left for later refuses nothing"         0 'cat >/dev/null; echo "LATER: a better name"; echo "VERDICT: PASS"' "$tmp/earlier.md"
 again "a second reading can still refuse"              1 "$NO" "$tmp/earlier.md"
 again "an earlier report that is gone: no verdict"     3 "$OK" "$tmp/nowhere.md"
+printf '# Issue 7: prices\nIt must round to cents.\n' > "$tmp/asked.md"; printf '#!/usr/bin/env bash\ncat > /dev/null; case "$1" in *"round to cents"*) echo "NOT MET: it rounds to euros"; echo "VERDICT: CHANGES_REQUIRED" ;; *) echo "VERDICT: PASS" ;; esac\n' > "$tmp/validator"
+AUTOTEAM_VALIDATOR_CMD="$tmp/validator" bash "$tmp/judge.sh" --out "$tmp/out.md" --asked "$tmp/asked.md" > /dev/null 2>&1; report "it is told what was asked" 1 $?
 check "a first reading is not told of one"             0 'cat >/dev/null; case "$1" in *"EARLIER REPORT"*) ;; *) echo "VERDICT: PASS" ;; esac'
 
 git worktree add -q "$tmp/wt" -b in-worktree HEAD

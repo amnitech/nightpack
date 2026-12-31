@@ -381,13 +381,15 @@ class Setup:
 
     def fresh(self):
         """The readers describe the files that are here, and the proof tries what is on GitHub. It must be the same thing."""
+        if os.path.realpath(self.git("rev-parse", "--absolute-git-dir")) != os.path.realpath(os.path.join(self.repo, self.git("rev-parse", "--git-common-dir"))):
+            raise Refused("this is a linked worktree, and the setup builds in one of its own: begin in the main checkout, or in a fresh clone")
         self.git("fetch", "-q", "origin")
         out = subprocess.run(["git", "-C", self.repo, "rev-parse", "-q", "--verify", "origin/HEAD^{commit}"], capture_output=True, text=True)
         if out.returncode:
             raise Refused("which branch is the main one on GitHub? git remote set-head origin --auto, then again")
         behind = self.git("rev-list", "--count", "HEAD..origin/HEAD")
         if behind != "0":
-            raise Refused("this checkout lacks %s commits of the main branch on GitHub: update it, or start from a new worktree of origin/HEAD" % behind)
+            raise Refused("this checkout lacks %s commits of the main branch on GitHub: update it, or start from a fresh clone" % behind)
 
     def next(self):
         tired = [n for n in NEEDS if sum(b["step"] == n for b in self.state["back"]) > BACK and not self.holds(n)]
@@ -475,8 +477,9 @@ class Setup:
                 if again.get("settings") != proof["settings"]:
                     raise Refused("tried again with other settings than the plan's: steps.py back proof")
                 times = lambda p: sum(re.fullmatch(r"base-\d+", r["name"]) is not None for r in p["runs"])
-                seen = {(p["file"], p["find"]) for p in again["probes"] if p["noticed"]}
-                lost = [p["file"] for p in proof["probes"] if p["noticed"] and (p["file"], p["find"]) not in seen]
+                one = lambda p: [p.get(k) for k in ("file", "find", "replace", "cmd")]
+                seen = [one(p) for p in again["probes"] if p["noticed"]]
+                lost = [p["file"] for p in proof["probes"] if p["noticed"] and one(p) not in seen]
                 if lost or times(again) < times(proof):
                     raise Refused("tried again, it shows less than what the owner said yes to (%s): steps.py back proof" % (", ".join(lost) or "fewer runs"))
                 proof = again

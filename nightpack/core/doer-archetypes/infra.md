@@ -59,6 +59,8 @@ Trace what a change actually affects before editing.
 ## Step 3: Implement — minimal, reversible, idempotent
 
 - Make the smallest change that resolves the item. One item per PR.
+- Before you open the PR, two questions. Would a smaller change meet every acceptance criterion? Does yours make a check, a rule or a test
+  less strict? If so, find the version that does not, or say it in the first line of the body: that is a decision for the owner.
 - Prefer **reversible and idempotent** changes (re-running the deploy/apply is safe; the change has a
   clear rollback). Pin versions explicitly rather than floating tags.
 - Match the repo's existing conventions (job/layer/unit naming, structure) — mirror nearby config.

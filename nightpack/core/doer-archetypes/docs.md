@@ -54,6 +54,8 @@ doesn't have.
 ## Step 3: Implement — accuracy over prose
 
 - Make the smallest change that resolves the item. One item per PR.
+- Before you open the PR, two questions. Would a smaller change meet every acceptance criterion? Does yours make a check, a rule or a test
+  less strict? If so, find the version that does not, or say it in the first line of the body: that is a decision for the owner.
 - Mirror the existing doc structure, voice, and formatting — don't restyle the whole page to fix a line.
 - Keep examples **runnable** and correct (test commands/snippets against the real code where feasible).
 - Update `.env.example` keys to match real config — **never** add a real secret value (placeholders only).

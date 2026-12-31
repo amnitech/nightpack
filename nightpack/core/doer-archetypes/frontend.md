@@ -59,6 +59,8 @@ Trace the real code path before editing.
 - Keep user-facing copy in natural language.
 - **No silent failures.** One item per PR.
 - Add tests that fail before your fix and pass after.
+- Before you open the PR, two questions. Would a smaller change meet every acceptance criterion? Does yours make a check, a rule or a test
+  less strict? If so, find the version that does not, or say it in the first line of the body: that is a decision for the owner.
 
 ## Step 4: HARD STOP — human-required classes
 
