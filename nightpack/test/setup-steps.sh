@@ -22,26 +22,30 @@ fresh() { git init -q -b main "$tmp/$1" 2>/dev/null; cd "$tmp/$1" || exit 1; ech
 
 # the campaign of the first tests, from the owner's yes to the plan of the loop
 first() {
-echo '{"by": "m", "read": "x", "plan": "'"$(sha256sum "$B/plan.json" | cut -d' ' -f1)"'", "holes": [{"what": "a finer way", "answer": "x", "open": true}]}' > "$B/attack.json"
-no "the critic finds something: once more" '1 more reading' done attack; s done attack; ok "then it is for the owner" "$?" 0
-s next; ok "who sees what is still open" "$(said 'open    a finer way')" 1; s approve yes "tests, yes"; ok "and says yes knowing it" "$(jq -r '.knowing[0]' "$B/approval.json")" "a finer way"
+echo '{"by": "m", "read": "x", "plan": "'"$(sha256sum "$B/plan.json" | cut -d' ' -f1)"'", "holes": [{"what": "a finer way", "answer": "x", "open": true}]}' > "$B/attack.json"; cp "$B/attack.json" "$tmp/a"
+no "the critic finds something: back it goes" 'Send the step' done attack; no "the same plan is not a second reading" 'Send the step' done attack
+s back plan "a hole"; edit plan 'd["cost"] = "less"'; s done plan; edit attack "d['plan'] = '$(sha256sum "$B/plan.json" | cut -d' ' -f1)'"; s done attack; ok "what is open after two is for the owner" "$?" 0
+no "who must have seen it" 'reads them before answering' approve yes "tests, yes"
+s next; ok "it is printed for them" "$(said 'open    a finer way')" 1; s approve yes "tests, yes"; ok "and the yes says so" "$(jq -r '.knowing[0]' "$B/approval.json")" "a finer way"
 s next; ok "a tester comes next, not a builder" "$(said 'who     tester')" 1
 git worktree add -q ../first -b nightpack-tests; ( cd ../first; echo 'grep -qx x app.py' > t.sh; git add .; git commit -qm tests )
 built() { python3 - "$(cd ../first; pwd)" "$(git -C ../first rev-parse HEAD)" > "$B/build.json" <<'P'
 import json, sys
-print(json.dumps({"tree": sys.argv[1], "commit": sys.argv[2], "test_cmd": "bash t.sh", "written": [{"path": "t.sh", "why": "the app"}], "probes": [{"file": "app.py", "find": "x", "replace": "y", "cmd": "bash t.sh"}]}))
+print(json.dumps({"tree": sys.argv[1], "commit": sys.argv[2], "test_cmd": "bash t.sh", "written": [{"path": "t.sh", "why": "the app"}], "probes": [{"part": "the app", "file": "app.py", "find": "x", "replace": "y", "cmd": "bash t.sh"}]}))
 P
 }
-built; edit build 'd["probes"][0]["file"] = "t.sh"'; no "a part without a line that breaks" 'no line of app.py to break' done build
+built; edit build 'd["probes"][0]["part"] = "something else"'; no "a part without a line that breaks" 'no line of app.py to break' done build
+edit build 'd["found"] = [{"part": "the app", "what": "it says y"}]'; s done build; ok "unless the product is wrong there, and it is said" "$?" 0; s back build "again"
 ( cd ../first; echo z >> app.py; git commit -qam "and a repair" ); built; no "a change that nobody named" 'also changes app.py' done build
 edit build 'd["written"].append({"path": "app.py", "why": "a repair"})'; no "nor a repair on the side" 'with the owner.s yes' done build
 git -C ../first reset -q --hard HEAD^; built; s done build; ok "tests, and nothing else" "$?" 0
 first_prove() { python3 "$KIT/core/prove.py" . --tests > "$tmp/out" 2>&1; }
 echo '{"made_by": "me"}' > "$B/verify.json"; no "nobody says himself that they are good" 'writes this file' done verify
 ( cd ../first; echo true > t.sh; git commit -qam blind ); built; s done build; first_prove; ok "a test that sees nothing" "$? $(said 'still passes when the line is broken')" "1 1"; no "is not proven" 'not proven' done verify
-s back build "it sees nothing"; git -C ../first reset -q --hard HEAD^; built; s done build; first_prove; s done verify; ok "one that turns red is" "$?" 0
+s back build "it sees nothing"; git -C ../first reset -q --hard HEAD^; built; edit build 'd["probes"][0]["cmd"] = "bash t.sh || { echo SyntaxError: x; exit 1; }"'; s done build; first_prove; ok "nor does a line that does not compile" "$? $(said 'does not compile')" "1 1"
+s back build "it does not compile"; built; s done build; first_prove; s done verify; ok "one that turns red is" "$?" 0
 s next; ok "the owner merges, then it goes on" "$(said 'merges nightpack-tests')" 1; no "no loop starts from that" 'no loop yet' ready
-git push -q origin nightpack-tests:main; no "not before this checkout has them" 'lacks 1 commits' back survey-tests "merged"
+no "not before they are merged" 'merges them first' back survey-tests "merged"; git push -q origin nightpack-tests:main; no "not before this checkout has them" 'lacks 1 commits' back survey-tests "merged"
 git merge -q --ff-only nightpack-tests; s back survey-tests "merged"; s next; ok "the tests' reader looks again" "$(said '^survey-tests') $(said 'back    merged')" "1 1"
 git worktree remove --force ../first
 }
@@ -81,6 +85,7 @@ edit plan 'd["promises"] = []; d["campaign"] = [{"part": "the app", "file": "app
 first
 to plan
 edit proof 'd["verdict"] = "proven"; d["why"] = []; d["probes"] = [{"noticed": True, "file": "app.py"}, {"noticed": False, "file": "pay.py", "why": "still passes"}]'; s done proof; no "a hole the proof found is in the plan" 'pay.py is missing' done plan
+cp "$B/plan.json" "$tmp/p2"; edit plan 'd["loop"] = "off"; d["promises"] = []; d["uncovered"] = [{"what": "pay.py", "would_cover": "x"}]'; s done plan; ok "off needs no promise" "$?" 0; cp "$tmp/p2" "$B/plan.json"
 to intent; edit intent 'd["never"] = [{"what": "live db"}]; d["mode"] = "thorough"; d["ceiling"] = "1"'; s done intent
 for f in survey-code survey-tests survey-machines survey-ways picture proof; do touch "$B/$f.json"; s done $f; done
 edit plan 'd["loop"] = "on"; d["rules"] = [{"what": "x", "strength": "told", "how": "x", "never": "live db"}]; d["uncovered"] = [{"what": "pay.py", "would_cover": "x"}]'; no "what must never happen, only written down" 'telling an agent is not enough' done plan

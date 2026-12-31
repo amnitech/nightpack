@@ -41,13 +41,16 @@ import known_red  # noqa: E402
 import steps  # noqa: E402
 
 LATE = 124
+# A break that does not compile stops every test, whatever they check.
+DEAD = re.compile(r"SyntaxError|IndentationError|ImportError|ModuleNotFoundError|Cannot find module|does not provide an export|error TS\d+|Transform failed|error during collection|errors during collection|no tests ran"
+                  r"|could not compile|\[build failed\]|cannot find symbol|COMPILATION ERROR|syntax error|Parse error", re.I)
 COLOR = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 # How the common runners name a failed test. Compared between two runs only: a runner missing here costs precision, not safety.
 FAILED = re.compile(r"^\s*(?:(?:FAIL|FAILED|ERROR)\s+\S.*|--- FAIL: \S+|not ok \d+.*|[✗✕×✖]\s+\S.*|test \S+ \.\.\. FAILED)", re.M)
 
 
 def raw(path):
-    with open(path, encoding="utf-8", newline="") as fh:   # its line endings stay what they are
+    with open(path, encoding="utf-8", errors="surrogateescape", newline="") as fh:   # its line endings stay what they are
         return fh.read()
 
 
@@ -269,9 +272,10 @@ class Prover:
                 continue
             write(os.path.join(work, "%d.right" % n), right)
             write(os.path.join(work, "%d.wrong" % n), right.replace(probe["find"], probe["replace"]))
-            one = "( cd %s && exec timeout -k 5 %d bash -c %s ) </dev/null; echo $? > %s" % (quote(tree), min(self.limit, 600), quote(probe["cmd"]), quote(os.path.join(work, "%d." % n)))
+            out = quote(os.path.join(work, "%d." % n))
+            one = "( cd %s && exec timeout -k 5 %d bash -c %s ) </dev/null > %s%%s.out 2>&1; echo $? > %s%%s; cat %s%%s.out" % (quote(tree), min(self.limit, 600), quote(probe["cmd"]).replace("%", "%%"), out, out, out)
             swap = lambda which: "%s %s %s %s" % (put, quote(os.path.join(work, "%d.%s" % (n, which))), quote(tree), quote(probe["file"]))
-            script += ["echo '== %d, as it is'" % n, one + "ok", "%s && {" % swap("wrong"), "echo '== %d, broken'" % n, one + "broken", "}", swap("right")]
+            script += ["echo '== %d, as it is'" % n, one % (("ok",) * 3), "%s && {" % swap("wrong"), "echo '== %d, broken'" % n, one % (("broken",) * 3), "}", swap("right")]
         code = self.run("probes", self.after("\n".join(script)), tree)[0] if len(script) > 1 else 0
         if code == LATE:
             self.why.append("the broken lines were not all tried: it took more than %d seconds (probes.log)" % self.limit)
@@ -285,6 +289,10 @@ class Prover:
                 path = os.path.join(work, "%d.%s" % (n, which))
                 codes.append(int(install.read(path).strip() or -1) if os.path.exists(path) else None)
             result["noticed"] = codes[0] == 0 and codes[1] is not None and 0 < codes[1] < 124
+            said = lambda which: raw(os.path.join(work, "%d.%s.out" % (n, which))) if os.path.exists(os.path.join(work, "%d.%s.out" % (n, which))) else ""
+            if result["noticed"] and set(DEAD.findall(said("broken"))) - set(DEAD.findall(said("ok"))):
+                result.update(noticed=False, why="the broken line does not compile, so no test looked at what it does: choose another break")
+                continue
             result["why"] = "" if result["noticed"] else "its test was not tried" if None in codes else "its test does not pass before the break" if codes[0] \
                 else "the test still passes when the line is broken" if codes[1] == 0 else "the test crashes, does not finish or does not start"
         for result in results:
