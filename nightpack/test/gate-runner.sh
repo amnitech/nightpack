@@ -29,13 +29,14 @@ mkdir "$tmp/bin"; cp "$KIT/test/lib/fake_gh.py" "$tmp/bin/gh"; chmod +x "$tmp/bi
 cat > "$tmp/bin/reviewer" <<'S'
 #!/usr/bin/env bash
 echo x >> "$T/reviews"; [ ! -e "$T/reviewer-down" ] || exit 1
+grep -o "round to cents" <<< "$1" >> "$T/told"
 case "$1" in *"EARLIER REPORT"*) echo x >> "$T/again"; case "$1" in *"I left the second one"*) echo x >> "$T/heard" ;; esac; echo "- LATER: tidy it up, @somebody" ;; esac
 if grep -q '^+.*SMELL'; then echo "hello @somebody"; echo "VERDICT: CHANGES_REQUIRED"; else echo "VERDICT: PASS"; fi
 S
 cat > "$tmp/bin/claude" <<'S'
 #!/usr/bin/env bash
 case "$*" in *"hidden acceptance scenarios"*) echo x >> "$T/writes"; cat "$T/scenarios"; exit 0 ;; *--restricted*) cat > "$T/asked"; echo x >> "$T/pages"; cat "$T/page"; exit 0 ;; esac
-echo x >> "$T/fixes"; cat "$T/fixer" > "$T/fixer.run"; bash "$T/fixer.run"
+echo x >> "$T/fixes"; grep -E "refused so far|earlier: " <<< "$2" > "$T/fix-told"; cat "$T/fixer" > "$T/fixer.run"; bash "$T/fixer.run"
 S
 chmod +x "$tmp/bin/"*
 config() {  # extra lines override the defaults
@@ -92,6 +93,7 @@ run; ok "and the fix is judged like anything else"    "$(got 4) $(lines "$tmp/re
 
 pr 5 src/z.txt SMELL; echo 'echo more >> src/z.txt; git commit -qam try; git push -q origin HEAD:b5' > "$tmp/fixer"
 for _ in 1 2 3 4; do run; done
+ok "the fixer is told what was refused before"         "$(grep -c "refused so far: 3 time" "$tmp/fix-told") $(grep -o "5-[0-9][.a-z]*$" "$tmp/fix-told" | paste -sd" " -)" "1 5-1.fix.log 5-1.review.md 5-2.fix.log 5-2.review.md"
 ok "three failed fixes, then a person"                "$(got 5) $(said 5 'changes required (round 4)')" "OPEN gate:changes-required,human-required 1"
 ok "a quoted name in a review notifies nobody"        "$(jq -r '.prs["5"].comments[]' "$GH_STATE" | grep -c '@somebody')" 0
 close 5
@@ -101,6 +103,18 @@ ok "a first review stands alone"                      "$(lines "$tmp/again")" 0
 run; ok "the next one settles what was refused, and it merges" "$(got 50) $(lines "$tmp/again") $(lines "$tmp/heard")" "MERGED gate:green 1 1"
 rm -f "$tmp/again" "$tmp/heard"; pr 51 src/cut.txt SMELL; echo 'sed -i s/SMELL/ok/ src/cut.txt; git commit -qam fix; git push -q origin HEAD:b51; echo "I left the second one"' > "$tmp/fixer"; run; : > "$tmp/reviewer-down"; run; rm "$tmp/reviewer-down"; age 51 8000; run
 ok "a review that broke off hides no refusal"         "$(got 51) $(lines "$tmp/again") $(lines "$tmp/heard")" "MERGED gate:green 1 1"
+jq '.issues["70"] = {state: "OPEN", title: "a price", body: "It must round to cents, says @somebody", labels: []}' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"
+pr 53 src/asked.txt x '.body = "Closes #70, closes #71"'; run; ok "the reviewer gets the issues, and is told which does not exist" "$(got 53) $(grep -c 'round to cents' .team/journal/gates/53.asked.md) $(grep -c 'Issue 71: there is no such' .team/journal/gates/53.asked.md) $(tail -1 "$tmp/told")" "MERGED gate:green 1 1 round to cents"
+state() { jq "$1" "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; }
+state '.no_answer = ["70"]'; pr 54 src/asked2.txt x '.body = "Closes #70"'; run; ok "an issue GitHub does not give now: nothing is approved" "$(got 54)" "OPEN gate:unavailable"
+state '.no_answer = [] | .issues["70"].body = ("x" * 65000)'; pr 55 src/asked3.txt x '.body = "Closes #70"'; run; ok "too long to read whole: said, not cut" "$(got 55) $(grep -c 'too long for the reviewer' .team/journal/gates/55.tsv)" "OPEN gate:unavailable 1"
+state '.issues["70"].body = "It must round to cents"'; close 54; close 55
+pr 56 src/asked4.txt x '.body = "Closes #70" | .statusCheckRollup = [{name: "ci", status: "IN_PROGRESS", conclusion: ""}]'; run; was="$(got 56)"
+state '.issues["70"].body = "It must round to euros" | .prs["56"].statusCheckRollup = []'; run; ok "what was asked changes while it waits: read again" "$was / $(grep -c 'has changed since' "$tmp/out") $(lines "$tmp/reviews") $(grep -c 'round to euros' .team/journal/gates/56.asked.md)" "OPEN gate:green / 1 1 1"
+rm -f "$tmp/again"; pr 58 src/twice.txt x '.statusCheckRollup = [{name: "ci", status: "IN_PROGRESS", conclusion: ""}]'; run; git checkout -q b58; echo y >> src/twice.txt; git commit -qam more; git push -q origin b58; git checkout -q trunk
+state '.prs["58"].labels = ["gate:requested"]'; run; ok "a report that passed is shown to the next review too" "$(lines "$tmp/again")" 1; close 58
+pr 57 src/asked5.txt x '.body = "Closes #70" | .statusCheckRollup = [{name: "ci", status: "IN_PROGRESS", conclusion: ""}]'; run; rm .team/journal/approvals/*.asked
+state '.prs["57"].statusCheckRollup = []'; run; ok "approved before the criteria were kept: read again" "$(got 57) $(lines "$tmp/reviews")" "MERGED gate:green 1"
 rm -f "$tmp/again" "$tmp/heard"; pr 52 src/own.txt SMELL; echo 'sed -i s/SMELL/ok/ src/own.txt; git commit -qam fix; git push -q origin HEAD:b52; echo "I left the second one"' > "$tmp/fixer"; run; git checkout -q b52; git pull -q --ff-only origin b52; echo mine >> src/own.txt; git commit -qam mine; git push -q origin b52; git checkout -q trunk
 ok "a later commit by somebody else: the fixer does not speak for it" "$(run; lines "$tmp/again") $(lines "$tmp/heard")" "1 0"; close 52
 ok "what it left is one issue, not for the loop, and names nobody" "$(jq -r '[.issues[]? | select(.title == "Left for later by #50")] | "\(length) \(.[0].labels | length) \(.[0].body | contains("tidy it up")) \(.[0].body | contains("@somebody"))"' "$GH_STATE")" "1 0 true false"

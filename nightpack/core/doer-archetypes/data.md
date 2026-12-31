@@ -58,6 +58,8 @@ Schema/data changes ripple — map who reads and writes the affected tables/colu
 ## Step 3: Implement — additive, reversible, backward-compatible
 
 - Make the smallest change that resolves the item. One item per PR.
+- Before you open the PR, two questions. Would a smaller change meet every acceptance criterion? Does yours make a check, a rule or a test
+  less strict? If so, find the version that does not, or say it in the first line of the body: that is a decision for the owner.
 - Prefer **additive, reversible** migrations: expand-then-contract over in-place rewrites; ship a
   working **down/rollback**; keep old and new readable during the transition.
 - Match the repo's migration framework, naming, and ordering exactly — mirror the latest migrations.

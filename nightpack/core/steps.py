@@ -257,7 +257,15 @@ class Setup:
                 raise Refused("it says proven, and was not tried: %s" % (", ".join(sorted(lacks)) or "a broken line that a test notices"))
             if data["why"] or data["earlier"] is not True or any(code[n] != 0 for n in code if n in ("reviewer", "probes") or n.startswith(("base-", "repaired"))) or not code["earlier"] or len({run["log"] for run in runs}) != len(runs):
                 raise Refused("it says proven, and its own runs say otherwise: run prove.py again")
-        return [run["log"] for run in runs]
+        beside = [run["log"] for run in runs]
+        if data.get("known_red"):
+            if sha(self.file("known-red")) != data["known_red"]["sha"]:
+                raise Refused("known-red.json is not the list that this proof made: run prove.py again")
+            with open(self.file("known-red"), encoding="utf-8") as fh:
+                if data["known_red"].get("count") != sum(len(suite["failed"]) for suite in json.load(fh).values()):
+                    raise Refused("the proof does not count the known failures as its own list does: run prove.py again")
+            beside.append("known-red.json")
+        return beside
 
     def check_plan(self, data):
         intent, proof = self.read("intent"), self.read("proof")
@@ -285,6 +293,8 @@ class Setup:
         for probe in proof["probes"]:
             if not probe["noticed"] and probe["file"] not in uncovered:
                 raise Refused("uncovered: %s is missing. %s" % (probe["file"], probe["why"]))
+        if (proof.get("known_red") or {}).get("count") and not text(data.get("known_red")):
+            raise Refused("known_red is missing: %d tests already fail. What are they, and what does accepting them hide?" % proof["known_red"]["count"])
         for key in ("where", "cost", "changes", "stop", "undo", "settings", "tolerances"):
             if not text(data.get(key)):
                 raise Refused("%s is missing" % key)
@@ -338,6 +348,9 @@ class Setup:
         config = os.path.join(tree, install.CONFIG)
         if not os.path.exists(config) or data.get("config") != sha(config):
             raise Refused("config must be the sha256 of %s in %s, as it is now" % (install.CONFIG, tree))
+        known = self.read("proof").get("known_red")
+        if known and sha(os.path.join(tree, ".team", "known-red.json")) != known["sha"]:
+            raise Refused(".team/known-red.json is not the list that was proven and accepted: copy it from %s" % self.dir)
         for row in data["written"]:
             if not os.path.exists(os.path.join(tree, row["path"])):
                 raise Refused("%s is not in %s" % (row["path"], tree))
@@ -467,6 +480,8 @@ class Setup:
                 self.check_proof(again)
                 if again["verdict"] != "proven":
                     raise Refused("tried again, it is not proven any more: %s" % "; ".join(again["why"]))
+                if again.get("known_red") != proof.get("known_red"):
+                    raise Refused("tried again with another list of known failures: steps.py back proof")
                 if again.get("settings") != proof["settings"]:
                     raise Refused("tried again with other settings than the plan's: steps.py back proof")
                 times = lambda p: sum(re.fullmatch(r"base-\d+", r["name"]) is not None for r in p["runs"])
