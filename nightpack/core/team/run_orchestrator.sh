@@ -142,13 +142,13 @@ PROMPT_FILE=$(mktemp)
 		printf '%s\n' "$BATCHES"
 	else
 		if [ -n "$FORCE_ISSUE" ]; then
-			echo "The owner named GitHub issue #$FORCE_ISSUE: PICK that one and no other, however much is being checked."
+			echo "The owner named GitHub issue #$FORCE_ISSUE: PICK that one and no other, and finish nothing else that was left behind."
 		else
 			echo "PICK up to $ROOM highest-priority, non-conflicting (disjoint file sets) $AUTOTEAM_BACKLOG_LABEL issues. A pull request left"
 			echo "behind that you finish counts as one of them."
 			[ "$ROOM" = "$K" ] || echo "It is $ROOM, whatever K is above: the rest is still being checked."
 		fi
-		[ -z "${REPAIR:-}" ] || echo "THE NIGHT RUN IS RED: issue #$REPAIR asks for its repair. Do that one and no other."
+		[ -z "${REPAIR:-}" ] || echo "THE NIGHT RUN IS RED: issue #$REPAIR asks for its repair. Do that one and no other, and finish nothing else that was left behind."
 	fi
 	echo "DISPATCH them as PARALLEL subagents via the Agent tool with isolation: worktree (agent"
 	echo "definitions load from .claude/agents/). Then review and hand over each item INDEPENDENTLY:"

@@ -198,9 +198,9 @@ class Campaign:
     def room(self, opened):
         """How many may start, K, and how many are being checked, whoever opened them: they all go through the same gate, one at a time."""
         most = int(self.cfg["K"]) if re.fullmatch("[0-9]+", self.cfg["K"]) and int(self.cfg["K"]) else 3   # what is not a number is not "no limit"
-        queue = [pr["number"] for pr in opened if CHECKED & set(pr["labels"]) and not pr["draft"] and not self.held(pr["labels"])]
+        queue = [pr for pr in opened if CHECKED & set(pr["labels"]) and not (pr["draft"] or pr["fork"] or self.held(pr["labels"]))]
         # Those that wait for a broken base wait for its repair, which needs a place. K more at most: it may take a person.
-        stopped = sum(1 for n in queue if self.verdict(n) == "base-red")
+        stopped = sum(1 for pr in queue if "gate:unavailable" in pr["labels"] and self.verdict(pr["number"]) == "base-red")
         return max(0, min(most - len(queue) + stopped, 2 * most - len(queue))), most, len(queue)
 
     def verdict(self, n):
@@ -703,8 +703,12 @@ def main(args):
     campaign = Campaign()
     if command == "room":
         out = run("gh", "pr", "list", "--state", "open", "--base", campaign.base, "--limit", "1000", "--json", "number,labels,isDraft,isCrossRepository",
-                  "--jq", ".[] | select(.isCrossRepository | not) | {number, draft: .isDraft, labels: [.labels[].name | ascii_downcase]} | tojson")
-        print("%d %d %d" % campaign.room([json.loads(line) for line in out.split("\n") if line]))
+                  "--jq", ".[] | {number, fork: .isCrossRepository, draft: .isDraft, labels: [.labels[].name | ascii_downcase]} | tojson")
+        found = [json.loads(line) for line in out.split("\n") if line]
+        room = campaign.room(found)
+        if room[0] and len(found) >= 1000:
+            raise Stop("1000 pull requests are open or more: some that are being checked would be missed")
+        print("%d %d %d" % room)
         return 0
     if command not in ("status", "active"):
         campaign.claim()

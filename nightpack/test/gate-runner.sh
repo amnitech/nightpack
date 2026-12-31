@@ -288,7 +288,7 @@ ok "wake: one named by hand starts all the same"      "$(wakes 63)" 1
 echo "x 64" > .team/journal/night-red; ok "wake: so does the repair of a red night" "$(wakes)" 1; rm .team/journal/night-red
 edit 73 '.labels = ["gate:green"]'; ok "wake: one that passed takes no place" "$(wakes)" 1
 edit 73 '.labels = ["gate:requested", "Paused"]'; ok "wake: nor one that a person holds" "$(wakes)" 1
-edit 73 '.labels = ["gate:requested"]'; mkdir -p .team/journal/gates; printf '1\tx\tbase-red\tat y\n' > .team/journal/gates/73.tsv; edit 73 '.labels = ["gate:unavailable"]'; ok "wake: one that waits for a broken base leaves room for its repair" "$(wakes)" 1; edit 73 '.labels = ["gate:requested"]'; rm .team/journal/gates/73.tsv
+edit 73 '.labels = ["gate:requested"]'; mkdir -p .team/journal/gates; printf '1\tx\tbase-red\tat y\n' > .team/journal/gates/73.tsv; edit 73 '.labels = ["gate:unavailable"]'; ok "wake: one that waits for a broken base leaves room for its repair" "$(wakes)" 1; edit 73 '.labels = ["gate:running"]'; ok "wake: not while it is tried again" "$(wakes)" 0; edit 73 '.labels = ["gate:requested"]'; rm .team/journal/gates/73.tsv
 for k in 01:1 0:3 2:2 -4:3; do echo "AUTOTEAM_K='${k%:*}'" >> .team/autoteam.config.sh; ok "wake: K=${k%:*} is ${k#*:}" "$(python3 .team/wave.py room | cut -d" " -f2)" "${k#*:}"; done; echo 'AUTOTEAM_K="many"' >> .team/autoteam.config.sh; ok "wake: a K nobody can read is 3, not no limit" "$(wakes)" 0
 ok "wake: GitHub down is not an empty backlog"        "$(GH_DOWN=1 wakes) $(grep -c 'cannot read' "$tmp/out")" "0 1"
 }
