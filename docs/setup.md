@@ -131,8 +131,9 @@ and `.team/`. Keep `knowledge/`: you wrote it.
 
 To have the loop work through a list you chose, instead of whatever carries the label:
 
-1. Ask your agent for a plan: group these issues into waves and batches, one batch per pull request, with the acceptance
-   criteria of each issue. The format is checked by `python3 .team/campaign_preview.py plan.json --format text`, and there
+1. Ask your agent: `/issue-grooming` on these issues, as a campaign. It checks each one and shows you which are ready, what the others
+   wait for, and the plan: waves and batches, one batch per pull request, with the acceptance criteria of each issue. Nothing
+   changes on GitHub before your yes. You can also write the plan yourself: it is checked by `python3 .team/campaign_preview.py plan.json --format text`, and there
    is an example in `nightpack/test/fixtures/campaign/`.
 2. Read it. This is where you decide: afterwards it runs without asking.
 3. `.team/wave.py start plan.json`. Add `--leave-open` if what waits for you should not hold the rest: a pull

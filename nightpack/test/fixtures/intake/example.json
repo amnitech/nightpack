@@ -1,0 +1,136 @@
+{
+ "schema_version": 1,
+ "synthetic": true,
+ "repository": "example/runner",
+ "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+ "complete": true,
+ "campaign": "intake-preview",
+ "repo_labels": [
+  "bug",
+  "enhancement",
+  "performance",
+  "P0",
+  "P1",
+  "P2",
+  "P3",
+  "effort/low",
+  "effort/medium",
+  "effort/high",
+  "area/scheduler"
+ ],
+ "stop_labels": [
+  "human-required",
+  "paused"
+ ],
+ "queue_label": "team-auto",
+ "open_pull_requests": [
+  {
+   "number": 90,
+   "files": [
+    "docs/worker.md"
+   ],
+   "closes": []
+  }
+ ],
+ "issues": [
+  {
+   "id": 101,
+   "title": "Queue waiting consumes the test deadline",
+   "revision": 2,
+   "labels": [
+    "bug",
+    "P1",
+    "effort/medium"
+   ],
+   "type": "bug",
+   "priority": "P1",
+   "effort": "medium",
+   "areas": [
+    "area/scheduler"
+   ],
+   "readiness": "ready",
+   "waiting_for": "",
+   "claims": [
+    {
+     "claim": "The timer starts before the worker has a slot",
+     "verdict": "CONFIRMED",
+     "evidence": "src/scheduler.py:41"
+    }
+   ],
+   "acceptance": [
+    "Ten minutes waiting for a worker leaves the full five-minute execution budget.",
+    "Execution exceeding five minutes still times out."
+   ],
+   "close_because": "",
+   "files": [
+    "src/scheduler.py"
+   ],
+   "depends_on": [],
+   "batch": "",
+   "test_profile": "component"
+  },
+  {
+   "id": 102,
+   "title": "Intermittent failure under load",
+   "revision": 1,
+   "labels": [
+    "performance",
+    "P2"
+   ],
+   "type": "performance",
+   "priority": "P2",
+   "effort": "medium",
+   "areas": [],
+   "readiness": "needs-evidence",
+   "waiting_for": "A trace taken under a controlled load",
+   "claims": [
+    {
+     "claim": "It fails under load",
+     "verdict": "UNVERIFIABLE",
+     "evidence": "an idle run passed, which says nothing about load"
+    },
+    {
+     "claim": "It used to work",
+     "verdict": "UNVERIFIABLE",
+     "evidence": "no commit found; the expression may have been moved"
+    }
+   ],
+   "acceptance": [],
+   "close_because": "",
+   "files": [],
+   "depends_on": [],
+   "batch": "",
+   "test_profile": "unit"
+  },
+  {
+   "id": 103,
+   "title": "Conflicting priorities for a worker change",
+   "revision": 3,
+   "labels": [
+    "P0",
+    "P3"
+   ],
+   "type": "chore",
+   "priority": "P1",
+   "effort": "medium",
+   "areas": [],
+   "readiness": "ready",
+   "waiting_for": "",
+   "claims": [
+    {
+     "claim": "The worker keeps two timers",
+     "verdict": "CONFIRMED",
+     "evidence": "src/worker.py:12"
+    }
+   ],
+   "acceptance": [
+    "The worker keeps one timer."
+   ],
+   "close_because": "",
+   "files": [],
+   "depends_on": [],
+   "batch": "",
+   "test_profile": "unit"
+  }
+ ]
+}

@@ -142,7 +142,7 @@ is not met becomes one correction issue, twice at most. Then the next wave start
 It stops when something needs a person, and says what. What the reviewer could not tell is not a pass: it stays on the
 morning page, with the reason. More than half of it, and the campaign stops: that was not a review.
 
-*Where: `wave.py`, `campaign_preview.py`.*
+*Where: `intake.py`, `campaign_preview.py`, `wave.py`.*
 
 ## 8. Nothing is learned twice
 
