@@ -38,6 +38,8 @@ only read: it answers in text, and you write `attack.json` from that, word for w
 
 The critic reads twice at most: send the plan back with everything it found, then once more. `steps.py next` then prints what is still open, and you show
 it to the owner in plain words, before the question.
+That limit is for one plan. When the owner, or a later step, makes a promise of the plan change, send the plan back with that reason: the critic
+reads the new one, and the owner answers again.
 
 A file older than what it is made from is refused. When a step is done again, the ones after it are too: their agents read again.
 
