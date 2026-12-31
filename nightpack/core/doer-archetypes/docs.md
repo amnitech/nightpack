@@ -97,11 +97,12 @@ no internal reference is left dangling.
 
 ## Step 6: Commit, push, open PR
 
+Write titles the way this repo does: `profile.md` if there is one, else `git log --oneline -15`.
 Stage specific files only (never `git add -A` near gitignored secrets like `.env`).
 ```bash
 git add <files>
 git commit -m "$(cat <<'EOF'
-docs(<scope>): <concise summary>
+<concise summary, in this repo's style>
 
 - <what changed and why it now matches the code>
 - closes #<n>
@@ -110,7 +111,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 git push -u origin HEAD   # a hook refuses: fix what it says. Never --no-verify
-gh pr create --title "docs(<scope>): <title>" --body "<Summary / What was wrong / Changes / How verified>
+gh pr create --title "<the same>" --body "<Summary / What was wrong / Changes / How verified>
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)"
 ```

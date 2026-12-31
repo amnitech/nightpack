@@ -24,6 +24,7 @@
 - One test less in a file that stays, or one that is skipped now, counts as a test taken away: a person merges that, whatever `AUTOTEAM_AUTOMERGE` says.
 - When the code of a proven part has outgrown the breaks planted there, the night finds a new one that the checks stop. If it finds none, the morning page says so.
 - `wave.py start plan.json --leave-open`: what waits for you no longer holds the rest. A batch that needs a person goes to a last wave, with those that depend on it; what the corrections of a wave could not settle is listed as not met.
+- Agents write commit and pull request titles the way the repo does, not always `fix(scope):`.
 - When a plan's usage limit is reached, the loop sleeps until the time the message gives, not five hours each time, and it knows the messages in use today. When it is the reviewer's limit, pull requests wait for it instead of going to a person after three tries.
 - Few or no tests: it offers to add some first, instead of starting a loop without a net. One plan for the tests, a yes, an agent writes them on a branch without touching the product, a script shows that each one turns red when its line breaks. You merge them, and the setup goes on to the plan of the loop.
 - The critic reads a plan twice at most. What it still finds is shown to you before the question.
