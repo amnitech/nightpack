@@ -124,7 +124,8 @@ function campaign(c){
   if(c.status==='blocked') box.append(node('p','Once you have dealt with it: .team/wave.py retry. To go on as it is: .team/wave.py accept.'));
   for(const w of c.done){
     const more=node('details','');
-    more.append(node('summary','Wave '+w.id+': '+(w.criteria?w.met+' of '+count(w.criteria,'criterion','criteria')+' met':'not reviewed')+(w.accepted?', accepted by you':'')));
+    more.append(node('summary','Wave '+w.id+': '+(w.criteria?w.met+' of '+count(w.criteria,'criterion','criteria')+' met':'not reviewed')+(w.accepted?', accepted by you':w.left.length?', left open for you':'')));
+    if(w.left.length) more.append(node('p','Waits for you, and the next wave went on: '+w.left.join('; ')+'.'));
     if(w.open.length) more.append(list(w.open.map(a=>(a.answer==='NOT MET'?'Not met: ':'Could not tell: ')+(a.issue?'#'+a.issue+' ':'')+a.text+' — '+a.reason)));
     more.append(node('p','Merged: '+w.merged.map(n=>'#'+n).join(', ')+(w.corrections?'. '+count(w.corrections,'correction','corrections')+' needed.':'.')));
     more.open=w.open.length>0;

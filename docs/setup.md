@@ -134,7 +134,8 @@ To have the loop work through a list you chose, instead of whatever carries the 
    criteria of each issue. The format is checked by `python3 .team/campaign_preview.py plan.json --format text`, and there
    is an example in `nightpack/test/fixtures/campaign/`.
 2. Read it. This is where you decide: afterwards it runs without asking.
-3. `.team/wave.py start plan.json`. It needs `AUTOTEAM_AUTOMERGE`, `AUTOTEAM_NIGHTLY_CMD` and `AUTOTEAM_MORNING`.
+3. `.team/wave.py start plan.json`. Add `--leave-open` if one unsettled point should not hold the waves that do not depend on it:
+   it stays listed as not met, waits for you, and the next wave starts. It needs `AUTOTEAM_AUTOMERGE`, `AUTOTEAM_NIGHTLY_CMD` and `AUTOTEAM_MORNING`.
 
 The morning page says where it is. `.team/wave.py status` too. If it stopped: `retry` once you have removed the obstacle,
 `accept` to go on as it is, `stop` to end it. `.team/PAUSE` stops it like everything else.
