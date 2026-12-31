@@ -36,7 +36,7 @@ S
 cat > "$tmp/bin/claude" <<'S'
 #!/usr/bin/env bash
 case "$*" in *"hidden acceptance scenarios"*) echo x >> "$T/writes"; cat "$T/scenarios"; exit 0 ;; *--restricted*) cat > "$T/asked"; echo x >> "$T/pages"; cat "$T/page"; exit 0 ;; esac
-echo x >> "$T/fixes"; cat "$T/fixer" > "$T/fixer.run"; bash "$T/fixer.run"
+echo x >> "$T/fixes"; grep -E "refused so far|earlier: " <<< "$2" > "$T/fix-told"; cat "$T/fixer" > "$T/fixer.run"; bash "$T/fixer.run"
 S
 chmod +x "$tmp/bin/"*
 config() {  # extra lines override the defaults
@@ -93,6 +93,7 @@ run; ok "and the fix is judged like anything else"    "$(got 4) $(lines "$tmp/re
 
 pr 5 src/z.txt SMELL; echo 'echo more >> src/z.txt; git commit -qam try; git push -q origin HEAD:b5' > "$tmp/fixer"
 for _ in 1 2 3 4; do run; done
+ok "the fixer is told what was refused before"         "$(grep -c "refused so far: 3 time" "$tmp/fix-told") $(grep -o "5-[0-9][.a-z]*$" "$tmp/fix-told" | paste -sd" " -)" "1 5-1.fix.log 5-1.review.md 5-2.fix.log 5-2.review.md"
 ok "three failed fixes, then a person"                "$(got 5) $(said 5 'changes required (round 4)')" "OPEN gate:changes-required,human-required 1"
 ok "a quoted name in a review notifies nobody"        "$(jq -r '.prs["5"].comments[]' "$GH_STATE" | grep -c '@somebody')" 0
 close 5

@@ -668,6 +668,7 @@ $1"; }
 - the verdict: $note
 - the gate's log: $log
 - the external reviewer's report: $([ -s "$review" ] && echo "$review" || echo "none this round")
+- refused so far: $(count "$pr" "" red) time(s)$(ls -1 "$J/gates/$pr"-*.review.md "$J/gates/$pr"-*.fix.log 2>/dev/null | grep -vxF -e "$review" -e "$out" | sort -V | awk '{printf "\n  earlier: %s", $0}')
 - setup command: ${AUTOTEAM_PREPARE_CMD:-none}
 - validate command: $AUTOTEAM_VALIDATE_CMD" \
 		--permission-mode bypassPermissions --model "$AUTOTEAM_MODEL" --max-turns "$AUTOTEAM_MAX_TURNS" --output-format text ) > "$out" 2>&1 </dev/null 7>&-; rc=$?
