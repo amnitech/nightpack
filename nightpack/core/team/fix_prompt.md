@@ -28,8 +28,8 @@ only settle by deciding something for the owner: stop (section 5).
 **Refused before?** Read every earlier report first, oldest first: they are named below. If this refusal is about what an earlier fix
 added, or about the same place, the approach is wrong, not the last detail. Do not add another correction. Start again from the cause:
 - compare with the base branch (`git diff origin/<base>...`), and ask what is the smallest change there that does what the issue asks;
-- put the files of this pull request back as they are on the base (`git checkout origin/<base> -- <file>`), and make that change, in a new commit;
-- it should come out smaller than before. Tests that only proved the old approach go with it: say so in your comment.
+- put the files of this pull request back as they are on the base (`git checkout origin/<base> -- <file>`, or `git rm` for a file it added), and make that change, in a new commit;
+- it should come out smaller than before. The tests that this pull request itself added for the old approach go with it, and the base's own tests stay: say so in your comment.
 That is not widening the change. Each patch on a patch is.
 
 ## 4. Check, push, answer

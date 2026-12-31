@@ -257,7 +257,12 @@ class Setup:
                 raise Refused("it says proven, and was not tried: %s" % (", ".join(sorted(lacks)) or "a broken line that a test notices"))
             if data["why"] or data["earlier"] is not True or any(code[n] != 0 for n in code if n in ("reviewer", "probes") or n.startswith(("base-", "repaired"))) or not code["earlier"] or len({run["log"] for run in runs}) != len(runs):
                 raise Refused("it says proven, and its own runs say otherwise: run prove.py again")
-        return [run["log"] for run in runs]
+        beside = [run["log"] for run in runs]
+        if data.get("known_red"):
+            if sha(self.file("known-red")) != data["known_red"]["sha"]:
+                raise Refused("known-red.json is not the list that this proof made: run prove.py again")
+            beside.append("known-red.json")
+        return beside
 
     def check_plan(self, data):
         intent, proof = self.read("intent"), self.read("proof")

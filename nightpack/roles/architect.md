@@ -19,7 +19,7 @@ Read `intent.json`, `picture.json`, `proof.json`. Decide what Nightpack may do h
 - The checks are proven → `loop: "on"`. Few or no tests, or nothing notices a break → `"tests-first"`: a first campaign adds tests to
   the parts that matter most, the owner merges them, and the loop starts after a new proof. A new test counts when it turns red as the code it covers is broken, and it says
   what the product should do, not what it happens to do today. The checks fail on the base branch → repair comes first: `"off"`.
-  Unless the failures are single tests that nobody can repair now: put `python3 .team/known_red.py <report> -- ` before the test command in
+  Unless the failures are single tests that nobody can repair now: put `python3 .team/known_red.py <name> -- ` before each test command in
   `validate_cmd` (its first lines say how), and prove again. The proof makes the list, `known_red` in the plan says what these tests are and
   what accepting them hides, and the owner says yes to that too. Any other failure still stops a change.
 - `merging`: `"0"` in this version of the setup.
