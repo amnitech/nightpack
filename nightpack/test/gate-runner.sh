@@ -279,6 +279,16 @@ ok "wake: label names ignore case"                    "$(wakes)" 0
 issues '{"61": {labels: ["team-auto"]}, "62": {labels: ["team-auto"], stateReason: "REOPENED"}}'
 edit 50 '.state = "MERGED" | .body = "Closes #61, closes #62"'; jq '.default = "main"' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"
 ok "wake: merged elsewhere than the default branch: closed, not redone" "$(wakes) $(grep -c 'WAITING: 62$' "$tmp/out") $(jq -r '.issues["61"].state' "$GH_STATE")" "1 1 CLOSED"
+issues '{"63": {labels: ["team-auto"]}, "64": {labels: ["team-auto"]}}'; edit 50 '.state = "CLOSED"'; echo 'printf "%s\n" "$@" >> "$T/said"' > "$tmp/fixer"; rm -f "$tmp/said"
+pr 71 src/w2.txt x '.labels = ["gate:requested"]'; pr 72 src/w3.txt x '.labels = ["gate:changes-required"]'
+ok "wake: two are being checked: room for one"        "$(wakes) $(tail -4 .team/journal/cron-orchestrator.log | grep -c FULL)" "1 0"
+pr 73 src/w4.txt x '.labels = ["gate:unavailable"]'
+ok "wake: K are being checked: nobody is woken"       "$(wakes) $(grep -c 'FULL: 3 pull' "$tmp/out")" "0 1"
+ok "wake: one named by hand starts all the same"      "$(wakes 63)" 1
+echo "x 64" > .team/journal/night-red; ok "wake: so does the repair of a red night" "$(wakes)" 1; rm .team/journal/night-red
+edit 73 '.labels = ["gate:green"]'; ok "wake: one that passed takes no place" "$(wakes)" 1
+edit 73 '.labels = ["gate:requested", "Paused"]'; ok "wake: nor one that a person holds" "$(wakes)" 1
+edit 73 '.labels = ["gate:requested"]'; echo 'AUTOTEAM_K="many"' >> .team/autoteam.config.sh; ok "wake: a K nobody can read is 3, not no limit" "$(wakes)" 0
 ok "wake: GitHub down is not an empty backlog"        "$(GH_DOWN=1 wakes) $(grep -c 'cannot read' "$tmp/out")" "0 1"
 }
 times() {

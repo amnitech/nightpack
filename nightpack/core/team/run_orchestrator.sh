@@ -45,6 +45,9 @@ if [ -e "$COOLDOWN" ]; then
 	rm -f "$COOLDOWN"
 fi
 
+K="${AUTOTEAM_K:-3}"; [[ "$K" =~ ^[1-9][0-9]*$ ]] || K=3   # what is not a number is not "no limit"
+ROOM="$K"
+
 # Single-flight
 exec 9>"$REPO/.team/.orchestrator.lock"
 if ! flock -n 9; then echo "$(ts) SKIP: previous iteration still running" >> "$LOG"; exit 0; fi
@@ -53,7 +56,7 @@ rm -f "$REPO/.team/journal/campaign/wake"   # gate_runner.sh asks again until so
 # NOTE: no worktree-count cap here — flock above already guarantees single-flight
 # (one batch at a time; the next hourly fire skips while this one holds the lock).
 # Counting `agent-*` worktrees was unreliable: prior-session worktrees inflate it.
-# The K limit is enforced inside the playbook.
+# K counts what is being made or checked: see ROOM below, and wave.py for a campaign.
 
 # What was merged meanwhile goes live at any hour.
 hours || { "$REPO/.team/deploy.sh" 2>&1 | sed "s/^/$(ts) /" >> "$LOG"; exit 0; }
@@ -88,10 +91,13 @@ if [ -z "$FORCE_ISSUE" ] && [ "$CAMPAIGN" = 0 ]; then
 	export L_HUMAN="$AUTOTEAM_HUMAN_LABEL" L_PAUSE="$AUTOTEAM_PAUSE_LABEL"   # read by jq, whatever characters they hold
 	GONE='any(.labels[].name | ascii_downcase; . == (env.L_HUMAN | ascii_downcase) or . == (env.L_PAUSE | ascii_downcase))'
 	CLOSES="$(grep -v '^#' "$REPO/.team/closes.jq")"; B="${AUTOTEAM_BASE_BRANCH:-main}"
+	CHECKED='. == "gate:requested" or . == "gate:running" or . == "gate:changes-required" or . == "gate:fixing" or . == "gate:unavailable"'
 	WANTED="$(gh issue list --label "$AUTOTEAM_BACKLOG_LABEL" --state open --limit 200 --json number,labels,stateReason \
 			--jq ".[] | select($GONE | not) | \"\\(.number) \\(.stateReason // \"\")\"")" \
 		&& TAKEN="$(gh pr list --state open --limit 200 --json labels,url,body,closingIssuesReferences \
 			--jq ".[] | select($GONE or any(.labels[].name; startswith(\"gate:\"))) | $CLOSES[]")" \
+		&& QUEUE="$(gh pr list --state open --base "$B" --limit 200 --json number,labels,isDraft,isCrossRepository \
+			--jq ".[] | select((.isDraft or .isCrossRepository or $GONE) | not) | select(any(.labels[].name | ascii_downcase; $CHECKED)) | .number")" \
 		&& DEFAULT="$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name)" \
 		|| { echo "$(ts) SKIP: cannot read the issues and pull requests from GitHub" >> "$LOG"; exit 1; }
 	# GitHub closes an issue only when its pull request reaches the default branch. On another base it
@@ -111,6 +117,15 @@ if [ -z "$FORCE_ISSUE" ] && [ "$CAMPAIGN" = 0 ]; then
 		"$REPO/.team/deploy.sh" 2>&1 | sed "s/^/$(ts) /" >> "$LOG"; exit 0
 	fi
 	echo "$(ts) WAITING: $WAITING" >> "$LOG"
+	# The gate checks one at a time. More work than it can check only makes each of them wait longer, and grow old.
+	ROOM=$((K - $(grep -c . <<< "$QUEUE")))
+	# After a red night nothing merges but its repair, so nothing would ever make room for it.
+	read -r _ REPAIR < <(cat "$REPO/.team/journal/night-red" 2>/dev/null)
+	if [ -n "${REPAIR:-}" ] && [[ " $WAITING " == *" $REPAIR "* ]]; then ROOM=1; else REPAIR=""; fi
+	if [ "$ROOM" -le 0 ]; then
+		echo "$(ts) FULL: $(grep -c . <<< "$QUEUE") pull requests are still being checked (AUTOTEAM_K=$K), nothing new starts" >> "$LOG"
+		"$REPO/.team/deploy.sh" 2>&1 | sed "s/^/$(ts) /" >> "$LOG"; exit 0
+	fi
 fi
 
 hours || { [ "$CAMPAIGN" = 0 ] || python3 "$REPO/.team/wave.py" refund 2>>"$LOG"; exit 0; }   # what came before may have taken an hour
@@ -131,7 +146,10 @@ PROMPT_FILE=$(mktemp)
 		echo "off: finish it there. Batches that would edit the same files: one after the other, not in parallel."
 		printf '%s\n' "$BATCHES"
 	else
-		echo "PICK up to K=$AUTOTEAM_K highest-priority, non-conflicting (disjoint file sets) $AUTOTEAM_BACKLOG_LABEL issues."
+		echo "PICK up to $ROOM highest-priority, non-conflicting (disjoint file sets) $AUTOTEAM_BACKLOG_LABEL issues. A pull request left"
+		echo "behind that you finish counts as one of them."
+		[ "$ROOM" = "$K" ] || echo "It is $ROOM, whatever K is above: the rest is still being checked."
+		[ -z "${REPAIR:-}" ] || echo "THE NIGHT RUN IS RED: issue #$REPAIR asks for its repair. Do that one and no other."
 	fi
 	echo "DISPATCH them as PARALLEL subagents via the Agent tool with isolation: worktree (agent"
 	echo "definitions load from .claude/agents/). Then review and hand over each item INDEPENDENTLY:"

@@ -32,7 +32,8 @@ Select the top **K={{AUTOTEAM_K}}** highest-priority (`P0`→`P3`) **unblocked**
 files it will touch (from the issue body / your knowledge of the code) and DROP any issue whose
 file set overlaps another already in the batch, or an open pull request (`.team/pr_overlap.sh <files>`
 exits 0 when nobody is on them) — two parallel doers must never edit the same
-file (merge-conflict + clobber risk). If fewer than K are non-conflicting, take fewer. If none →
+file (merge-conflict + clobber risk). Your orders below may give a smaller number than K: what the gate is still
+checking counts too. If fewer than K are non-conflicting, take fewer. If none →
 log "backlog empty" and stop. Record the chosen `#<n>` set in the journal.
 
 **Hidden scenarios** are {{AUTOTEAM_HOLDOUT}} (1 = on, 0 = skip this). When on, before dispatching each picked

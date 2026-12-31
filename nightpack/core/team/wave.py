@@ -49,6 +49,7 @@ ROUNDS = 2      # corrections of one wave, then a person
 OFFERS = 5      # times a batch is given out without a pull request coming back, then a person
 TRIES = 3       # reviews without a result, or correction issues GitHub refused, then a person
 GATE = {"gate:" + s for s in ("requested", "running", "changes-required", "fixing", "unavailable", "green")}   # gate_runner.sh has it
+CHECKED = GATE - {"gate:green"}   # still to be tested, reviewed or fixed. run_orchestrator.sh counts the same ones
 NAMES = ("REPO", "BASE_BRANCH", "HUMAN_LABEL", "PAUSE_LABEL", "BACKLOG_LABEL", "AUTOMERGE", "NIGHTLY_CMD", "MORNING",
          "VALIDATOR_CMD", "REVIEW_TIMEOUT", "COOLDOWN_SECONDS", "PATH_PREPEND", "K")
 
@@ -321,6 +322,9 @@ class Campaign:
                 else:
                     todo.append((batch, detail, "batch %d" % number))
             most = int(self.cfg["K"]) if self.cfg["K"].isdigit() and int(self.cfg["K"]) else 3
+            # Whoever opened them: they all go through the same gate, one at a time.
+            queue = sum(1 for pr in opened if CHECKED & set(pr["labels"]) and not pr["draft"] and not self.held(pr["labels"]))
+            todo.sort(key=lambda one: one[1] is None)   # what was cut off before what is new
             if person and not (todo or busy) and self.postpone([b for b in self.wave["batches"] if found[b["id"]][0] == "person"]):
                 continue
             if person and not (todo or busy or later) and planned <= merged.keys() and self.may_leave():   # only a correction waits for a person
@@ -329,8 +333,9 @@ class Campaign:
                 self.advance(tip, left=person)
                 continue
             if todo or busy or person or later:
-                out = [self.offer(*one) for one in todo[:most]]
-                self.save("working" if out or busy else "blocked", *person, *(later if person else []))
+                out = [self.offer(*one) for one in todo[:max(0, most - queue)]]
+                full = ["%d pull requests are still being checked, and AUTOTEAM_K is %d: %d more to start when there is room" % (queue, most, len(todo) - len(out))] if len(todo) > len(out) and queue else []
+                self.save("working" if todo or busy else "blocked", *person, *(later if person else []), *full)
                 return out
             if not self.judge(tip):
                 return []

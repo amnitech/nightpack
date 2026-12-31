@@ -15,7 +15,7 @@ AUTOTEAM_PATH_PREPEND="$HOME/.local/bin"          # where claude, gh and the rev
 AUTOTEAM_BACKLOG_LABEL="team-auto"                # an issue with this label may be picked
 AUTOTEAM_HUMAN_LABEL="human-required"             # a person decides: no fix, no merge
 AUTOTEAM_PAUSE_LABEL="paused"                     # leave this issue or pull request alone
-AUTOTEAM_K="3"                                    # issues worked on at the same time
+AUTOTEAM_K="3"                                    # pull requests in progress at the same time: being written, or still being checked. Nothing new starts above that
 AUTOTEAM_DOERS="<backend-doer> <frontend-doer>"   # agents that write code: .claude/agents/<name>.md
 
 # ── What it may spend ──
