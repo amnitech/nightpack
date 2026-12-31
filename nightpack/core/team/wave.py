@@ -351,11 +351,13 @@ class Campaign:
                         return []
                     self.state.update(read=answers, read_at=tip)
                     continue
-                if not self.apart(self.state["read"]):
+                if self.tip() != tip or not self.proven(tip):   # it took a while: something changed
+                    continue
+                if not self.doubts(self.state["read"]):
                     self.advance(tip, left=person)
                     continue
             if person and self.state["corrections"] and self.state.get("read"):
-                person += self.apart(self.state["read"])
+                person += self.doubts(self.state["read"])
             if todo or busy or person or later:
                 out = [self.offer(*one) for one in todo[:room]]
                 full = ["%d pull requests are still being checked, and AUTOTEAM_K is %d: %d more to start when there is room" % (queue, most, len(todo) - len(out))] if len(todo) > len(out) and queue else []
@@ -419,11 +421,19 @@ class Campaign:
         wanted.unlink(missing_ok=True)
         return True
 
-    def apart(self, answers):
-        """What to add for the owner when these changes are not known to work together."""
-        whole = answers[-1]
-        return [] if whole["answer"] == "MET" else ["nobody could tell whether the changes of this wave work together: " + whole["reason"]] if whole["answer"] == "CANNOT TELL" \
-            else ["the changes of this wave do not work together: " + whole["reason"]]
+    def doubts(self, answers):
+        """Why this reading is not enough to go on, whatever else is settled. Nothing: it is."""
+        whole, unknown = answers[-1], [a for a in answers if a["answer"] == "CANNOT TELL"]
+        out = []
+        if len(unknown) * 2 > len(answers):
+            out = ["the reviewer could not tell for %d of %d criteria: this is not a review" % (len(unknown), len(answers))]
+            out += [a["text"] + ": " + a["reason"] for a in unknown if a is not whole]
+        # The one question that only this reading asks: every other was asked of each pull request.
+        if whole["answer"] == "CANNOT TELL":
+            out.append("nobody could tell whether the changes of this wave work together: " + whole["reason"])
+        elif whole["answer"] == "NOT MET":
+            out.append("the changes of this wave do not work together: " + whole["reason"])
+        return out
 
     def reading(self, tip):
         """What the reviewer says of this commit, asked once. None: not now, and why is written down."""
@@ -462,13 +472,12 @@ class Campaign:
             return True
         self.state.update(read=answers, read_at=tip)   # what is left unsettled is told with these words
         bad = [a for a in answers if a["answer"] == "NOT MET"]
-        unknown = [a for a in answers if a["answer"] == "CANNOT TELL"]
         if bad:
             if len(self.state["corrections"]) >= self.state["limit"]:
-                if self.may_leave() and not self.apart(answers):
+                if self.may_leave() and not self.doubts(answers):
                     self.advance(tip, left=["%d corrections were not enough" % len(self.state["corrections"])])
                     return True
-                self.stuck("%d corrections were not enough" % len(self.state["corrections"]), *(a["text"] + ": " + a["reason"] for a in bad), *(self.apart(answers) if answers[-1] not in bad else []))
+                self.stuck("%d corrections were not enough" % len(self.state["corrections"]), *(a["text"] + ": " + a["reason"] for a in bad), *(self.doubts(answers) if answers[-1] not in bad else []))
                 return False
             try:
                 issue = self.correction(bad)
@@ -481,12 +490,8 @@ class Campaign:
             self.state.update(review={}, pending=None)
             self.save("working")
             return True
-        if len(unknown) * 2 > len(answers):
-            self.stuck("the reviewer could not tell for %d of %d criteria: this is not a review" % (len(unknown), len(answers)),
-                       *(a["text"] + ": " + a["reason"] for a in unknown))
-            return False
-        if answers[-1]["answer"] != "MET":   # the one question that only this reading asks: every other was asked of each pull request
-            self.stuck(*self.apart(answers), "wave.py retry has it read again, wave.py accept goes on without that answer")
+        if self.doubts(answers):
+            self.stuck(*self.doubts(answers), "wave.py retry has it read again, wave.py accept goes on as it is")
             return False
         self.advance(tip)
         return True

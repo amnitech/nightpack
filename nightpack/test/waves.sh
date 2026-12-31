@@ -251,6 +251,11 @@ ok "a yes about an older product is asked again" "$(next) $(is) $(reads) $(why '
 ok "once"                                   "$(next) $(is) $(reads)" " blocked 0 1 1"
 notmet; w retry; ok "retry: read again, a yes this time" "$(next) $(is) $(reads)" "batch 1: #4 working 1 0 1"
 again '.waves[1].batches[0].depends_on = []' 67 68; opened 69 "Closes #$fix" '["human-required"]'; lands 79 "nothing"; night green; notmet
+cp -r .team/journal/campaign "$tmp/held"
+says 3 | sed 's/C[123]: MET/C1: CANNOT TELL/; 2s/C1/C2/; 3s/C1/C3/' | answers
+ok "a yes on the whole, and all the rest unknown: no" "$(next) $(is) $(why '3 of 4')" " blocked 0 1 1"; rm -rf .team/journal/campaign; mv "$tmp/held" .team/journal/campaign; notmet
+git clone -q -b trunk "$ORIGIN" "$tmp/late"; echo 'git -C "$T/late" commit -q --allow-empty -m late; git -C "$T/late" push -q origin trunk' >> "$tmp/answer"
+ok "it moved while it was read: tested first" "$(next) $(is)" " testing 0 1"; night green; notmet
 ok "still a yes: it goes on"                "$(next) $(is) $(reads)" "batch 1: #4 working 1 0 1"
 free '.waves[1].batches[0].depends_on = []'; lands 76 "Closes #1, closes #2"; lands 77 "Closes #3"; night green; unsure 3; ok "nor without any correction" "$(next) $(is) $(why 'work together')" " blocked 0 0 1"
 again . 88 89; opened 90 "Closes #$fix" '["human-required"]'; ok "not when a later batch stands on this wave" "$(next) $(is)" " blocked 0 1"
