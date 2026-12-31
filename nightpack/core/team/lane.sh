@@ -10,7 +10,7 @@
 #   LANE=2  risk      Sensitive path, deletion, large diff, or a change to the gate itself.
 #                     Same checks as lane 1 (or AUTOTEAM_VALIDATE_FULL_CMD), then a person merges.
 #                     With AUTOTEAM_AUTOMERGE=all it also prints ALONE=1: no person before the merge,
-#                     the owner reads about it the next morning. Never for .team/ itself: what stops the
+#                     the owner reads about it the next morning. Never when a test is deleted, nor for .team/ itself: what stops the
 #                     machine, and what it may do, is not for the machine to change.
 #
 # AUTOTEAM_MERGE_PATHS: the parts of the product where the setup saw the checks catch a break. A change to
@@ -100,6 +100,8 @@ if [ -n "${AUTOTEAM_SENSITIVE_PATHS:-}" ]; then
 	[ "$rc" -le 1 ] || cannot "AUTOTEAM_SENSITIVE_PATHS is not a valid regex"
 	[ -z "$HIT" ] || why+=("sensitive path: $(paste -sd' ' - <<< "$HIT")")
 fi
+# A test that is gone cannot turn red, so nothing green says whether this one may go. A person does, whatever AUTOMERGE says.
+LOST="$(grep -E '(^|/)(tests?|__tests__|specs?|e2e|cypress)/|(^|/)test_[^/]*$|[._-](test|spec)s?\.[^/]+$' <<< "$DELETED" | paste -sd' ' -)"
 [ -z "$DELETED" ] || why+=("deletes or renames: $(paste -sd' ' - <<< "$DELETED")")
 [ "$N_LINES" -le "$MAX" ] || why+=("$N_LINES changed lines, more than $MAX")
 unproven=""
@@ -117,6 +119,7 @@ if [ "${#why[@]}" -gt 0 ]; then
 	if [ "${AUTOTEAM_AUTOMERGE:-0}" = all ]; then
 		# A name between quotes may hide any path: it counts as .team/ too.
 		if grep -qiE '^"|^\.team/' <<< "$GATE_FILES"; then echo "WHY=.team/ is only changed by a person"
+		elif [ -n "$LOST" ]; then echo "WHY=a test is taken away: $LOST"
 		elif [ -n "$unproven" ]; then :   # said above
 		elif [ -z "${AUTOTEAM_NIGHTLY_CMD:-}" ] || [ "${AUTOTEAM_MORNING:-0}" != 1 ]; then echo "WHY=merging risky changes alone needs a night run and the morning page (AUTOTEAM_NIGHTLY_CMD, AUTOTEAM_MORNING)"
 		else echo ALONE=1; fi

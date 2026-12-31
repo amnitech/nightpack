@@ -9,7 +9,7 @@ export LOG="$tmp/gh.log"
 git init -q --bare "$tmp/o.git" 2>/dev/null; git init -q "$tmp/r" 2>/dev/null; cd "$tmp/r" || exit 1
 # Not called main on purpose: the base branch comes from the config.
 git checkout -q -b trunk; git remote add origin "$tmp/o.git"
-seq 50 > app.py; echo x > old.py; git add .; git commit -qm base; git push -q origin trunk
+seq 50 > app.py; echo x > old.py; mkdir -p test; echo x > test/old_test.py; git add .; git commit -qm base; git push -q origin trunk
 mkdir -p "$tmp/base" "$tmp/bin" .team/journal/approvals .team/journal/tested; cp "$KIT"/core/team/{merge_pr,lane}.sh "$tmp/base/"
 cat > "$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
@@ -90,6 +90,7 @@ setup; mkdir -p .github; echo x > .github/ci.yml;    check "a change to the gate
 setup; AUTO=all; echo k1 >> app.py;                  check "all: an ordinary change merges" 0
 setup; AUTO=all; mkdir -p auth; echo x > auth/a.py;  check "all: a sensitive one too" 0
 setup; AUTO=all; git rm -q old.py;                   check "all: so does a deletion" 0
+setup; AUTO=all; git rm -q test/old_test.py;         check "all: but nobody takes a test away alone" 5
 setup; AUTO=all; mkdir -p .github; echo y > .github/ci.yml; check "all: so does a change to CI" 0
 setup; AUTO=all; mkdir -p .team; echo x > .team/lane.sh; git add -f .team/lane.sh; check "all: never .team/, the brakes" 5
 setup; AUTO=all; mkdir -p .team/journal/changes; echo 9 > .team/journal/changes/x.gate; git add -f .team/journal/changes/x.gate; check "all: nor its journal, where the proofs are" 5; git checkout -q trunk; mkdir -p .team/journal/changes

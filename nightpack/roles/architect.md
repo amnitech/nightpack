@@ -27,6 +27,8 @@ Read `intent.json`, `picture.json`, `proof.json`. Decide what Nightpack may do h
   of that (the owner, a document). What nobody knows is a question in `waits`, not a test. `alone` is then empty, `promises` may be, and the
   yes is to the tests only: the plan of the loop comes after them, with a yes of its own. Keep it as short as that. The checks fail on the base branch → repair comes first: `"off"`.
   Proven, but another loop works in this repo and stays → `"off"` too, and say what would change that.
+  Off is an answer, not a failure: `alone` and `promises` are empty, `waits` says what must happen first, in order, a wrong value of
+  `findings.json` included, and `examples` say what would become of each if it started later.
   Unless the failures are single tests that nobody can repair now: put `python3 .team/known_red.py <name> -- ` before each test command in
   `validate_cmd` (its first lines say how), and prove again. The proof makes the list, `known_red` in the plan says what these tests are and
   what accepting them hides, and the owner says yes to that too. Any other failure still stops a change.

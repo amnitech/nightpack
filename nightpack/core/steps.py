@@ -89,6 +89,10 @@ MUST = {"break": "a real bug in a change turns the gate red",
 WHO = {name: who for name, who, _ in STEPS}
 # No tests yet: what is built is tests, and a script tries them. The loop is not installed.
 FIRST = {"build": "tester", "verify": "prover"}
+# What a branch of tests may change in a file that was there: tests, and what declares or configures them.
+OF_TESTS = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|cypress)/|(^|/)test_[^/]*$|[._-](test|spec)s?\.[^/]+$|(^|/)conftest\.py$"
+                      r"|(^|/)(package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-(lock|workspace)\.yaml|bun\.lockb?|pyproject\.toml|poetry\.lock|uv\.lock|Pipfile(\.lock)?|requirements[^/]*\.txt|setup\.cfg"
+                      r"|tox\.ini|pytest\.ini|noxfile\.py|go\.(mod|sum)|Cargo\.(toml|lock)|Gemfile(\.lock)?|composer\.(json|lock)|phpunit[^/]*|[Mm]akefile|justfile|(jest|vitest|vite|playwright|karma|babel)\.config\.[^/]+|tsconfig[^/]*\.json|\.gitignore)$")
 READINGS = 2   # of the critic. What it still finds then is the owner's to weigh: there is always one more thing
 
 
@@ -308,7 +312,7 @@ class Setup:
         for key in ("alone", "waits", "never"):
             rows(data, key, "what", least=1 if key != "alone" else 0)
         first = data.get("loop") == "tests-first"
-        promises = rows(data, "promises", "id", "what", "tried_by", least=0 if first else 1)
+        promises = rows(data, "promises", "id", "what", "tried_by", least=1 if data.get("loop") == "on" else 0)
         if first:
             rows(data, "campaign", "part", "file", "should", "source")
             for row in data["campaign"]:
@@ -316,7 +320,7 @@ class Setup:
                     raise Refused("campaign: %s is not a file of this repo" % row["file"])
         if len({p["id"] for p in promises}) != len(promises):
             raise Refused("promises: two have the same id")
-        for key, what in MUST.items() if not first else ():
+        for key, what in MUST.items() if data.get("loop") == "on" else ():
             if key not in {p["id"] for p in promises}:
                 raise Refused("promises: %r is missing, in every plan: %s" % (key, what))
         rules = rows(data, "rules", "what", "strength", "how", least=0)
@@ -382,10 +386,12 @@ class Setup:
         if data.get("plan") != sha(self.file("plan")):
             raise Refused("it attacked another version of the plan: plan must be %s" % sha(self.file("plan")))
         still = [hole["what"] for hole in rows(data, "holes", "what", "answer", least=0) if hole.get("open") is not False]
-        if still and self.state.get("readings", 0) < READINGS - 1:
-            self.state["readings"] = self.state.get("readings", 0) + 1
-            self.save()
-            raise Refused("still open: %s. Send the step it concerns back (%d more reading). What is open after that goes to the owner" % (still[0], READINGS - self.state["readings"]))
+        read = self.state.setdefault("readings", [])   # the plans that were read and had something open
+        if still and len([p for p in read if p != data["plan"]]) < READINGS - 1:
+            if data["plan"] not in read:
+                read.append(data["plan"])
+                self.save()
+            raise Refused("still open: %s. Send the step it concerns back, then the critic reads what came of it. What is open after %d readings goes to the owner" % (still[0], READINGS))
 
     def check_approval(self, data):
         if data.get("plan") != sha(self.file("plan")) or data.get("yes") is not True or not text(data.get("words")):
@@ -401,8 +407,10 @@ class Setup:
         print("written: %s" % os.path.join(tree, PROFILE))
         path = os.path.join(tree, install.CONFIG)
         if os.path.exists(path):
-            config = install.read(path)
+            config, there = install.read(path), install.config_in_use(path) or {}
             for name, value in self.merges().items():
+                if (there.get(name) or "") == value:
+                    continue
                 line = "%s='%s'" % (name, value)
                 config, n = re.subn(r"(?m)^%s=(\"[^\"\n]*\"|'[^'\n]*')" % name, lambda _: line, config)
                 if not n:
@@ -445,13 +453,15 @@ class Setup:
         extra = sorted(changed - {row["path"] for row in data["written"]})
         if extra:
             raise Refused("written: the branch also changes %s. Name it with its reason, or take it out" % ", ".join(extra[:5]))
-        probes = rows(data, "probes", "file", "find", "replace", "cmd")
+        probes = rows(data, "probes", "part", "file", "find", "replace", "cmd")
+        wrong = {row["part"] for row in rows({"found": data.get("found") or []}, "found", "part", "what", least=0)}
         for row in self.read("plan")["campaign"]:
-            if row["file"] not in {p["file"] for p in probes}:
-                raise Refused("probes: no line of %s to break, and the plan promises a test for %s" % (row["file"], row["part"]))
-        touched = sorted(changed & ({p["file"] for p in probes} | {row["file"] for row in self.read("plan")["campaign"]}))
-        if touched:
-            raise Refused("%s is what the tests are about, and the branch changes it: a repair is a change of its own, with the owner's yes" % ", ".join(touched))
+            if row["part"] not in wrong and (row["part"], row["file"]) not in {(p["part"], p["file"]) for p in probes}:
+                raise Refused("probes: no line of %s to break for %r, and the plan promises a test for it. The product does something else than it should there? Say so in found" % (row["file"], row["part"]))
+        there = set(filter(None, self.git("ls-tree", "-r", "--name-only", base, tree=tree).split("\n")))
+        product = sorted(name for name in changed & there if not OF_TESTS.search(name))
+        if product:
+            raise Refused("the branch changes %s, which is not a test: a repair is a change of its own, with the owner's yes" % ", ".join(product[:5]))
 
     def git(self, *args, tree=None):
         out = subprocess.run(["git", "-C", tree or self.repo, "-c", "core.quotePath=false", *args], capture_output=True, text=True)
@@ -561,6 +571,8 @@ class Setup:
                 for hole in self.read("attack")["holes"]:
                     if hole.get("open") is not False:
                         print("  open    %s" % hole["what"])
+                self.state["shown"] = sha(self.file("attack"))
+                self.save()
             work = os.path.join(self.dir, "work", name)
             os.makedirs(work, exist_ok=True)
             print("  drafts  %s   (its own scripts and notes go there, and nowhere else)" % work)
@@ -585,12 +597,18 @@ class Setup:
         print("%s holds" % name)
 
     def merged(self):
+        found = "".join("\nTell the owner what the product does and should not: %s, %s" % (row["part"], row["what"]) for row in self.read("build").get("found") or [])
         return "the tests hold. The owner reads and merges %s, updates this checkout, then the setup goes on from there: steps.py %s back survey-tests \"the first tests are merged\"" % (
-            self.git("branch", "--show-current", tree=self.read("build")["tree"]) or "the branch", self.repo)
+            self.git("branch", "--show-current", tree=self.read("build")["tree"]) or "the branch", self.repo) + found
 
     def back(self, name, why):
         if name.startswith("survey-"):
             self.fresh()   # it is read again: what is here must be what is on GitHub
+            if self.holds("verify") and self.first():
+                build = self.read("build")
+                paths = [row["path"] for row in build["written"]]
+                if self.git("diff", "--name-only", build["commit"], "origin/HEAD", "--", *paths):
+                    raise Refused("the first tests are not on the main branch as they were tried: the owner merges them first")
         if not self.state["done"].pop(name, None):
             raise Refused("%s is not done" % name)
         after = {name}
@@ -599,7 +617,7 @@ class Setup:
                 after.add(step)
                 self.state["done"].pop(step, None)
         if name != "plan" and "plan" in after:
-            self.state["readings"] = 0   # another picture, another plan
+            self.state["readings"] = []   # another picture, another plan
         self.state["back"].append({"step": name, "why": " ".join(why.split()), "at": now()})
         self.save()
         print("%s is open again, with everything made from it" % name)
@@ -610,8 +628,11 @@ class Setup:
         late = [n for n in NEEDS["approval"] if not self.holds(n)]
         if late:
             raise Refused("nothing to approve yet: %s does not hold" % ", ".join(late))
+        knowing = [h["what"] for h in self.read("attack")["holes"] if h.get("open") is not False]
+        if knowing and self.state.get("shown") != sha(self.file("attack")):
+            raise Refused("the critic left %d points open. steps.py next prints them: the owner reads them before answering" % len(knowing))
         with open(self.file("approval"), "w", encoding="utf-8") as fh:
-            json.dump({"plan": sha(self.file("plan")), "yes": True, "words": words, "knowing": [h["what"] for h in self.read("attack")["holes"] if h.get("open") is not False]}, fh, indent=1)
+            json.dump({"plan": sha(self.file("plan")), "yes": True, "words": words, "knowing": knowing}, fh, indent=1)
         self.check("approval")
         self.close("approval")
         print("approved: the plan is frozen. Changing it asks for a new approval")
@@ -668,7 +689,8 @@ class Setup:
         return subprocess.run(["git", "-C", self.repo, "merge-base", "--is-ancestor", commit, branch], capture_output=True).returncode == 0
 
     def status(self):
-        for name, who, _ in STEPS:
+        for name, _, _ in STEPS:
+            who = self.who(name)
             state = "holds" if self.holds(name) else "to do again" if name in self.state["done"] else "to do"
             print("%-16s %-12s %s" % (name, who, state))
 
