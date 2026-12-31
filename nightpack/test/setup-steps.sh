@@ -44,6 +44,8 @@ echo '{"made_by": "me"}' > "$B/verify.json"; no "nobody says himself that they a
 ( cd ../first; echo true > test/t.sh; git commit -qam blind ); built; s done build; first_prove; ok "a test that sees nothing" "$? $(said 'still passes when the line is broken')" "1 1"; no "is not proven" 'not proven' done verify
 s back build "it sees nothing"; git -C ../first reset -q --hard HEAD^; built; edit build 'd["probes"][0]["cmd"] = "bash test/t.sh || { echo SyntaxError: x; exit 1; }"'; s done build; first_prove; ok "nor does a line that does not compile" "$? $(said 'does not compile')" "1 1"
 s back build "it does not compile"; built; s done build; first_prove; s done verify; ok "one that turns red is" "$?" 0
+PYTHONPATH="$KIT/core" python3 -c 'import steps
+print(*[int(bool(steps.RUNNER.search(n) or not steps.A_TEST.search(n))) for n in ("vitest.config.ts", "pytest.ini", "tsconfig.test.json", "package.json", "test/a.js", "src/a.test.ts", "tests/test_a.py")])' > "$tmp/out"; ok "what declares the runner is named to the owner, tests are not" "$(cat "$tmp/out")" "1 1 1 1 0 0 0"
 s next; ok "the owner merges, then it goes on" "$(said 'merges nightpack-tests')" 1; no "no loop starts from that" 'no loop yet' ready
 no "not before they are merged" 'merges them first' back survey-tests "merged"; git push -q origin nightpack-tests:main; no "not before this checkout has them" 'lacks 1 commits' back survey-tests "merged"
 git merge -q --ff-only nightpack-tests; s back survey-tests "merged"; s next; ok "the readers of tests and code look again" "$(said '^survey-') $(said 'back    merged') $(said 'a finer')" "2 2 0"

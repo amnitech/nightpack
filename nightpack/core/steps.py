@@ -88,9 +88,9 @@ WHO = {name: who for name, who, _ in STEPS}
 # No tests yet: what is built is tests, and a script tries them. The loop is not installed.
 FIRST = {"build": "tester", "verify": "prover"}
 # What a branch of tests may touch: tests, and what declares or configures them.
-OF_TESTS = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|cypress)/|(^|/)test_[^/]*$|[._-](test|spec)s?\.[^/]+$|(^|/)conftest\.py$"
-                      r"|(^|/)(package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-(lock|workspace)\.yaml|bun\.lockb?|pyproject\.toml|poetry\.lock|uv\.lock|Pipfile(\.lock)?|requirements[^/]*\.txt|setup\.cfg"
-                      r"|tox\.ini|pytest\.ini|noxfile\.py|go\.(mod|sum)|Cargo\.(toml|lock)|Gemfile(\.lock)?|composer\.(json|lock)|phpunit[^/]*|[Mm]akefile|justfile|(jest|vitest|vite|playwright|karma|babel)\.config\.[^/]+|tsconfig[^/]*\.json|\.gitignore)$")
+A_TEST = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|cypress)/|(^|/)test_[^/]*$|[._-](test|spec)s?\.[^/]+$|(^|/)conftest\.py$")
+RUNNER = re.compile(r"(^|/)(package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-(lock|workspace)\.yaml|bun\.lockb?|pyproject\.toml|poetry\.lock|uv\.lock|Pipfile(\.lock)?|requirements[^/]*\.txt|setup\.cfg"
+                    r"|tox\.ini|pytest\.ini|noxfile\.py|go\.(mod|sum)|Cargo\.(toml|lock)|Gemfile(\.lock)?|composer\.(json|lock)|phpunit[^/]*|[Mm]akefile|justfile|(jest|vitest|vite|playwright|karma|babel)\.config\.[^/]+|tsconfig[^/]*\.json|\.gitignore)$")
 READINGS = 2   # of the critic. What it still finds then is the owner's to weigh: there is always one more thing
 
 
@@ -412,7 +412,7 @@ class Setup:
         for row in self.read("plan")["campaign"]:
             if row["part"] not in wrong and (row["part"], row["file"]) not in {(p["part"], p["file"]) for p in probes}:
                 raise Refused("probes: no line of %s to break for %r, and the plan promises a test for it. The product does something else than it should there? Say so in found" % (row["file"], row["part"]))
-        product = sorted(name for name in changed if not OF_TESTS.search(name))
+        product = sorted(name for name in changed if not A_TEST.search(name) and not RUNNER.search(name))
         if product:
             raise Refused("the branch changes %s, which is not a test: a repair is a change of its own, with the owner's yes" % ", ".join(product[:5]))
 
@@ -553,7 +553,7 @@ class Setup:
         print("%s holds" % name)
 
     def merged(self):
-        beside = sorted(row["path"] for row in self.read("build")["written"] if not re.search(r"test|spec", row["path"], re.I))
+        beside = sorted(row["path"] for row in self.read("build")["written"] if RUNNER.search(row["path"]) or not A_TEST.search(row["path"]))
         found = "\nBesides tests it changes %s: they look at that first" % ", ".join(beside) if beside else ""
         found += "".join("\nTell the owner what the product does and should not: %s, %s" % (row["part"], row["what"]) for row in self.read("build").get("found") or [])
         return "the tests hold. The owner reads and merges %s, updates this checkout, then the setup goes on from there: steps.py %s back survey-tests \"the first tests are merged\"" % (
