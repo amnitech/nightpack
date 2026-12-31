@@ -164,7 +164,7 @@ prove --times 3; ok "three times when asked"         "$(p '[r["name"] for r in d
 edit findings 'd["parts"] = [{"name": "sums", "paths": ["add.sh"]}, {"name": "halves", "paths": ["half.sh"]}, {"name": "tests", "paths": ["t.sh"]}, {"name": "all", "paths": ["*.sh"]}]'
 prove; ok "a fast proof gives no rights"              "$(p 'd["parts"]')" "[]"
 prove --times 3; ok "a thorough one, part by part"    "$? $(p '[x["proven"] for x in d["parts"]]') $(said '^part-1-1  *exit 1')" "0 [True, False, False, False] 1"
-ok "each says why not"                               "$(p '[x["why"][:24] for x in d["parts"]][1:]')" "['a break in half.sh is not', 'no line of it was broken', 'a break in half.sh is not']"
+ok "each says why not"                               "$(p '[x["why"][:23] for x in d["parts"]][1:]')" "['a break in half.sh is n', 'no line of it was broke', 'a break in half.sh is n']"
 make apart 'bash t.sh && bash u.sh'; echo '. ./half.sh; [ "$(half 8)" = 4 ]' > u.sh; git add .; git commit -qm more; git push -q origin main; edit findings 'd["validate_cmd"] = "bash t.sh"; d["parts"] = [{"name": "halves", "paths": ["half.sh"]}, {"name": "sums", "paths": ["add.sh"]}]'
 probes '[{"file": "add.sh", "find": "$1 + $2", "replace": "$1 - $2", "cmd": "bash t.sh"}, {"file": "half.sh", "find": "$1 / 2", "replace": "$1 / 3", "cmd": "bash u.sh"}]'
 prove --times 3; ok "a test that the checks do not run proves nothing" "$? $(p '[x["proven"] for x in d["parts"]]') $(said 'let it through (part-1-1.log)')" "0 [False, True] 1"
