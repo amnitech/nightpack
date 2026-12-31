@@ -11,8 +11,9 @@ except the repair of a red night. A wave is over when all of it is merged. Then:
   3. not met: one correction issue, twice at most, and the whole wave is checked again
      met: the next wave starts. What nobody could tell is shown to the owner, first thing
 
-Usage: wave.py start <plan.json>   freeze this plan and begin. With --leave-open after it: what the corrections of a wave could
-                                   not settle waits for you, listed as not met, and the next wave starts meanwhile
+Usage: wave.py start <plan.json>   freeze this plan and begin. With --leave-open after it: what waits for you holds nothing
+                                   else back. A batch goes to a last wave, with those that depend on it; what the corrections
+                                   of a wave could not settle is listed as not met; and the next wave starts meanwhile
        wave.py status              where it is, and what waits for you
        wave.py retry               you removed the obstacle: try again
        wave.py accept              you accept this wave as it is: go to the next one
@@ -300,6 +301,8 @@ class Campaign:
                 else:
                     todo.append((batch, detail, "batch %d" % number))
             most = int(self.cfg["K"]) if self.cfg["K"].isdigit() and int(self.cfg["K"]) else 3
+            if person and not (todo or busy) and self.postpone([b for b in self.wave["batches"] if found[b["id"]][0] == "person"]):
+                continue
             if person and not (todo or busy or later) and planned <= merged.keys() and self.may_leave():   # only a correction waits for a person
                 if not self.tested(tip):
                     return []
@@ -314,6 +317,36 @@ class Campaign:
         return []
 
     # ── All of it is merged: is the whole any good? ─────────────────────────────────────────────
+    def postpone(self, waiting):
+        """These batches wait for a person. They go to a last wave, with all that depends on them, and are tested and read there."""
+        waves, now = self.plan["waves"], self.state["wave"]
+        if not self.state.get("open") or not waiting or self.wave["id"] == self.state.get("late"):
+            return False
+        away = {batch["id"] for batch in waiting}
+        rest = [batch for wave in waves[now:] for batch in wave["batches"]]
+        while True:
+            more = {batch["id"] for batch in rest if set(batch["depends_on"]) & away} - away
+            if not more:
+                break
+            away |= more
+        if away >= {batch["id"] for batch in rest}:   # nothing else is left to do
+            return False
+        late = self.state.get("late")
+        if not late:
+            late = next(name for name in ["waiting"] + ["waiting-%d" % n for n in range(2, 99)] if name not in {wave["id"] for wave in waves})
+            waves.append(dict(id=late, batches=[]))
+        last = waves[-1]
+        last["batches"] += [batch for batch in rest if batch["id"] in away and batch not in last["batches"]]
+        for wave in waves[now:-1]:
+            wave["batches"] = [batch for batch in wave["batches"] if batch["id"] not in away]
+        self.plan["waves"] = waves[:now] + [wave for wave in waves[now:] if wave["batches"]]
+        self.state.update(late=late, review={}, why=[])
+        for name in away:
+            self.state["merged"].pop(name, None)
+        self.write("plan.json", self.plan)
+        self.save("working")
+        return True
+
     def may_leave(self):
         """Did the owner say that the next wave may start without this point? Never what a later batch was promised to stand on."""
         here = {batch["id"] for batch in self.wave["batches"]}
@@ -528,7 +561,7 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
         self.archive()
         self.plan = plan
         self.write("plan.json", plan)
-        self.state = dict(version=1, reopened=reopened, wave=0, begin=tip, baseline=tip, status="working", why=[], merged={}, offered={}, cuts={}, last=[], corrections=[], limit=ROUNDS, review={}, stuck=[], pending=None, done=[], open=leave, read=None)
+        self.state = dict(version=1, reopened=reopened, wave=0, begin=tip, baseline=tip, status="working", why=[], merged={}, offered={}, cuts={}, last=[], corrections=[], limit=ROUNDS, review={}, stuck=[], pending=None, done=[], open=leave, read=None, late=None)
         self.save()
 
     def drop(self, name):
@@ -586,6 +619,8 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
             lines[0] = "%s, wave %s (%d of %d): %s" % (self.plan["campaign"], self.wave["id"], self.state["wave"] + 1, len(self.plan["waves"]), words[self.state["status"]])
             lines += ["  merged: %d of %d batches" % (len(self.state["merged"]), len(self.batches()))]
         lines += ["  - " + why for why in self.state["why"]]
+        if self.state.get("late") and self.wave["id"] != self.state["late"]:
+            lines += ["  moved to the end, waiting for you: " + ", ".join("%s (%s)" % (b["id"], " ".join("#%d" % n for n in b["issues"])) for b in self.plan["waves"][-1]["batches"])]
         lines += ["  - the last try did not get through: " + self.state["error"]] if self.state["error"] else []
         for wave in self.state["done"]:
             met = sum(a["answer"] == "MET" for a in wave["answers"])

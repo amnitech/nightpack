@@ -162,15 +162,11 @@ tail -c 4000 "$RUNOUT" >> "$LOG"
 echo "" >> "$LOG"; echo "$(ts) CLAUDE END rc=$rc" >> "$LOG"
 case "$rc" in 124|137) echo "$(ts) TIMEOUT: the run was stopped after ${RUN_TIMEOUT}s; its open PRs and worktrees are left as they are" >> "$LOG" ;; esac
 
-# Adaptive cooldown — ONLY on a genuine BLOCK (the 5h plan window is exhausted).
-# NOTE: the benign rate-limit event carries "overageStatus":"rejected" /
-# "out_of_credits" even when "status":"allowed" (overage = paid spillover beyond
-# the plan, which is simply off) — those strings must NOT trip a cooldown. We key
-# strictly on real block signals, and only when claude failed: a report may well talk about quotas.
-if [ "$rc" != 0 ] && grep -qiE 'usage limit reached|usage limit (hit|exceeded)|Claude usage limit|"status":[[:space:]]*"rejected"|rate.?limit.*(exceeded|reached)|quota exceeded' "$RUNOUT"; then
-	echo $(( $(date +%s) + AUTOTEAM_COOLDOWN_SECONDS )) > "$COOLDOWN"
+# The plan's usage limit stopped it: sleep until it resets, as the message says. Only when claude failed: a report may talk about quotas.
+if [ "$rc" != 0 ] && until="$(python3 "$REPO/.team/limit.py" "${AUTOTEAM_COOLDOWN_SECONDS:-18000}" "$RUNOUT")"; then
+	echo "$until" > "$COOLDOWN"
 	[ "$CAMPAIGN" = 0 ] || python3 "$REPO/.team/wave.py" cut 2>>"$LOG"
-	echo "$(ts) COOLDOWN set (+5h): genuine usage-limit BLOCK detected in run output" >> "$LOG"
+	echo "$(ts) COOLDOWN until $(date -u -d "@$until" +%FT%TZ): the usage limit of the plan is reached" >> "$LOG"
 fi
 rm -f "$PROMPT_FILE" "$RUNOUT"
 

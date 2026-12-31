@@ -77,7 +77,11 @@ esac
 }
 
 # ── Small tools ─────────────────────────────────────────────────────────────────────────────────
-LIMIT_RE='usage limit reached|usage limit (hit|exceeded)|Claude usage limit|"status":[[:space:]]*"rejected"|quota exceeded'
+reviewer_sleeps() { [ "$(cat "$J/reviewer-until" 2>/dev/null || echo 0)" -gt "$(date +%s)" ] 2>/dev/null; }
+limited() {  # output files of a run that failed -> 0 if the plan's usage limit stopped it. The loop then sleeps until it resets
+	local until_; until_="$(python3 "$HERE/limit.py" "${AUTOTEAM_COOLDOWN_SECONDS:-18000}" "$@")" || return 1
+	echo "$until_" > "$TEAM/.cooldown"; say "usage limit reached, no agent before $(date -u -d "@$until_" '+%F %H:%M UTC')"
+}
 say() { echo "$(date -u +%FT%TZ) $*"; }
 prs() {  # label -> "number<TAB>,labels,<TAB>head" of its open pull requests, oldest first
 	gh pr list --state open --label "$1" --limit 100 --json number,isDraft,labels,headRefOid \
@@ -162,6 +166,7 @@ status() {
 	[ ! -s "$J/nights.tsv" ] || echo "last night run: $(night 3), at $(night 2 | cut -c1-12), $(date -u -d "@$(night 1)" '+%F %H:%M UTC' 2>/dev/null)"
 	[ ! -e "$NIGHT" ] || if [ "$(night 3)" = running ]; then echo "a night run is going on, or was stopped halfway: nothing is merged or deployed until it answers"
 	else echo "the night run failed: only its repair (issue #$(cut -s -d' ' -f2 "$NIGHT")) is merged, and nothing is deployed"; fi
+	! reviewer_sleeps || echo "the reviewer's plan reached its usage limit: nothing new is judged before $(date -u -d "@$(cat "$J/reviewer-until")" '+%F %H:%M UTC')"
 	[ ! -s "$J/blind" ] || echo "the checks let a break through in $(cut -f1,2 "$J/blind" | tr '\t' ' '): a person merges until they stop it again"
 	[ ! -s "$J/controls.tsv" ] || echo "last break put there on purpose: $(tail -1 "$J/controls.tsv" | cut -f3-5 | tr '\t' ' ')"
 	[ ! -e "$J/unproven" ] || echo "$B is unproven since #$(cat "$J/unproven") merged: nothing is deployed until it passes. Last try: $(cut -d' ' -f2 "$J/unproven.tried" 2>/dev/null || echo none yet)"
@@ -206,6 +211,7 @@ gate_pass() {
 		if [ "$(last "$n" 3)" = base-red ]; then   # not its fault: no limit, and at once when the base moves
 			due=7200; [ "$(last "$n" 4 | awk '{print $NF}')" = "$(git rev-parse "origin/$B")" ] || due=0
 		fi
+		[ "$(last "$n" 3)" != reviewer-limit ] || { due=0; ! reviewer_sleeps || continue; }
 		[ $(( $(date +%s) - $(last "$n" 1) )) -lt "$due" ] || { set_state "$n" gate:requested && say "#$n goes back to the queue"; }
 	done <<< "$list"
 
@@ -220,6 +226,7 @@ gate_pass() {
 		# The same commit on the same base, twice in one wake, would be a loop: that one waits for the next wake.
 		try="$n $head $(git rev-parse "origin/$B")"
 		[ -z "$WAKE" ] || ! grep -qxF "$try" "$WAKE/judged" 2>/dev/null || continue
+		! reviewer_sleeps || [ -e "$J/approvals/$head" ] || continue
 		# Nothing merges after a red night except its repair, and the repair moves the base: test the others after it.
 		[ ! -e "$NIGHT" ] || repairs_night "$n" || continue
 		[ -z "$WAKE" ] || echo "$try" >> "$WAKE/judged" || return 1
@@ -507,7 +514,11 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 			5) result=gate-edit note="its checks pass, but it changes the gate itself, and a gate cannot clear its own changes"; return ;;
 			124|137) note="the external reviewer did not answer in time"; return ;;
 			127) note="no external reviewer is installed"; return ;;
-			*) note="the external reviewer gave no verdict (exit $rc)"; return ;;
+			*) # Its plan has a limit too. Nothing is wrong with the change, so this is no failed try, and no tests are run again before it can answer.
+			   if until_="$(python3 "$HERE/limit.py" "${AUTOTEAM_COOLDOWN_SECONDS:-18000}" "$review" "$review.log")"; then
+				echo "$until_" > "$J/reviewer-until"; result=reviewer-limit note="the reviewer's plan reached its usage limit, until $(date -u -d "@$until_" '+%F %H:%M UTC')"; return
+			   fi
+			   note="the external reviewer gave no verdict (exit $rc)"; return ;;
 		esac
 	fi
 	if [ "${AUTOTEAM_HOLDOUT:-0}" = 1 ] && [ "$LANE" != 0 ]; then
@@ -600,6 +611,10 @@ Lane $LANE: $LANE_WHY."
 			head="Gate: waiting for \`$B\`"; next="This says nothing about the change. Next: it is judged again when \`$B\` moves."
 			set_state "$pr" gate:unavailable
 			[ "$(count "$pr" "$sha" base-red)" -le 1 ] || return ;;
+		reviewer-limit)
+			head="Gate: waiting for the reviewer"; next="This says nothing about the change: it passed the project's checks. Next: it is judged again then."
+			set_state "$pr" gate:unavailable
+			[ "$(count "$pr" "$sha" reviewer-limit)" -le 1 ] || return ;;
 		*)
 			n="$(count "$pr" "$sha" unavailable)"; head="Gate: could not run"
 			set_state "$pr" gate:unavailable
@@ -709,10 +724,9 @@ $1"; }
 		--permission-mode bypassPermissions --model "$AUTOTEAM_MODEL" --max-turns "$AUTOTEAM_MAX_TURNS" --output-format text ) > "$out" 2>&1 </dev/null 7>&-; rc=$?
 	new="$(git ls-remote origin "refs/heads/$branch" | cut -f1)"
 	# Only if claude failed: a fixer may well write "quota exceeded" about the code it is fixing.
-	if [ "$rc" != 0 ] && [ "$new" = "$sha" ] && [ "$(count "$pr" "$sha" fix-quota)" -lt 8 ] && grep -qiE "$LIMIT_RE" "$out"; then
-		echo $(( $(date +%s) + ${AUTOTEAM_COOLDOWN_SECONDS:-18000} )) > "$TEAM/.cooldown"
+	if [ "$rc" != 0 ] && [ "$new" = "$sha" ] && [ "$(count "$pr" "$sha" fix-quota)" -lt 8 ] && limited "$out"; then
 		record "$pr" "$sha" fix-quota ""; awk -F'\t' '$3 != "fix-start"' "$J/gates/$pr.tsv" > "$J/gates/$pr.new" && mv "$J/gates/$pr.new" "$J/gates/$pr.tsv"
-		say "#$pr usage limit reached, the fix waits"; drop_tree "$tree"; set_state "$pr" gate:changes-required; return
+		say "#$pr its fix waits"; drop_tree "$tree"; set_state "$pr" gate:changes-required; return
 	fi
 	[ -n "$new" ] || { give_up "The branch \`$branch\` disappeared."; return; }
 	[ "$new" != "$sha" ] || { give_up "The fixer pushed nothing. If it left a comment, its reason is there."; return; }
@@ -804,9 +818,7 @@ reader() {  # worktree, output file; the prompt is beside it. Exit 75: usage lim
 	# It can read this worktree and nothing else, and takes no instructions from the CLAUDE.md in it.
 	( cd "$tree" && timeout -k 60 900 env -u CLAUDECODE claude -p --restricted --safe-mode --strict-mcp-config --tools "Read,Grep,Glob" \
 		--model "$AUTOTEAM_MODEL" --max-turns 40 --output-format text ) < "$out.prompt" > "$out" 2>"$out.log" 7>&-; rc=$?
-	if [ "$rc" != 0 ] && grep -qiE "$LIMIT_RE" "$out" "$out.log"; then
-		echo $(( $(date +%s) + ${AUTOTEAM_COOLDOWN_SECONDS:-18000} )) > "$TEAM/.cooldown"; say "usage limit reached, the page waits"; return 75
-	fi
+	[ "$rc" = 0 ] || ! limited "$out" "$out.log" || return 75
 	return "$rc"
 }
 

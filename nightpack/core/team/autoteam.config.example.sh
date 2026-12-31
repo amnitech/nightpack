@@ -24,7 +24,7 @@ AUTOTEAM_MAX_TURNS="400"                          # for one run of the orchestra
 AUTOTEAM_RUN_TIMEOUT="7200"                       # seconds; a run that lasts longer is stopped
 AUTOTEAM_HOURS=""                                 # new work starts only then, e.g. "22-7", in this machine's time. "" = day and night.
                                                   # What has begun finishes, and the gate goes on with what is ready
-AUTOTEAM_COOLDOWN_SECONDS="18000"                 # how long to sleep once your plan's usage limit is reached
+AUTOTEAM_COOLDOWN_SECONDS="18000"                 # how long to sleep once your plan's usage limit is reached, when the message does not say until when
 
 # ── The checks. Shell commands, run in a fresh worktree of the pull request merged with the base branch. ──
 AUTOTEAM_PREPARE_CMD=""                           # what a fresh worktree lacks, e.g. npm ci. "" if nothing
