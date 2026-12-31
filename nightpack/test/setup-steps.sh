@@ -21,7 +21,8 @@ edit() { python3 -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); 
 fresh() { git init -q -b main "$tmp/$1" 2>/dev/null; cd "$tmp/$1" || exit 1; echo x > app.py; git add .; git commit -qm base; }
 
 doors() {
-fresh r; git init -q --bare "$tmp/r.git"; git remote add origin "$tmp/r.git"; git push -q origin main; no "nothing has begun" 'no installation has begun' next
+fresh r; git init -q --bare "$tmp/r.git"; git remote add origin "$tmp/r.git"; git push -q origin main; git remote set-head origin main
+git commit -q --allow-empty -m ahead; git push -q origin main; git reset -q --hard HEAD^; no "a checkout older than GitHub" 'lacks 1 commits' begin; git merge -q --ff-only origin/main; no "nothing has begun" 'no installation has begun' next
 s begin; ok "it begins, and git sees nothing"        "$? $(git status --porcelain | wc -l | tr -d ' ')" "0 0"
 s next; ok "first the person, alone"                 "$(grep -c '^[a-z]' "$tmp/out") $(said '^intent')" "1 1"
 no "no step on an empty file" 'intent.json' done intent
@@ -61,21 +62,23 @@ edit attack 'd["holes"][0]["answer"] = "later"'; no "a hole left open" 'still op
 to attack; no "no agent approves" 'only the owner' done approval; no "maybe is not yes" 'only a yes' approve maybe later; to approval; edit plan 'd["cost"] = "more"'; s status; ok "the plan moves after the yes: no yes any more" "$(grep -c 'to do again' "$tmp/out") $(said 'approval .*to do again')" "3 1"
 printf 'AUTOTEAM_AUTOMERGE="0"\n' > .team/autoteam.config.sh; git add .; git commit -qm setup; git push -q origin main; to build; echo 'AUTOTEAM_AUTOMERGE="1"' > .team/autoteam.config.sh; git commit -qam merging; edit build "d['commit'] = '$(git rev-parse HEAD)'; d['config'] = '$(sha256sum .team/autoteam.config.sh | cut -d' ' -f1)'"; no "the config merges more than the plan" "was planned" done build
 git reset -q --hard origin/main; to build; printf 'AUTOTEAM_AUTOMERGE="0"\nAUTOTEAM_VALIDATE_CMD="make lint"\n' > .team/autoteam.config.sh; git commit -qam lint; edit build "d['commit'] = '$(git rev-parse HEAD)'; d['config'] = '$(sha256sum .team/autoteam.config.sh | cut -d' ' -f1)'"; no "the gate runs something else than what was proven" "was proven" done build
-git reset -q --hard origin/main; to build; echo x > left.txt; touch "$B/build.json"; no "something not committed" 'not the last one' done build; rm left.txt; to verify; edit verify 'd["promises"][0]["result"] = "it should"'; no "a promise that should hold" 'does not hold' done verify
+git reset -q --hard origin/main; to build; echo x > left.txt; touch "$B/build.json"; no "something not committed" 'not the last one' done build; rm left.txt; to build; git rm -q app.py; git commit -qm "too much"; edit build "d['commit'] = '$(git rev-parse HEAD)'"; no "the setup takes a file away and does not say so" 'also changes app.py' done build; git reset -q --hard origin/main; to verify; edit verify 'd["promises"][0]["result"] = "it should"'; no "a promise that should hold" 'does not hold' done verify
 edit verify 'd["promises"] = []'; no "a promise nobody tried" 'promises: at least 1' done verify; no "not finished: not ready" 'verify' ready
 to verify; : > "$B/verify/pause.txt"; s next; ok "a proof that is emptied afterwards" "$(said '^verify')" 1; touch "$B/verify.json"; no "is no proof" 'with the output' done verify
 to verify; s ready; ok "all of it: ready, and how far" "$? $(cat "$tmp/out")" "0 ready: merging=0 loop=on mode=fast"
 again() { cp "$B/proof.json" "$B/again.json"; edit again "d['at'] += 10 ** 9; d['commit'] = '$(git rev-parse HEAD)'; $1"; }
 echo y > app.py; git commit -qam "the product goes on"; git push -q origin main; no "the repo moved: tried again first" 'moved since the proof (app.py)' ready
 again pass; s ready; ok "tried again: ready, with the same yes"       "$?" 0
+again 'd["probes"][0]["noticed"] = False; d["probes"].append(dict(d["probes"][0], file="b.py", noticed=True))'; no "tried again, and it sees less" 'less than what the owner' ready
+again 'd["settings"] = {"AUTOTEAM_VALIDATE_CMD": "other"}'; no "tried again with other commands" 'other settings' ready
 again 'd["verdict"] = "not proven"; d["why"] = ["red"]'; no "tried again, and it fails" 'not proven any more: red' ready; again pass
 edit again 'd["at"] -= 8 * 86400 * 10 ** 9'; edit proof 'pass'; mv "$B/again.json" "$tmp/a"; python3 - "$B/run.json" <<'P'
 import json, os, sys, hashlib
 d = os.path.dirname(sys.argv[1]); p = json.load(open(d + "/proof.json")); p["at"] -= 8 * 86400 * 10 ** 9; json.dump(p, open(d + "/proof.json", "w"))
 P
 touch "$B/proof.json"; s done proof; no "a new date on an old proof changes nothing" 'not finished' ready; rm -f "$B/again.json"
-git revert --no-edit HEAD > /dev/null; git push -q origin main; to verify
-echo '# mine' >> .team/autoteam.config.sh; git commit -qam mine; git push -q origin main; no "the setup was edited on its way" 'as it is now' ready; git revert --no-edit HEAD > /dev/null; git push -q origin main; to verify
+git reset -q --hard HEAD^; git push -qf origin main; to verify
+echo '# mine' >> .team/autoteam.config.sh; git commit -qam mine; git push -q origin main; no "the setup was edited on its way" 'as it is now' ready; git reset -q --hard HEAD^; git push -qf origin main; to verify
 echo '# mine' >> .team/autoteam.config.sh; no "the config was edited since" 'as it is now' ready
 git reset -q --hard origin/main; to verify; for _ in 1 2 3 4; do s back verify "they disagree"; to verify; done; s next; s back verify "still"; s next; ok "sent back for ever: a person" "$? $(said 'ask the owner')" "3 1"
 to intent; echo '{"claims": 3, "probes": 4}' > "$B/survey-code.json"; no "a file that holds something else" 'claims' done survey-code
@@ -120,6 +123,9 @@ make env '[ "$RATE" = 5 ] && bash t.sh'; edit findings 'd["prepare_cmd"] = "expo
 make hooks 'bash t.sh'; edit findings 'd["prepare_cmd"] = "git config core.hooksPath evil; git tag evil"'; prove; ok "what the setup does to git stays in the copy" "$? $(git config core.hooksPath) $(git tag | wc -l | tr -d ' ')" "0  0"
 make full 'bash t.sh'; edit findings 'd["validate_full_cmd"] = "true"'; prove; ok "the checks for risky changes, weaker than the others" "$? $(said 'let it through (earlier-full.log)')" "1 1"
 make strict 'bash t.sh'; edit findings 'd["prepare_cmd"] = "mkdir -p sub; cd sub; set -e; cd .."'; prove; ok "a setup that stops at the first failure" "$?" 0
+make failing 'bash t.sh'; edit findings 'd["prepare_cmd"] = "set -e; grep -q [+] add.sh; true"'; prove; ok "a setup that fails with the break is not a test that sees it" "$? $(said 'not set up')" "1 1"
+make light 'bash t.sh'; edit findings 'd["validate_light_cmd"] = "true"'; prove; ok "light checks that check nothing" "$? $(said 'check nothing')" "1 1"
+make shared 'bash t.sh'; cp add.sh "$tmp/store"; edit findings "d['prepare_cmd'] = 'ln -f $tmp/store add.sh'"; prove; ok "a file shared with the owner is not written into" "$(cmp add.sh "$tmp/store" && echo same)" "same"
 make crash 'bash t.sh'; probes '[{"file": "half.sh", "find": "$1 / 2", "replace": "$1 / 3", "cmd": "grep -q 2 half.sh || kill -SEGV $$"}]'; prove; ok "a test that crashes notices nothing" "$? $(said 'the test crashes')" "1 1"
 make moved 'bash t.sh'; echo keep > "$tmp/theirs"; edit findings "d['prepare_cmd'] = 'rm add.sh; ln -s $tmp/theirs add.sh'"; prove; ok "a link put where the file was is not followed" "$(cat "$tmp/theirs")" keep
 make again 'bash t.sh'; prove; prove --again; ok "--again leaves the first proof alone" "$? $(ls $B/again.json $B/proof.json | wc -l | tr -d ' ')" "0 2"

@@ -23,7 +23,7 @@ mine() {  # job [-v | -q], crontab on stdin
 	J1="$TEAM/$1" J2="$(printf %q "$TEAM/$1")" HOW="${2:-}" awk '
 		function starts(c, p, e) { if (substr(c, 1, length(p)) != p) return 0; e = substr(c, length(p) + 1, 1); return e == "" || index(" \t>;\"\047", e) }
 		{ c = $0; m = 0
-		  if (sub(/^[ \t]*(@[a-z]+|[^ \t#=]+[ \t]+[^ \t]+[ \t]+[^ \t]+[ \t]+[^ \t]+[ \t]+[^ \t]+)[ \t]+/, "", c)) {
+		  if (sub(/^[ \t]*(@[a-z]+|[^ \t#=@]+[ \t]+[^ \t]+[ \t]+[^ \t]+[ \t]+[^ \t]+[ \t]+[^ \t]+)[ \t]+/, "", c)) {
 			while (sub(/^[A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+/, "", c)) ; sub(/^((\/usr)?\/bin\/)?(ba)?sh[ \t]+/, "", c); sub(/^["\047]/, "", c)
 			m = starts(c, ENVIRON["J1"]) || starts(c, ENVIRON["J2"]) }
 		  if (m) found = 1; if (ENVIRON["HOW"] == "-v" ? !m : ENVIRON["HOW"] == "" && m) print }

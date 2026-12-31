@@ -18,6 +18,7 @@ Exit: 0 = done · 1 = refused, it says why · 2 = usage · 3 = nothing can start
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -254,7 +255,7 @@ class Setup:
         if data["verdict"] == "proven":
             if lacks or not any(p["noticed"] for p in data["probes"]):
                 raise Refused("it says proven, and was not tried: %s" % (", ".join(sorted(lacks)) or "a broken line that a test notices"))
-            if data["why"] or data["earlier"] is not True or any(code[n] != 0 for n in code if n in ("reviewer", "repaired") or n.startswith("base-")) or not code["earlier"] or len({run["log"] for run in runs}) != len(runs):
+            if data["why"] or data["earlier"] is not True or any(code[n] != 0 for n in code if n in ("reviewer", "probes") or n.startswith(("base-", "repaired"))) or not code["earlier"] or len({run["log"] for run in runs}) != len(runs):
                 raise Refused("it says proven, and its own runs say otherwise: run prove.py again")
         return [run["log"] for run in runs]
 
@@ -317,6 +318,13 @@ class Setup:
         rows(data, "written", "path", "why")
         if self.git("rev-parse", "HEAD", tree=tree) != data.get("commit") or self.git("status", "--porcelain", tree=tree):
             raise Refused("commit: the one commit of the setup. It is not the last one in %s, or something there is not committed" % tree + ": " + self.git("status", "--porcelain", tree=tree)[:200])
+        # What the setup changes is not looked at again when the repo moves: so it changes nothing that it does not name.
+        listed = {row["path"] for row in data["written"]} | {install.LOCK}
+        if os.path.exists(os.path.join(tree, install.LOCK)):
+            listed |= set(json.loads(install.read(os.path.join(tree, install.LOCK))).get("files", {}))
+        extra = sorted(set(filter(None, self.git("diff", "--name-only", "--no-renames", "HEAD^", "HEAD", tree=tree).split("\n"))) - listed)
+        if extra:
+            raise Refused("written: the commit of the setup also changes %s. Name it with its reason, or take it out" % ", ".join(extra[:5]))
         self.same(tree, data)
 
     def git(self, *args, tree=None):
@@ -359,11 +367,22 @@ class Setup:
             with open(ignore, "w", encoding="utf-8") as fh:
                 fh.write("*\n")
         if not self.load(must=False):
+            self.fresh()
             self.state = {"done": {}, "back": [], "at": now()}
             self.save()
             print("begun")
         else:
             print("continued: %d of %d steps hold" % (sum(self.holds(n) for n in NEEDS), len(STEPS)))
+
+    def fresh(self):
+        """The readers describe the files that are here, and the proof tries what is on GitHub. It must be the same thing."""
+        self.git("fetch", "-q", "origin")
+        out = subprocess.run(["git", "-C", self.repo, "rev-parse", "-q", "--verify", "origin/HEAD^{commit}"], capture_output=True, text=True)
+        if out.returncode:
+            raise Refused("which branch is the main one on GitHub? git remote set-head origin --auto, then again")
+        behind = self.git("rev-list", "--count", "HEAD..origin/HEAD")
+        if behind != "0":
+            raise Refused("this checkout lacks %s commits of the main branch on GitHub: update it, or start from a new worktree of origin/HEAD" % behind)
 
     def next(self):
         tired = [n for n in NEEDS if sum(b["step"] == n for b in self.state["back"]) > BACK and not self.holds(n)]
@@ -446,6 +465,13 @@ class Setup:
                 self.check_proof(again)
                 if again["verdict"] != "proven":
                     raise Refused("tried again, it is not proven any more: %s" % "; ".join(again["why"]))
+                if again.get("settings") != proof["settings"]:
+                    raise Refused("tried again with other settings than the plan's: steps.py back proof")
+                times = lambda p: sum(re.fullmatch(r"base-\d+", r["name"]) is not None for r in p["runs"])
+                seen = {(p["file"], p["find"]) for p in again["probes"] if p["noticed"]}
+                lost = [p["file"] for p in proof["probes"] if p["noticed"] and (p["file"], p["find"]) not in seen]
+                if lost or times(again) < times(proof):
+                    raise Refused("tried again, it shows less than what the owner said yes to (%s): steps.py back proof" % (", ".join(lost) or "fewer runs"))
                 proof = again
         renew = "try it again, the plan and the yes stay: prove.py %s --again" % self.repo
         if now() - proof["at"] > OLD * 10 ** 9:

@@ -20,7 +20,7 @@ def proof():
     runs = []
     for n in ("reviewer", "base-1", "base-2", "probes", "earlier", "repaired"):
         log = os.path.join(B, n + ".log"); open(log, "w").write(n); runs.append({"name": n, "log": n + ".log", "log_sha": sha(log), "exit": int(n == "earlier")})
-    return {"made_by": "prove.py", "verdict": "proven", "why": [], "notes": [], "probes": [{"file": "app.py", "noticed": True}], "findings": sha(at("findings")), "tests": sha(at("survey-tests")),
+    return {"made_by": "prove.py", "verdict": "proven", "why": [], "notes": [], "probes": [{"find": "x", "file": "app.py", "noticed": True}], "findings": sha(at("findings")), "tests": sha(at("survey-tests")),
         "at": time.time_ns(), "earlier": True, "commit": git("rev-parse", "-q", "--verify", "HEAD^") or git("rev-parse", "HEAD"), "base": "origin/" + git("branch", "--show-current"), "settings": {k: used.get(k, "") for k in ("AUTOTEAM_VALIDATE_CMD", "AUTOTEAM_VALIDATOR_CMD", "AUTOTEAM_PATH_PREPEND")},
         "runs": runs}
 def picture():
@@ -39,6 +39,7 @@ steps = [("intent", lambda: {"goal": "g", "never": [], "mode": "fast", "ceiling"
         "promises": [{"id": m, "what": "x", "tried_by": "x"} for m in MUST], "settings": "x", "tolerances": "x", "where": "x", "cost": "x", "changes": "x", "stop": "x", "undo": "x"}),
     ("attack", lambda: {"by": "m", "read": "x", "plan": sha(at("plan")), "holes": []}), ("approval", None),
     ("build", lambda: {"tree": repo, "commit": git("rev-parse", "HEAD"), "config": sha(os.path.join(repo, ".team/autoteam.config.sh")), "written": [{"path": ".team/autoteam.config.sh", "why": "x"}]}), ("verify", verify)]
+git("remote", "set-head", "origin", git("branch", "--show-current"))
 run("begin")
 for name, make in steps:
     if make: write(name, make()); run("done", name)

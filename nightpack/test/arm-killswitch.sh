@@ -46,6 +46,7 @@ arm; ok "nobody tried it: refused"                        "$? $(grep -c 'nothing
 python3 "$KIT/test/lib/ready.py" . > "$tmp/out" 2>&1 || ok "ready.py" 1 0
 printf '#0 * * * * %q\n#*/15 * * * * %q >> x\n' "$PWD/.team/run_orchestrator.sh" "$PWD/.team/run_sentinel.sh" > "$tmp/cron"; mv .team/.bootstrap "$tmp/kept"; arm; ok "a line commented out is not a loop that runs" "$? $(grep -c 'nothing shows' "$tmp/out")" "1 1"
 printf '0 3 * * * /usr/bin/tar czf /b.tgz %q\n' "$PWD/.team/run_orchestrator.sh" > "$tmp/cron"; arm; ok "nor is a command that names it" "$?" 1; arm --disarm; ok "and it is not taken away" "$(n backup) $(n tar)" "0 1"
+printf '@daily /usr/bin/tar -czf /b.tgz -- %q\n' "$PWD/.team/run_orchestrator.sh" > "$tmp/cron"; arm; ok "nor with its schedule in one word" "$?" 1; arm --disarm; ok "which stays too" "$(n tar)" 1
 printf '0 * * * * bash "%s"\n' "$PWD/.team/run_orchestrator.sh" > "$tmp/cron"; arm --print; ok "one that ends at its name is" "$? $(grep -c 'gate_runner.sh >>' "$tmp/out")" "0 1"; rm "$tmp/cron"; mv "$tmp/kept" .team/.bootstrap
 arm --print; ok "--print passes"                          "$?" 0
 ok "and changes nothing"                                  "$(ls "$tmp/cron" "$tmp/labels" 2>/dev/null | wc -l | tr -d ' ')" 0

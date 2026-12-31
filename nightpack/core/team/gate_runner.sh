@@ -520,8 +520,9 @@ checks() {  # directory, command, stage name -> its exit code
 	local rc t1; echo "=== $1: $2" >> "$LOG"; t1="$(now)"
 	# The project's tests have no use for these tokens. (They still run as your user.)
 	# Nothing of ours may run between the two commands, not even a clock: the second can see what the first left behind.
+	# Not "&&": bash would then ignore a "set -e" of the first, and test after an install that failed. A "case" leaves PIPESTATUS as it is.
 	( cd "$1" && env -u GH_TOKEN -u GITHUB_TOKEN -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u CLAUDECODE \
-		timeout -k 60 "${AUTOTEAM_GATE_TIMEOUT:-3600}" bash -c "$(printf '{ %s\n} && { %s\n}' "${AUTOTEAM_PREPARE_CMD:-:}" "$2")" ) >>"$LOG" 2>&1 </dev/null 8>&-; rc=$?
+		timeout -k 60 "${AUTOTEAM_GATE_TIMEOUT:-3600}" bash -c "$(printf '{ %s\n}\ncase $? in 0) ;; *) exit $? ;; esac\n{ %s\n}' "${AUTOTEAM_PREPARE_CMD:-:}" "$2")" ) >>"$LOG" 2>&1 </dev/null 8>&-; rc=$?
 	timed "$3" "$t1" "$rc"
 	return "$rc"
 }

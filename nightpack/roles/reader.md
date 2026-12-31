@@ -15,7 +15,9 @@ Answer every question you were given, several claims per question if needed. Sev
 Look at each line you name once more before you hand over: a wrong line number is a wrong source. Your scripts and notes go in the drafts
 folder you were given: the other readers work at the same time.
 
-- The checkout is older than GitHub (`git fetch`, then compare): say it first, it may change everything. Describe what is on GitHub, as `run`.
+- What is on GitHub (issues, pull requests, settings) is `run`, with the `gh` command as its source.
+- `probes`: try each one in a copy of your own before you name it: its test passes, then fails once the line is broken. Never link a folder of
+  the owner's checkout (`node_modules`) into your copy: a test may write through the link. Install there, or say that you could not try it.
 - A file says what another machine does: that the file says so is `read`; whether that machine still does it is `unknown`. Two claims.
 - A script outside the repo that cron or a service of this machine runs here: you may open it. That is not a private note. Its status is `run`.
 

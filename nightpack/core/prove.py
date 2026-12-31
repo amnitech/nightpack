@@ -51,6 +51,14 @@ def write(path, content, mode="w"):
         fh.write(content)
 
 
+def replace(path, content):
+    """A new file in the place of the old one. The old one may be shared with a file of the owner: a hard link, a package store."""
+    fresh = path + ".nightpack-new"
+    write(fresh, content, "x")
+    shutil.copymode(path, fresh)
+    os.replace(fresh, path)
+
+
 def inside(tree, path):
     """A real file of this copy, reached without leaving it."""
     return os.path.isfile(path) and not os.path.islink(path) and os.path.realpath(path).startswith(os.path.realpath(tree) + os.sep)
@@ -140,7 +148,8 @@ class Prover:
         self.ready = os.path.join(self.work, "ready")
         if os.path.exists(self.ready):
             os.remove(self.ready)
-        return "{ %s\n} && : > %s && { %s\n}" % (self.prepare, shlex.quote(self.ready), command)
+        # Not "&&": bash would then ignore a "set -e" of the preparation, and go on after an install that failed.
+        return "{ %s\n}\nnp=$?; [ $np = 0 ] || exit $np; : > %s\n{ %s\n}" % (self.prepare, shlex.quote(self.ready), command)
 
     def failed(self, code):
         """The checks said no. A setup that failed, a crash, a missing tool or a timeout says nothing."""
@@ -150,7 +159,7 @@ class Prover:
         command = self.settings["AUTOTEAM_VALIDATOR_CMD"] or "codex exec -s read-only"
         code, said = self.run("reviewer", command + " " + shlex.quote("Do not run anything. End with exactly one line: 'VERDICT: PASS'."),
                               self.repo, 300, "diff --git a/x b/x\n+ok\n", apart=True)
-        lines = [line.strip(" \t\r\f\v") for line in said.split("\n") if line.strip()]   # as codex_review.sh reads it: the last line, of its answer only
+        lines = [line.strip(" \t\r\f\v") for line in said.split("\n") if line.strip(" \t")]   # as codex_review.sh reads it: the last line, of its answer only
         if code or not lines or lines[-1] != "VERDICT: PASS":
             self.why.append("the external reviewer does not answer from cron (reviewer.log)")
 
@@ -175,7 +184,9 @@ class Prover:
         elif codes != {0}:
             self.why.append("the checks fail on %s as it is: %s" % (self.base, "; ".join(sorted(seen[0][1])[:5]) or "see base-1.log"))
         for name, command in self.others() if codes == {0} else ():
-            if self.run("base-" + name, self.after(command), self.tree("base-" + name))[0]:
+            if command.strip() in ("true", ":", "exit 0") or command.strip().startswith("echo "):
+                self.why.append("the %s checks check nothing: %s" % (name, command))
+            elif self.run("base-" + name, self.after(command), self.tree("base-" + name))[0]:
                 self.why.append("the %s checks fail on %s as it is (base-%s.log)" % (name, self.base, name))
         if self.settings["AUTOTEAM_NIGHTLY_CMD"]:
             self.notes.append("the command of the night was not tried here: its first run says whether it passes")
@@ -209,7 +220,9 @@ class Prover:
             script += ["echo '== %d, as it is'" % n, one + "ok", "%s && {" % swap("wrong"), "echo '== %d, broken'" % n, one + "broken", "}", swap("right")]
         code = self.run("probes", self.after("\n".join(script)), tree)[0] if len(script) > 1 else 0
         if code == LATE:
-            self.notes.append("the broken lines were not all tried: it took more than %d seconds" % self.limit)
+            self.why.append("the broken lines were not all tried: it took more than %d seconds (probes.log)" % self.limit)
+        elif code:
+            self.why.append("the broken lines could not be tried: the setup fails, or the tests break the copy (probes.log)")
         for n, result in enumerate(results, 1):
             if "why" in result:
                 continue
@@ -234,13 +247,13 @@ class Prover:
             tree = self.tree(name)
             path = os.path.join(tree, probe["file"])
             right = raw(path)
-            write(path, right.replace(probe["find"], probe["replace"]))
+            replace(path, right.replace(probe["find"], probe["replace"]))
             self.commit_in(tree, "a break", probe["file"])
             note = "nightpack-proof-%d.txt" % os.getpid()
             write(os.path.join(tree, note), "harmless\n", "x")
             self.commit_in(tree, "harmless", note)
             if repaired:
-                write(path, right)
+                replace(path, right)
                 self.commit_in(tree, "repaired", probe["file"])
             return tree
         tree, seen = branch("earlier", False), True
@@ -250,10 +263,11 @@ class Prover:
                 seen = False
                 self.why.append(("%s is broken in an earlier commit of the branch, its own test sees it, and the checks let it through (earlier%s.log)" if code == 0
                                  else "%s is broken in an earlier commit, and the checks could not say so: they crash, do not finish or are not set up (earlier%s.log)") % (probe["file"], name))
-        code, _ = self.run("repaired", self.after(self.validate), branch("repaired", True))
-        if code:
-            self.why.append("the checks fail on a harmless branch (repaired.log)")
-        return seen and not code
+        for name, command in [("", self.validate)] + [("-full", c) for n, c in self.others() if n == "full"]:
+            if self.run("repaired" + name, self.after(command), branch("repaired" + name, True))[0]:
+                seen = False
+                self.why.append("the checks fail on a harmless branch (repaired%s.log)" % name)
+        return seen
 
     def commit_in(self, tree, message, path):
         me = ("-c", "user.name=nightpack", "-c", "user.email=nightpack@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
@@ -300,7 +314,7 @@ def main(args):
         if not inside(args[2], path):
             print("%s is not a file of this copy any more: left alone" % path)
             return 1
-        write(path, raw(args[1]))
+        replace(path, raw(args[1]))
         return 0
     times, again = 2, args[1:] == ["--again"]
     if len(args) == 3 and args[1] == "--times" and args[2].isdigit() and 2 <= int(args[2]) <= 9:
@@ -313,6 +327,9 @@ def main(args):
         print("not a git repository: %s" % args[0], file=sys.stderr)
         return 2
     try:
+        if again:   # as thorough as the first time
+            first = json.loads(raw(os.path.join(steps.Setup(top.stdout.strip()).dir, "proof.json")))
+            times = max(2, sum(re.fullmatch(r"base-\d+", r["name"]) is not None for r in first["runs"]))
         return Prover(top.stdout.strip(), times, again).prove()
     except (steps.Refused, OSError, ValueError) as problem:
         print("COULD NOT TRY: %s" % problem, file=sys.stderr)
