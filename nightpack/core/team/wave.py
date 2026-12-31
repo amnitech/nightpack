@@ -392,6 +392,10 @@ class Campaign:
 
     def advance(self, tip, accepted=False, left=()):
         seen = self.state["review"] if not left else dict(commit=tip, answers=self.state["read"])
+        for n in self.state["corrections"] if left else ():   # a person's now: without this the loop takes it again when the campaign is over
+            issue = self.issue(n)
+            if issue["state"] == "OPEN" and not self.held(issue["labels"]):
+                run("gh", "issue", "edit", str(n), "--add-label", self.cfg["HUMAN_LABEL"] or "human-required")
         self.state["done"].append(dict(
             id=self.wave["id"], baseline=self.state["baseline"], end=tip, at=int(time.time()), accepted=accepted, left=list(left),
             corrections=self.state["corrections"], merged=self.state["merged"], answers=(seen.get("answers") or []) if seen.get("commit") == tip else []))
@@ -587,7 +591,7 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
             met = sum(a["answer"] == "MET" for a in wave["answers"])
             lines.append("  wave %s done%s: %d of %d criteria met" % (wave["id"], ", accepted by you" if wave["accepted"] else ", left open for you" if wave.get("left") else "", met, len(wave["answers"])))
             lines += ["    waits for you: " + why for why in wave.get("left") or []]
-            lines += ["    not met: " + a["text"] for a in wave["answers"] if a["answer"] == "NOT MET"]
+            lines += ["    not met: %s (%s)" % (a["text"], a["reason"]) for a in wave["answers"] if a["answer"] == "NOT MET"]
             lines += ["    could not tell: " + a["text"] for a in wave["answers"] if a["answer"] == "CANNOT TELL"]
         return "\n".join(lines)
 

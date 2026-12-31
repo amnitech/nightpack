@@ -207,7 +207,8 @@ free() { for i in 1 2 3 4; do state ".issues[\"$i\"].state = \"OPEN\""; done; w 
 again() { free "$1"; lands "$2" "Closes #1, closes #2"; lands "$3" "Closes #3"; night green; notmet; fix="$(next | grep -oE '#[0-9]+$' | tr -d '#')"; }
 again '.waves[1].batches[0].depends_on = []' 81 82; opened 83 "Closes #$fix" '["human-required"]'
 ok "a correction waits for a person: the next wave starts" "$(next) $(is)" "batch 1: #4 working 1 0"
-w status; ok "it stays listed, not met"      "$(grep -c "waits for you: #83" "$tmp/out") $(grep -c 'not met: thing 2 works' "$tmp/out") $(grep -c 'left open for you: 3 of 4' "$tmp/out")" "1 1 1"
+ok "the loop does not take it back later"    "$(jq -r --arg n "$fix" '.issues[$n].labels | index("human-required") != null' "$GH_STATE")" true
+w status; ok "it stays listed, not met"      "$(grep -c "waits for you: #83" "$tmp/out") $(grep -c 'not met: thing 2 works (.*seen' "$tmp/out") $(grep -c 'left open for you: 3 of 4' "$tmp/out")" "1 1 1"
 again '.waves[1].batches[0].depends_on = []' 84 85; lands 86 "Closes #$fix"; night green; fix="$(next | grep -oE '#[0-9]+$' | tr -d '#')"; lands 87 "Closes #$fix"
 ok "two corrections were not enough: tested first" "$(next) $(is)" " testing 0 2"; night green
 ok "then left open too"                      "$(next) $(is) $(jq -r '.done[0].left[0]' .team/journal/campaign/state.json)" "batch 1: #4 working 1 0 2 corrections were not enough"
