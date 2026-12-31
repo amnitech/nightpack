@@ -299,7 +299,8 @@ class Setup:
             n = str(data["parts"].index(part) + 1)
             broken = ["part-%s-%d" % (n, i) for i in range(1, len(mine) + 1)]
             if data["verdict"] != "proven" or code.get("base-3") != 0 or not mine or not all(p["noticed"] for p in mine) \
-                    or not all(0 < (code.get(b) or 0) < 124 and code.get(b + "-repaired") == 0 for b in broken):
+                    or not all(0 < (code.get(b) or 0) < 124 and code.get(b + "-repaired") == 0 for b in broken) \
+                    or not all((code[r] == 0) if r.endswith("-repaired") else 0 < (code[r] or 0) < 124 for r in code if r.startswith("part-%s-" % n)):
                 raise Refused("it says that %s is proven, and its own runs say otherwise: run prove.py again" % part["name"])
         beside = [run["log"] for run in runs]
         if data.get("known_red"):
@@ -364,6 +365,8 @@ class Setup:
         if data["merging"] != "0":
             if intent["mode"] != "thorough" or not self.rights(proof):
                 raise Refused("merging alone is earned by a part of the product, in a thorough setup, when the checks stop a break there. None did: merging must be 0")
+            if not proof["settings"].get("AUTOTEAM_NIGHTLY_CMD"):
+                raise Refused("merging alone needs a night run, which also tries one break each night: nightly_cmd in findings.json. The same command as the checks will do")
             if data["merging"] == "all" and not (proof["settings"].get("AUTOTEAM_NIGHTLY_CMD") and self.settings_of_findings().get("morning")):
                 raise Refused("merging all needs the tests of the night and the morning page: nightly_cmd and morning in findings.json")
             for part in proof["parts"]:

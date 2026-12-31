@@ -97,7 +97,8 @@ edit plan 'd["merging"] = "1"'; no "nothing merges alone without a proven part" 
 for l in part-1-1 part-1-1-repaired base-3; do echo $l > "$B/$l.log"; done
 edit proof "import hashlib; d['probes'] = [dict(d['probes'][0], find='x', replace='y', noticed=True)]; d['parts'] = [{'name': 'the app', 'paths': ['app.py', 't/*'], 'files': 1, 'proven': True, 'why': ''}, {'name': 'the shop', 'paths': ['shop/*'], 'files': 3, 'proven': False, 'why': 'nothing broken'}]; d['runs'] += [{'name': l, 'log': l + '.log', 'log_sha': hashlib.sha256(open('$B/' + l + '.log', 'rb').read()).hexdigest(), 'exit': 0} for l in ('base-3', 'part-1-1-repaired', 'part-1-1')]"
 no "a part that let its break through" 'its own runs say otherwise' done proof; edit proof 'd["runs"][-1]["exit"] = 1'; s done proof; ok "one that stopped it" "$?" 0
-touch "$B/plan.json"; no "the plan says what still waits" 'waits: the shop is missing' done plan
+touch "$B/plan.json"; no "merging needs a night" 'needs a night run' done plan; edit proof 'd["settings"]["AUTOTEAM_NIGHTLY_CMD"] = "true"'; s done proof; touch "$B/plan.json"
+no "the plan says what still waits" 'waits: the shop is missing' done plan
 edit plan 'd["merging"] = "all"; d["waits"] = [{"what": "the shop: nothing was broken there"}]'; no "all needs a night" 'further than what the owner' done plan
 edit plan 'd["merging"] = "1"'; s done plan; ok "then that part merges alone" "$?" 0
 PYTHONPATH="$KIT/core" python3 -c 'import steps; s = steps.Setup("."); s.load(); print(s.merges())' > "$tmp/out"; ok "and no other" "$(cat "$tmp/out")" "{'AUTOTEAM_AUTOMERGE': '1', 'AUTOTEAM_MERGE_PATHS': 'app.py t/*'}"

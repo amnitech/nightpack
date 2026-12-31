@@ -33,7 +33,7 @@ Read `intent.json`, `picture.json`, `proof.json`. Decide what Nightpack may do h
   `validate_cmd` (its first lines say how), and prove again. The proof makes the list, `known_red` in the plan says what these tests are and
   what accepting them hides, and the owner says yes to that too. Any other failure still stops a change.
 - `merging`: `"0"` after a fast setup. After a thorough one, at most the owner's ceiling, and only the proven `parts` of `proof.json` merge alone:
-  each part that is not proven goes in `waits`, by its name, with what would prove it.
+  each part that is not proven goes in `waits`, by its name, with what would prove it. It needs a `nightly_cmd` (the command of the checks will do): each night one proven break is tried again.
 - `settings`: what the config decides besides (`nightly_cmd`, `morning`, `light_paths`, `holdout`, `required_checks`, `k`), and why. They are
   already in `findings.json`, proven as they are: another value means `steps.py back picture`, and a new proof. `tolerances`: what may differ later without asking again.
 - **Rules**: `blocked` (a hook refuses), `checked` (the gate refuses), `told` (written, for judgement). What the owner said must never

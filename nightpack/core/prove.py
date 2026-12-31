@@ -87,6 +87,12 @@ def failures(output):
     return found
 
 
+def overlap(a, b):
+    """Could one file, there today or not, match both patterns? Only the ends are compared: when in doubt, yes."""
+    (a, x), (b, y) = [(re.split(r"[*?\[]", p)[0], re.split(r"[*?\]]", p)[-1]) if re.search(r"[*?\[]", p) else (p, p) for p in (a, b)]
+    return (a.startswith(b) or b.startswith(a)) and (x.endswith(y) or y.endswith(x))
+
+
 class Prover:
     def __init__(self, repo, times, again, first=False):
         self.repo, self.times, self.again, self.first = repo, times, again, first
@@ -349,7 +355,7 @@ class Prover:
             here, why = [p for p in probes if p["file"] in files], ""
             blind = [p for p in here if not p["noticed"]]
             # A right given by one part must not cover what another one does not prove.
-            shared = [q["name"] for q in parts if q is not part and (any(mine(q, f) for f in files) or any(mine(part, p) for p in q["paths"]) or any(mine(q, p) for p in part["paths"]))]
+            shared = [q["name"] for q in parts if q is not part and any(overlap(a, b) for a in part["paths"] for b in q["paths"])]
             if shared:
                 why = "it shares files with %s: a file belongs to one part" % ", ".join(shared)
             elif not here:
@@ -431,10 +437,10 @@ class Prover:
                     probes = self.probing()
                     noticed = [p for p in probes if p["noticed"]]
                     if noticed:
-                        for n, probe in enumerate(noticed[:3], 1):   # a part that the checks do not test says nothing about the others
+                        for n, probe in enumerate(noticed, 1):   # a part that the checks do not test says nothing about the others
                             before, runs, trees = len(self.why), len(self.runs), len(self.trees)
                             earlier = self.earlier(probe)
-                            if earlier or n == len(noticed[:3]):
+                            if earlier or n == len(noticed):
                                 break
                             self.notes += self.why[before:]
                             del self.why[before:]
