@@ -5,10 +5,13 @@ Usage: prove.py <repo> [--times <n>]     n: how often the same commit is tested.
        prove.py <repo> --again           the repo moved, or the proof is old: tried again on what is there today. The
                                          plan and the owner's yes stay (writes again.json)
 
+       prove.py <repo> --tests           the first tests of a repo that had none: they pass twice, and each line named in
+                                         build.json turns one red when it breaks (writes verify.json)
+
 It works in fresh copies of the base branch, each with a git of its own, removed at the end: what your project's own
 setup does to git (hooks, settings) stays in there. It gives them the few variables cron has, because that is where the
 gate will run. **It runs your project's own install and test commands as you, with your home folder, as you do.**
-It answers five questions:
+It answers these questions:
   - does the external reviewer answer from there?
   - do the checks pass on the base branch as it is?
   - do they say the same thing twice about the same commit?
@@ -75,10 +78,10 @@ def failures(output):
 
 
 class Prover:
-    def __init__(self, repo, times, again):
-        self.repo, self.times, self.again = repo, times, again
+    def __init__(self, repo, times, again, first=False):
+        self.repo, self.times, self.again, self.first = repo, times, again, first
         self.dir = os.path.join(repo, ".team", ".bootstrap")
-        self.logs = os.path.join(self.dir, "again" if again else "proof")
+        self.logs = os.path.join(self.dir, "again" if again else "tests" if first else "proof")
         os.makedirs(self.logs, exist_ok=True)
         self.findings, errors = install.load_findings(os.path.join(self.dir, "findings.json"))
         if errors:
@@ -100,6 +103,10 @@ class Prover:
         self.prepare, self.validate = self.settings["AUTOTEAM_PREPARE_CMD"] or ":", self.settings["AUTOTEAM_VALIDATE_CMD"]
         self.known = os.path.join(self.dir, "known-red.json")
         self.limit = int(self.settings["AUTOTEAM_GATE_TIMEOUT"])
+        if first:
+            self.build = json.loads(install.read(os.path.join(self.dir, "build.json")))
+            self.probes, self.validate, self.prepare = self.build["probes"], self.build["test_cmd"], self.build.get("prepare_cmd") or self.prepare
+            self.settings = dict.fromkeys(self.settings, "")   # nothing of the loop is tried here
 
     def git(self, *args, tree=None):
         out = subprocess.run(["git", "-C", tree or self.repo, *args], capture_output=True, text=True)
@@ -323,6 +330,23 @@ class Prover:
         if out.returncode:
             raise steps.Refused("git commit: %s" % out.stderr.strip())
 
+    def prove_tests(self):
+        self.commit, self.base, probes = self.build["commit"], "the branch of the tests", []
+        self.work = tempfile.mkdtemp(prefix="nightpack-proof-")
+        try:
+            if self.baselines():
+                probes = self.probing()
+                self.why += ["%s: %s" % (p["file"], p["why"]) for p in probes if not p["noticed"]]
+        finally:
+            for path in self.trees + [self.work]:
+                shutil.rmtree(path, ignore_errors=True)
+        proof = {"made_by": "prove.py", "at": time.time_ns(), "verdict": "not proven" if self.why else "proven", "why": self.why, "commit": self.commit,
+                 "build": steps.sha(os.path.join(self.dir, "build.json")), "probes": probes, "runs": self.runs}
+        with open(os.path.join(self.dir, "verify.json"), "w", encoding="utf-8") as fh:
+            json.dump(proof, fh, indent=1)
+        print("\n" + "\n- ".join([proof["verdict"]] + self.why))
+        return 1 if self.why else 0
+
     def prove(self):
         self.git("fetch", "-q", "origin", self.findings["repo"]["default_branch"])
         self.commit = self.git("rev-parse", self.base)
@@ -370,10 +394,10 @@ def main(args):
             return 1
         replace(path, raw(args[1]))
         return 0
-    times, again = 2, args[1:] == ["--again"]
+    times, again, tests = 2, args[1:] == ["--again"], args[1:] == ["--tests"]
     if len(args) == 3 and args[1] == "--times" and args[2].isdigit() and 2 <= int(args[2]) <= 9:
         times = int(args[2])
-    elif len(args) != 1 and not again:
+    elif len(args) != 1 and not again and not tests:
         print(__doc__, file=sys.stderr)
         return 2
     top = subprocess.run(["git", "-C", args[0], "rev-parse", "--show-toplevel"], capture_output=True, text=True)
@@ -384,8 +408,9 @@ def main(args):
         if again:   # as thorough as the first time
             first = json.loads(raw(os.path.join(steps.Setup(top.stdout.strip()).dir, "proof.json")))
             times = max(2, sum(re.fullmatch(r"base-\d+", r["name"]) is not None for r in first["runs"]))
-        return Prover(top.stdout.strip(), times, again).prove()
-    except (steps.Refused, OSError, ValueError) as problem:
+        prover = Prover(top.stdout.strip(), times, again, tests)
+        return prover.prove_tests() if tests else prover.prove()
+    except (steps.Refused, OSError, ValueError, KeyError) as problem:
         print("COULD NOT TRY: %s" % problem, file=sys.stderr)
         return 2
 

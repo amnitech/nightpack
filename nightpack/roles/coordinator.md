@@ -32,11 +32,15 @@ step: `steps.py <repo> back <that step> "<why>"`, never a repair on the side.
 The critic must be another model than the architect: `codex exec -s read-only`, or what the findings name as the validator. It can
 only read: it answers in text, and you write `attack.json` from that, word for word.
 
+The critic reads twice at most: send the plan back with everything it found, then once more. `steps.py next` then prints what is still open, and you show
+it to the owner in plain words, before the question.
+
 A file older than what it is made from is refused. When a step is done again, the ones after it are too: their agents read again.
 
 ## Showing the plan
 
 One page, in the owner's language, from `plan.json`: what it does alone, what waits, what it never touches, on their own
 issues; what is not covered, and what would cover it; where it runs and what it costs; what it changes in the repo; how to stop
-and undo it (`core/undo.sh`). Then what the critic found and what became of it. One question: do you approve? Their words go to
-`steps.py <repo> approve yes "<their words>"`. A silence, a "maybe" or a question is not a yes.
+and undo it (`core/undo.sh`). Then what the critic found and what became of it, and what is still open. One question: do you approve? Their words go to
+`steps.py <repo> approve yes "<their words>"`. When there are no tests yet, the plan is about tests only: say that this yes starts no loop, and
+that a second plan comes once they merged them. A silence, a "maybe" or a question is not a yes.

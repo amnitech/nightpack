@@ -1,7 +1,7 @@
 # findings.json, value by value
 
-**Goal:** `.team/.bootstrap/findings.json`, true, and confirmed by the person. Everything written later comes
-from it. It is the only file you write in this step, and git must not see it:
+**Goal:** `.team/.bootstrap/findings.json`, true. Everything written later comes from it. In a full setup the owner sees
+it through the plan; with the tools only, show it to them. It is the only file you write in this step, and git must not see it:
 
 ```bash
 mkdir -p .team/.bootstrap && echo '*' > .team/.bootstrap/.gitignore
@@ -70,7 +70,8 @@ what the team already trusts.
   a diff on stdin and a prompt as its last argument will do.
 - `path_prepend`: the folders of `claude`, `gh` and the reviewer, joined with `:`, if they are not in
   `/usr/bin` or `/bin`. Cron does not read their shell profile.
-- `model`: `opus` unless they prefer another. `k`: how many issues at once; 3, or fewer on a small machine.
+- `model`: `opus` unless they prefer another. `k`: how many issues at once; 3, or fewer on a small machine. `hours`: when
+  new work may start (`"22-7"`), if they want it only then.
 
 ## 6. Check it, then show it
 

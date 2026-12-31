@@ -27,6 +27,14 @@ if [ -e "$REPO/.team/PAUSE" ]; then
 	echo "$(ts) PAUSED: $(cat "$REPO/.team/PAUSE" 2>/dev/null)" >> "$LOG"; exit 0
 fi
 
+# Only at the hours the owner chose. An issue named by hand is started at any hour.
+if [ -n "${AUTOTEAM_HOURS:-}" ] && { [ -z "$FORCE_ISSUE" ] || [ "$ONLY" = 1 ]; }; then
+	if ! [[ "$AUTOTEAM_HOURS" =~ ^([01]?[0-9]|2[0-3])-([01]?[0-9]|2[0-4])$ ]]; then echo "$(ts) ERROR: AUTOTEAM_HOURS must look like 22-7, nothing started" >> "$LOG"; exit 1; fi
+	from=$((10#${BASH_REMATCH[1]})) to=$((10#${BASH_REMATCH[2]})) h=$((10#$(date +%H)))
+	if [ "$from" -lt "$to" ]; then [ "$h" -ge "$from" ] && [ "$h" -lt "$to" ]; else [ "$h" -ge "$from" ] || [ "$h" -lt "$to" ]; fi \
+		|| { echo "$(ts) SKIP: outside the hours $AUTOTEAM_HOURS" >> "$LOG"; exit 0; }
+fi
+
 # Adaptive cooldown — after a quota/credit hit we back off until the reset.
 if [ -e "$COOLDOWN" ]; then
 	until=$(cat "$COOLDOWN" 2>/dev/null || echo 0); now=$(date +%s)

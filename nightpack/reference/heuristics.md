@@ -26,7 +26,7 @@ test/lint/build jobs; those become the per-stack commands verbatim.
 
 | Marker file(s) | test | lint | typecheck | build |
 |---|---|---|---|---|
-| `package.json` | `npm test` if `scripts.test` set; else the configured runner (`vitest run` / `jest`) | `npm run lint` if `scripts.lint`; else `eslint .` if eslint configured | `tsc --noEmit` **iff** `tsconfig.json` present | `npm run build` if `scripts.build` |
+| `package.json` | `npm test` if `scripts.test` set and it runs something (not npm's own `echo … no test`); else the configured runner (`vitest run` / `jest`) | `npm run lint` if `scripts.lint`; else `eslint .` if eslint configured | `tsc --noEmit` **iff** `tsconfig.json` present | `npm run build` if `scripts.build` |
 | `pyproject.toml` / `setup.cfg` / `tox.ini` / `pytest.ini` | `pytest` (honour markers/paths in config; e.g. `-m 'not live'`) | `ruff check .` if `[tool.ruff]`/`ruff` dep; else `flake8` if configured | `mypy .` or `pyright` **iff** configured (`[tool.mypy]`/`mypyrc`/`pyrightconfig.json`) | usually none; `python -m build` only if it's a packaged lib |
 | `go.mod` | `go test ./...` | `golangci-lint run` if configured; else `go vet ./...` | (compiler is the type-checker) | `go build ./...` |
 | `Cargo.toml` | `cargo test` | `cargo clippy` | (compiler) | `cargo build` |

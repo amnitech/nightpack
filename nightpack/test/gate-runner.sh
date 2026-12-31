@@ -255,6 +255,11 @@ ok "hidden: and cannot be written once it started"    "$(hold write 100)" 3
 wake() {
 echo playbook > .team/orchestrator.md; echo true > "$tmp/fixer"
 wakes() { rm -f "$tmp/fixes"; bash .team/run_orchestrator.sh "$@"; tail -4 .team/journal/cron-orchestrator.log > "$tmp/out"; lines "$tmp/fixes"; }
+hour="$(date +%-H)"; echo "AUTOTEAM_HOURS=\"$(( (hour + 2) % 24 ))-$(( (hour + 3) % 24 ))\"" >> .team/autoteam.config.sh
+ok "outside the hours of the owner, nobody is woken" "$(wakes) $(grep -c 'outside the hours' "$tmp/out")" "0 1"
+sed -i.bak '/^AUTOTEAM_HOURS=/d' .team/autoteam.config.sh; echo 'AUTOTEAM_HOURS="nights"' >> .team/autoteam.config.sh
+ok "hours that nobody can read: nothing starts"      "$(wakes) $(grep -c 'must look like' "$tmp/out")" "0 1"
+sed -i.bak '/^AUTOTEAM_HOURS=/d' .team/autoteam.config.sh; rm .team/*.bak
 issues() { jq ".issues = $1" "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; }
 ok "wake: an empty backlog costs nothing"             "$(wakes) $(grep -c IDLE "$tmp/out")" "0 1"
 issues '{"200": {labels: ["team-auto", "P1"]}, "201": {labels: ["team-auto", "paused"]}}'

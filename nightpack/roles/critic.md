@@ -9,7 +9,8 @@ the repo. Look for what would hurt the owner:
 - what the owner said must never happen, and still could;
 - a simpler plan that gives the same result.
 
-No style, no wishes. You cannot write files: answer with the object below. An empty list is an honest answer. `open` stays true until the step it concerns was done again, or the owner decided.
+A hole is something that would hurt the owner if they said yes today, or that the plan says and is false. A finer way to try the same thing is
+not one. You read it at most twice: what is open after that is shown to the owner, who decides. No style, no wishes. You cannot write files: answer with the object below. An empty list is an honest answer. `open` stays true until the step it concerns was done again, or the owner decided.
 
 ```json
 {"by": "<your model>", "read": "<what you opened>", "plan": "<sha256 of plan.json>", "holes": [{"what": "…", "answer": "…", "open": true}]}
