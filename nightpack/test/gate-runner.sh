@@ -225,6 +225,7 @@ hold() { .team/holdout.sh "$@" > "$tmp/out" 2>&1; echo $?; }
 printf 'Sure:\n## S1 — once\n- given: a paid order\n- when: refunded twice\n- then: paid back once\n- fails if: an error is shown but money moves\n## S2 — told\n- given: a\n- when: b\n- then: c\n- fails if:\n' > "$tmp/scenarios"
 ok "hidden: a half-written scenario is refused"       "$(hold write 100) $([ -e "$(.team/holdout.sh path 100)" ]; echo $?)" "2 1"
 sed -i 's/^- fails if:$/- fails if: d/' "$tmp/scenarios"
+mkdir -p .team/journal; echo "abc 100" > .team/journal/night-red; ok "hidden: none for the repair of a red night, its tests judge it" "$(hold write 100) $([ -e "$(.team/holdout.sh path 100)" ]; echo $?)" "3 1"; rm .team/journal/night-red
 ok "hidden: scenarios are written from the issue"     "$(hold write 100) $(grep -c '^## S' "$(.team/holdout.sh path 100)")" "0 2"
 ok "hidden: outside the repo, for you alone"          "$(git status --short | grep -c secret) $(stat -c %a "$(.team/holdout.sh path 100)")" "0 600"
 rm "$tmp/writes"; ok "hidden: written once"           "$(hold write 100) $(lines "$tmp/writes")" "0 0"
