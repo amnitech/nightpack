@@ -216,6 +216,8 @@ lands 71 "nothing"; night green; says 3 | answers; ok "a merge from elsewhere do
 says 3 | sed 's/C[23]: MET/C2: CANNOT TELL/' | answers
 printf 'cat <<A\nCRITERION C1: MET - a\nCRITERION C2: CANNOT TELL - needs a week\nCRITERION C3: CANNOT TELL - b\nTOGETHER: CANNOT TELL - c\nA\n' > "$tmp/answer"; w retry
 ok "mostly unknown is not a review"         "$(next) $(is) $(why '3 of 4')" " blocked 0 2 1"
+cp -r .team/journal/campaign "$tmp/held"; lands 62 "nothing"; night green; w accept; w status; ok "accepted all the same: the doubts are kept" "$(grep -c 'could not tell' "$tmp/out")" 3
+rm -rf .team/journal/campaign; mv "$tmp/held" .team/journal/campaign
 unsure() { says "$1" | sed 's/^TOGETHER: MET - .*/TOGETHER: CANNOT TELL - no test runs both/' | answers; }
 unsure 3; w retry; ok "each one met, the whole unknown: a person, with the reason" "$(next) $(is) $(why 'work together: no test runs both') $(jq '.done | length' .team/journal/campaign/state.json)" " blocked 0 2 1 0"
 ok "it stays so, and is not read again"     "$(next) $(is) $(reads)" " blocked 0 2 1"
@@ -243,7 +245,13 @@ again '.waves[1].batches[0].depends_on = []' 84 85; lands 86 "Closes #$fix"; nig
 ok "two corrections were not enough: tested first" "$(next) $(is)" " testing 0 2"; night green
 ok "then left open too"                      "$(next) $(is) $(jq -r '.done[0].left[0]' .team/journal/campaign/state.json)" "batch 1: #4 working 1 0 2 corrections were not enough"
 again '.waves[1].batches[0].depends_on = []' 73 74; opened 75 "Closes #$fix" '["human-required"]'; jq '.read[-1].answer = "CANNOT TELL"' .team/journal/campaign/state.json > "$tmp/s"; cp "$tmp/s" .team/journal/campaign/state.json
-ok "left open, but not known to work together: it waits" "$(next) $(is)" " blocked 0 1"
+ok "left open, but not known to work together: it waits" "$(next) $(is) $(why 'could tell whether the changes')" " blocked 0 1 1"
+again '.waves[1].batches[0].depends_on = []' 63 64; opened 65 "Closes #$fix" '["human-required"]'; lands 66 "nothing"; night green; unsure 3
+ok "a yes about an older product is asked again" "$(next) $(is) $(reads) $(why 'could tell whether the changes')" " blocked 0 1 1 1"
+ok "once"                                   "$(next) $(is) $(reads)" " blocked 0 1 1"
+notmet; w retry; ok "retry: read again, a yes this time" "$(next) $(is) $(reads)" "batch 1: #4 working 1 0 1"
+again '.waves[1].batches[0].depends_on = []' 67 68; opened 69 "Closes #$fix" '["human-required"]'; lands 79 "nothing"; night green; notmet
+ok "still a yes: it goes on"                "$(next) $(is) $(reads)" "batch 1: #4 working 1 0 1"
 free '.waves[1].batches[0].depends_on = []'; lands 76 "Closes #1, closes #2"; lands 77 "Closes #3"; night green; unsure 3; ok "nor without any correction" "$(next) $(is) $(why 'work together')" " blocked 0 0 1"
 again . 88 89; opened 90 "Closes #$fix" '["human-required"]'; ok "not when a later batch stands on this wave" "$(next) $(is)" " blocked 0 1"
 w accept; w status; ok "you accept it so: the last reading is told, not 0 of 0" "$(is) $(grep -c 'accepted by you: 3 of 4 criteria met' "$tmp/out") $(grep -c 'not met: thing 2 works' "$tmp/out")" "working 1 0 1 1"
