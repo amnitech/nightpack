@@ -17,8 +17,11 @@ def there(tree, one):
     path = os.path.join(tree, one["file"])
     if os.path.islink(path) or not os.path.isfile(path) or not os.path.realpath(path).startswith(os.path.realpath(tree) + os.sep):
         return None
-    with open(path, encoding="utf-8", newline="") as fh:
-        text = fh.read()
+    try:
+        with open(path, encoding="utf-8", newline="") as fh:
+            text = fh.read()
+    except (OSError, UnicodeDecodeError):
+        return None
     return text if text.count(one["find"]) == 1 else None
 
 

@@ -724,11 +724,11 @@ $1"; }
 # ── The page a person reads before deciding on a risky change ───────────────────────────────────
 waiting_pass() {  # what waits for the owner, for the morning page: every open issue and pull request that carries $HUMAN
 	[ "${AUTOTEAM_MORNING:-0}" = 1 ] || return 0
-	local kind out="$J/waiting.new"; : > "$out" || return 0
+	local kind out; out="$(mktemp "$J/.waiting.XXXXXX")" || return 0
 	for kind in pr issue; do
-		# Words from outside never stand for ours: only comments of this account are kept.
-		gh "$kind" list --state open --label "$HUMAN" --limit 50 --json number,title,url,comments \
-			--jq ".[] | {kind: \"$kind\", number, title, url, said: [.comments[]? | select(.viewerDidAuthor != false) | .body // empty]} | tojson" >> "$out" || { rm -f "$out"; say "WARNING: could not list what waits for a person"; return 0; }
+		# Words from outside never stand for ours: only comments of this account are kept. The page says when 100 are not all of them.
+		gh "$kind" list --state open --label "$HUMAN" --limit 100 --json number,title,url,comments \
+			--jq ".[] | {kind: \"$kind\", number, title, url, said: [.comments[]? | select(.viewerDidAuthor == true) | .body // empty | .[:4000]][-8:]} | tojson" >> "$out" || { rm -f "$out"; say "WARNING: could not list what waits for a person"; return 0; }
 	done
 	mv "$out" "$J/waiting"
 }

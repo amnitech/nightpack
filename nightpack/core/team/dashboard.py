@@ -86,22 +86,40 @@ def campaign(team):
               if n >= len(state["done"]) - 3 or any(a["answer"] != "MET" for a in w["answers"])][::-1])
 
 
-def waiting(journal):
-    """What only the owner can settle, each with one sentence that says why. None: the list cannot be read, and the rest of the page can."""
-    out = []
+def why(said):
+    """The question of the last comment that has something to say, or the reasons it gives."""
+    for text in reversed([t for t in said if t and t.strip()]):
+        if re.match(r"### (Gate:|Fix: a person must)", text):
+            continue   # it points to another one
+        asked = re.search(r"^\*\*The question\.\*\*\s*(.+)$", text, re.M)
+        if asked:
+            return asked.group(1)
+        if text.startswith("The gate approved "):
+            return "The gate approved it, and does not merge it alone: " + "; ".join(re.findall(r"^- (.+)$", text, re.M)[:5])
+        return " ".join(next((p for p in re.split(r"\n\s*\n", text.strip()) if not re.match(r"(#+ |---|<)", p)), "").split())
+    return ""
+
+
+def waiting(journal, gate):
+    """What only the owner can settle, each with one sentence that says why. None: no list to go by, and the rest of the page stays."""
     try:
-        for line in tail(journal / "waiting", 1 << 22).split("\n"):
-            if not line:
-                continue
-            one = json.loads(line)
-            said = [text for text in one["said"] if text and text.strip() and not re.match(r"### (Gate:|Fix: a person must)|The gate approved ", text)]
-            asked = [m.group(1) for text in said for m in [re.search(r"^\*\*The question\.\*\*\s*(.+)$", text, re.M)] if m]
-            last = next((p for p in re.split(r"\n\s*\n", said[-1].strip()) if not re.match(r"(#+ |---|<)", p)), "") if said else ""
-            why = asked[-1] if asked else " ".join(last.split())
-            out.append(dict(kind=one["kind"], number=int(one["number"]), title=str(one["title"])[:300], url=str(one["url"]), why=why[:600] + ("…" if len(why) > 600 else "")))
-    except (ValueError, KeyError, TypeError, AttributeError):
+        if (journal / "waiting").stat().st_mtime < gate - 3600:   # GitHub has not answered for an hour of gate passes
+            return None
+        text, out = tail(journal / "waiting", 1 << 23), []
+        for one in map(json.loads, filter(None, text.split("\n"))):
+            said = why(one["said"])
+            out.append(dict(kind=one["kind"], number=int(one["number"]), title=str(one["title"])[:300], url=str(one["url"]), why=said[:600] + ("…" if len(said) > 600 else "")))
+        return out
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
-    return out
+
+
+def fault(journal):
+    """The planted break that the checks let through, and the parts where none fits any more."""
+    try:
+        return dict(blind=tail(journal / "blind", 65536).split("\t")[:2], bare=tail(journal / "bare", 4096).strip())
+    except (OSError, ValueError):
+        return dict(blind=["its record", "it cannot be read"], bare="")
 
 
 def morning(team):
@@ -111,8 +129,9 @@ def morning(team):
     if team.is_symlink() or journal.is_symlink() or changes.is_symlink():
         raise ValueError("Linked journal directory")
     since = tail(journal / "reviewed", 128).strip()
-    mine = dict(campaign=campaign(team), waiting=waiting(journal), blind=tail(journal / "blind", 65536).split("\t")[:2], bare=tail(journal / "bare", 4096).strip())
     gate = journal / "effective"   # what the gate goes by, written at each of its passes
+    ran = gate.stat().st_mtime if gate.exists() else 0
+    mine = dict(campaign=campaign(team), waiting=waiting(journal, ran) if ran else [], **fault(journal))
     known = dict(line.split("=", 1) for line in tail(gate, 1024).split("\n") if "=" in line)
     if not re.fullmatch(r"[0-9a-f]{40,64}", since) or not known.get("base"):
         return dict(state="not-started", **mine)
