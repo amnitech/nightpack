@@ -7,3 +7,4 @@
 
 # harness artifact (not part of the kit)
 .gastown-ignore
+__pycache__/

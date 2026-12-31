@@ -98,7 +98,17 @@ mkdir "$tmp/bin"; for c in claude codex gh; do printf '#!/bin/sh\nexit 0\n' > "$
 sed -i.bak "s|^AUTOTEAM_PATH_PREPEND=.*|AUTOTEAM_PATH_PREPEND='$tmp/bin'|" .team/autoteam.config.sh; rm .team/*.bak
 PATH="$tmp/bin:$PATH" bash "$tmp/kit/core/arm.sh" . --print > "$tmp/out" 2>&1; ok "a setting that was not pushed is noticed" "$? $(said 'autoteam.config.sh is not on main as it is here')" "1 1"
 git add -A; git commit -qm path; git push -q origin main
+python3 "$KIT/test/lib/ready.py" . > "$tmp/out" 2>&1 || ok "ready.py" 1 0
 PATH="$tmp/bin:$PATH" bash "$tmp/kit/core/arm.sh" . --print > "$tmp/out" 2>&1; ok "arm.sh accepts what was installed" "$? $(said 'every check passes')" "0 1"
 
+echo "== built in a worktree, then taken back"
+git init -q --bare "$tmp/u.git"; repo undo; git remote add origin "$tmp/u.git"; git push -q origin main; printf '.team/\n' > .git/info/exclude; findings; git worktree add -q -b setup "$tmp/undo-setup"; rm .git/info/exclude; mkdir -p .team/.bootstrap; echo '*' > .team/.bootstrap/.gitignore
+cd "$tmp/undo-setup" || exit 1; install . loop skills; ok "from a worktree, for the main checkout" "$? $(cfg 'echo "$AUTOTEAM_REPO"')" "0 $tmp/undo"
+git add -A; git commit -qm nightpack; git push -q origin setup:main; cd "$tmp/undo" || exit 1; git pull -q origin main
+undo() { PATH="$tmp/bin:$PATH" bash "$tmp/kit/core/undo.sh" . "$@" > "$tmp/out" 2>&1; }
+undo --print; ok "undo --print changes nothing" "$? $(git branch --list nightpack-undo | wc -l | tr -d ' ')" "0 0"
+undo; ok "undo puts everything back, on a branch" "$? $(git diff --name-only HEAD~1 nightpack-undo | wc -l | tr -d ' ') $(git status --porcelain | wc -l | tr -d ' ')" "0 0 0"
+git worktree remove --force "$tmp/undo-nightpack-undo"; git branch -q -D nightpack-undo; echo '# ours' >> .team/lane.sh; git commit -qam edited; git push -q origin main
+undo; ok "what was edited since is named, not thrown away" "$? $(said '^.team/lane.sh') $(grep -c '# ours' "$tmp/undo-nightpack-undo/.team/lane.sh")" "1 1 1"
 [ "$failed" = 0 ] || { echo "INSTALL FAIL"; exit 1; }
 echo "INSTALL PASS"

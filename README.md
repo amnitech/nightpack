@@ -53,7 +53,7 @@ cd /path/to/your-repo && claude
 > /nightpack
 ```
 
-It reads your repo, shows you what it understood, writes the files, rehearses once, then asks before it starts anything. [The setup guide](docs/setup.md) covers each step, what it costs, updates and removal.
+It reads your repo, tries your checks, shows you one plan on your own issues, and changes nothing before you say yes. Then it builds, tries every promise, and only starts what was proven. [The setup guide](docs/setup.md) covers each step, what it costs, updates and removal.
 
 To stop everything, at any time:
 

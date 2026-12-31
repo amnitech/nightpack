@@ -7,7 +7,7 @@
 | Claude Code, `git`, `gh` signed in, Python 3.8 or later | yes | yes |
 | A second model for the reviews: [Codex CLI](https://github.com/openai/codex), or any command that reads a diff on stdin | | yes |
 | A machine that stays on, with `cron`, `flock` and `timeout` | | yes |
-| **Tests that fail when the code is wrong** | | yes |
+| **Tests that fail when the code is wrong**, or the wish to have some | | yes |
 
 It is developed and tested on Linux. On macOS, install `flock` and `coreutils` with Homebrew, and add their
 folder to `AUTOTEAM_PATH_PREPEND`; it has been written for it, but not run there every day.
@@ -24,15 +24,29 @@ cd /path/to/your-repo && claude
 > /nightpack
 ```
 
-It has four steps and stops for you between each:
+It asks you at most five questions, works on its own for a while, shows you **one plan**, and changes nothing in your
+repo before you say yes to it.
 
-1. **Read.** It finds your stacks, your test commands, how your service says it is healthy, and which files are
-   sensitive. You correct what is wrong.
-2. **Set up.** A script writes the files. You read the config, and commit.
-3. **Rehearse.** Your checks run in a clean worktree, as they will at night. It is where most problems show:
-   a missing `npm ci`, a `.env` that only exists on your side.
-4. **Arm.** You decide whether it may merge without you (say no the first week). A script checks everything,
-   proves that the brake works, and adds the cron lines.
+1. **You say what you want**: what must never happen without you, how much may merge alone, fast or thorough. It asks
+   before it reads anything outside the repo, such as your past sessions with an agent.
+2. **Four agents read your repo at once**: the code, the tests, the machines (CI, servers, what else merges here), and the way you
+   work. Each fact has its source; what they do not know is said.
+3. **A script tries your checks** where the loop will run them: a clean copy, cron's bare environment, the same commit twice. Then it
+   breaks lines on purpose and looks whether a test notices.
+4. **A plan**, attacked by another model before you see it: what the loop may do alone here, what waits for you, on your own
+   issues; what nothing covers; what it costs; how to undo it.
+5. **It is built and tried**: an agent that built nothing tries every promise of the plan.
+6. **Arm.** The script that starts the loop refuses while one of these does not hold.
+
+**Fast** runs your checks twice on the same commit, **thorough** three times. After either, the loop opens tested, reviewed pull requests
+and merges none; you can let it merge later, in the config.
+
+It runs your project's own install and test commands on your machine, as you do, in copies next to the repo.
+
+Few tests, or none? The loop does not start on your issues. It offers to add tests to what matters most first: you merge them,
+it proves the repo again, and then starts.
+
+Interrupted? `/nightpack` again continues where it stopped.
 
 Only the skills, the agents and the knowledge bundle: `/nightpack tools`. Without Claude:
 `./install.sh --tools /path/to/your-repo`, which leaves out `/dev-workflow`, because it has to learn your

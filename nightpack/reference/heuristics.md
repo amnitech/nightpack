@@ -1,6 +1,6 @@
 # Which file reveals which command
 
-Lookup table for step 1. Maps a
+Lookup table for the tests' reader and the architect. Maps a
 **stack marker file** to candidate `test` / `lint` / `typecheck` / `build` commands. The output of
 each row feeds `stacks[]` in `findings.json`; the ordered union feeds `validate_cmd`.
 

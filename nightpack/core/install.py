@@ -242,6 +242,9 @@ class Installer:
             self.lock = json.loads(read(self.at(LOCK)))
         except FileNotFoundError:
             self.lock = {}
+        # In a linked worktree, what is installed is still for the main checkout: the loop runs there.
+        common = self.git("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+        self.home = os.path.dirname(os.path.realpath(common)) if os.path.basename(common) == ".git" else repo
         self.first = not self.lock
         self.lock.setdefault("parts", [])
         self.lock.setdefault("files", {})
@@ -364,7 +367,7 @@ class Installer:
         if cfg is None:
             self.problem("%s does not load in bash; the loop's other files were left alone" % CONFIG)
             return
-        if os.path.realpath(cfg.get("AUTOTEAM_REPO", "")) != self.repo:
+        if os.path.realpath(cfg.get("AUTOTEAM_REPO", "")) not in (self.repo, self.home):
             self.problem("%s is for %s, not for this folder" % (CONFIG, cfg.get("AUTOTEAM_REPO")))
         for name in sorted(os.listdir(os.path.join(CORE, "team"))):
             full = os.path.join(CORE, "team", name)
@@ -521,8 +524,9 @@ def main(argv):
 
     # The facts about the repo: fresh from the skill, else those remembered from last time.
     facts = it.lock.get("facts")
-    if os.path.exists(it.at(FINDINGS)):
-        found, errors = load_findings(it.at(FINDINGS))
+    source = it.at(FINDINGS) if os.path.exists(it.at(FINDINGS)) else os.path.join(it.home, FINDINGS)
+    if os.path.exists(source):
+        found, errors = load_findings(source)
         if errors and os.path.exists(it.at(CONFIG)):
             print("NOTE: %s is not usable (%s). It is only needed the first time, so it was ignored." % (FINDINGS, errors[0]))
         elif errors:
