@@ -45,5 +45,5 @@ Do not touch labels, the title or the description, do not run the gate, do not m
 
 ## 5. When there is nothing you should push
 Every finding is wrong, the decision is not yours, or the check is right and the change is not: push
-nothing. Leave one comment starting with `### Fix: not pushed`, with the proof or the one question a
-person has to answer. That is a good outcome, not a failure.
+nothing. Leave one comment starting with `### Fix: not pushed`, with the proof, and the one question a
+person has to answer, on a line of its own, exactly so: `**The question.** <answerable without opening the diff>`. Their morning page shows it. That is a good outcome, not a failure.

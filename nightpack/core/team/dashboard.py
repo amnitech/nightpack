@@ -86,6 +86,24 @@ def campaign(team):
               if n >= len(state["done"]) - 3 or any(a["answer"] != "MET" for a in w["answers"])][::-1])
 
 
+def waiting(journal):
+    """What only the owner can settle, each with one sentence that says why. None: the list cannot be read, and the rest of the page can."""
+    out = []
+    try:
+        for line in tail(journal / "waiting", 1 << 22).split("\n"):
+            if not line:
+                continue
+            one = json.loads(line)
+            said = [text for text in one["said"] if text and text.strip() and not re.match(r"### (Gate:|Fix: a person must)|The gate approved ", text)]
+            asked = [m.group(1) for text in said for m in [re.search(r"^\*\*The question\.\*\*\s*(.+)$", text, re.M)] if m]
+            last = next((p for p in re.split(r"\n\s*\n", said[-1].strip()) if not re.match(r"(#+ |---|<)", p)), "") if said else ""
+            why = asked[-1] if asked else " ".join(last.split())
+            out.append(dict(kind=one["kind"], number=int(one["number"]), title=str(one["title"])[:300], url=str(one["url"]), why=why[:600] + ("…" if len(why) > 600 else "")))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return out
+
+
 def morning(team):
     """What was merged since the owner last read, split at the last commit that passed a night."""
     journal = team / "journal"
@@ -93,10 +111,11 @@ def morning(team):
     if team.is_symlink() or journal.is_symlink() or changes.is_symlink():
         raise ValueError("Linked journal directory")
     since = tail(journal / "reviewed", 128).strip()
+    mine = dict(campaign=campaign(team), waiting=waiting(journal), blind=tail(journal / "blind", 65536).split("\t")[:2], bare=tail(journal / "bare", 4096).strip())
     gate = journal / "effective"   # what the gate goes by, written at each of its passes
     known = dict(line.split("=", 1) for line in tail(gate, 1024).split("\n") if "=" in line)
     if not re.fullmatch(r"[0-9a-f]{40,64}", since) or not known.get("base"):
-        return dict(state="not-started", campaign=campaign(team))
+        return dict(state="not-started", **mine)
     base = "refs/remotes/origin/" + known["base"]
     nights = []
     for line in tail(journal / "nights.tsv").split("\n")[:-1]:
@@ -128,7 +147,7 @@ def morning(team):
             undo="git revert %s%s" % ("-m 1 " if " " in parents else "", sha)))   # whole: a tag may be named like a short one
     nightly = known.get("nights") == "on"
     through = (good if good in order else None) if nightly else (order[0] if order else None)
-    return dict(state="ok", campaign=campaign(team), through=through, nights=nightly, night=nights[-1] if nights else None,
+    return dict(state="ok", **mine, through=through, nights=nightly, night=nights[-1] if nights else None,
                 held=(journal / "night-red").exists(), gate=int(gate.stat().st_mtime), now=int(time.time()), items=items)
 
 

@@ -22,8 +22,9 @@ h3{font-size:18px;line-height:1.35;margin:0 0 8px}
 article p{margin:6px 0;white-space:pre-line;overflow-wrap:anywhere}
 article p b{font-weight:600}
 .careful{color:#983b17}
-#campaign section{margin:0 0 32px;padding:20px 28px;border-radius:14px;border:1px solid #d5d6cd;background:#fff}
-#campaign section.bad{border-color:#d8531c}
+#yours li{margin:0 0 14px}#yours ul{padding:0;list-style:none;margin:14px 0 0}#yours p{margin:4px 0 0;overflow-wrap:anywhere}
+#yours section,#campaign section{margin:0 0 32px;padding:20px 28px;border-radius:14px;border:1px solid #d5d6cd;background:#fff}
+#yours h2{margin:0}#yours h2+p{color:inherit}#yours section,#campaign section.bad{border-color:#d8531c}
 #campaign h2{margin:0 0 4px}#campaign p,#campaign ul{margin:8px 0;overflow-wrap:anywhere;color:inherit}
 details{margin-top:10px}summary{cursor:pointer;padding:6px 0;font-size:15px;color:#4d5148}
 button{font:inherit;font-weight:600;border:0;border-radius:10px;background:#d8531c;color:#fff;padding:13px 22px;min-height:44px;cursor:pointer}
@@ -37,6 +38,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #22
 <strong>nightpack</strong><a href="/gate">Gate monitor</a>
 </header>
 <div id="verdict" role="status"><h1>Loading…</h1></div>
+<div id="yours"></div>
 <div id="campaign"></div>
 <div id="changes"></div>
 <div id="done" hidden><button id="read">I have read this</button><p id="note"></p></div>
@@ -47,6 +49,11 @@ function node(tag,text,name){
   const element=document.createElement(tag);
   element.textContent=text;
   if(name) element.className=name;
+  return element;
+}
+function rich(tag,text,name){   // `code` as the agents write it; nothing else is read as markup
+  const element=node(tag,'',name);
+  element.append(...text.split('`').map((part,n,all)=>n%2&&n<all.length-1?node('code',part):(n%2?'`':'')+part));
   return element;
 }
 const when = seconds => new Date(seconds*1000).toLocaleString(undefined,{weekday:'long',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'});
@@ -88,13 +95,13 @@ function change(item){
   for(const [key,label] of Object.entries(names)){
     const text=item.parts[key];
     if(!text || (label && empty.test(text))) continue;
-    const line=node('p',text);
+    const line=rich('p',text);
     if(label) line.prepend(node('b',label));
     box.append(line);
   }
   const more=node('details','');
   more.append(node('summary','Proof, and how to undo it'));
-  if(item.parts['What was checked']) more.append(node('p',item.parts['What was checked']));
+  if(item.parts['What was checked']) more.append(rich('p',item.parts['What was checked']));
   const undo=node('p','To undo: ');
   undo.append(node('code',item.undo));
   const source=node('p','');
@@ -133,6 +140,26 @@ function campaign(c){
   }
   $('#campaign').append(box);
 }
+function yours(page){
+  $('#yours').replaceChildren();
+  const seen=[];
+  if(page.blind.length===2) seen.push('A fault was put in on purpose ('+page.blind.join(', ')+'), and your checks let it through. Nothing merges alone until they stop it again.');
+  if(page.bare) seen.push('No planted fault fits the code of '+page.bare+' any more, so nothing shows that its tests still see one. /nightpack, thorough, renews them.');
+  if(!page.waiting) seen.push('The list of what waits for you could not be read. Look at GitHub for what carries the label that asks for a person.');
+  page.waiting=page.waiting||[];
+  if(!page.waiting.length&&!seen.length) return;
+  const box=node('section',''), ul=node('ul','');
+  box.append(node('h2',page.waiting.length?count(page.waiting.length,'thing waits','things wait')+' for you':'Worth knowing'),...seen.map(text=>node('p',text)));
+  for(const one of page.waiting){
+    const li=node('li',''), a=node('a','#'+one.number+' '+one.title);
+    if(one.url.startsWith('https://')) a.href=one.url;
+    li.append(a);
+    if(one.why) li.append(rich('p',one.why));
+    ul.append(li);
+  }
+  box.append(ul);
+  $('#yours').append(box);
+}
 let through=null;
 async function load(){
   try{
@@ -140,7 +167,7 @@ async function load(){
     if(!response.ok) throw Error();
     const page=await response.json();
     $('#changes').replaceChildren(); $('#done').hidden=true;
-    campaign(page.campaign);
+    yours(page); campaign(page.campaign);
     if(page.state!=='ok') return verdict('','The morning page is not started','Set AUTOTEAM_MORNING to 1. The first day starts at the next pass of the gate.');
     const passed=page.nights?page.items.filter(i=>i.passed):[];
     const waiting=page.nights?page.items.filter(i=>!i.passed):page.items;

@@ -94,10 +94,22 @@ with tempfile.TemporaryDirectory() as root:
     effective = journal / "effective"
     start = commit("start")
     from dashboard import morning, review
-    assert morning(team) == {"state": "not-started", "campaign": None}
+    empty = {"state": "not-started", "campaign": None, "waiting": [], "blind": [""], "bare": ""}
+    assert morning(team) == empty
     (journal / "reviewed").write_text(start + "\n")
-    assert morning(team) == {"state": "not-started", "campaign": None}, "the gate has not said what it goes by"
+    assert morning(team) == empty, "the gate has not said what it goes by"
     effective.write_text("base=trunk\nnights=on\n")
+    decide = "### A decision is needed: price\n\n**The question.** Is 40.00 right?\n\n**What is wrong today.** x"
+    (journal / "waiting").write_text("\n".join(json.dumps(dict(url="https://example.org/1", title="t", **one)) for one in (
+        dict(kind="pr", number=9, said=["Look at `a`.", "### Gate: green\n\nCommit", decide, "The gate approved `x`, but a person must merge this:"]),
+        dict(kind="pr", number=10, said=["### Fix: not pushed\n\nNo commit was\nadded.\n\nmore", "### Fix: a person must take this\n\nThe fixer"]),
+        dict(kind="issue", number=5, said=[]))) + "\n")
+    good = (journal / "waiting").read_text()
+    for bad in ("{", "7", '{"kind": "pr", "number": 1, "title": "t", "url": "u", "said": 3}'):
+        (journal / "waiting").write_text(good + bad)
+        assert morning(team)["waiting"] is None and morning(team)["state"] == "ok", "the rest of the page stays"
+    (journal / "waiting").write_text(good.replace('["Look at `a`."', '[null, "Look at `a`."'))
+    assert [(w["number"], w["why"]) for w in morning(team)["waiting"]] == [(9, "Is 40.00 right?"), (10, "No commit was added."), (5, "")]
     one = commit("Lower the limit (#7)")
     git("checkout", "-q", "-b", "side"); git("commit", "-q", "--allow-empty", "-m", "a step"); git("checkout", "-q", "-")
     git("merge", "-q", "--no-ff", "-m", "Merge pull request #8 from o/side", "side"); two = git("rev-parse", "HEAD")
@@ -141,6 +153,6 @@ with tempfile.TemporaryDirectory() as root:
     git("commit", "-q", "--allow-empty", "--allow-empty-message", "-m", ""); git("update-ref", "refs/remotes/origin/trunk", "HEAD")
     assert [i["subject"] for i in morning(team)["items"]] == [""], "a commit without a message"
     (journal / "reviewed").write_text("--all")
-    assert morning(team) == {"state": "not-started", "campaign": None}
+    assert morning(team)["state"] == "not-started" and "items" not in morning(team)
 print("DASHBOARD PASS")
 PY

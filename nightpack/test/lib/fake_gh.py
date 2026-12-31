@@ -31,7 +31,12 @@ def view(n):
     pr.setdefault("title", "change " + n); pr.setdefault("body", ""); pr.setdefault("closingIssuesReferences", [])
     pr.setdefault("isDraft", False); pr.setdefault("isCrossRepository", False); pr.setdefault("mergeCommit", None); pr.setdefault("createdAt", "2099-01-01T00:00:00Z")
     pr["labels"] = [{"name": l} for l in pr["labels"]]
+    pr["comments"] = said(pr); pr.setdefault("url", "https://example.org/pull/" + n)
     return pr
+
+
+def said(it):
+    return [c if isinstance(c, dict) else {"body": c, "viewerDidAuthor": True} for c in it.get("comments", [])]
 
 
 def answer(value):
@@ -76,7 +81,7 @@ elif cmd == ["pr", "merge"]:
     for i in view(args[2])["closingIssuesReferences"]: state["issues"][str(i["number"])]["state"] = "CLOSED"
     save()
 elif cmd == ["issue", "list"]:
-    answer([{"number": int(n), "title": i.get("title", ""), "body": i.get("body", ""), "labels": [{"name": l} for l in i.get("labels", [])], "stateReason": i.get("stateReason", "")} for n, i in state.get("issues", {}).items() if (opt("--label") is None or opt("--label") in i.get("labels", [])) and (opt("--state") == "all" or i.get("state") != "CLOSED")])
+    answer([{"number": int(n), "url": "https://example.org/issues/" + n, "comments": said(i), "title": i.get("title", ""), "body": i.get("body", ""), "labels": [{"name": l} for l in i.get("labels", [])], "stateReason": i.get("stateReason", "")} for n, i in state.get("issues", {}).items() if (opt("--label") is None or opt("--label") in i.get("labels", [])) and (opt("--state") == "all" or i.get("state") != "CLOSED")])
 elif cmd in (["issue", "close"], ["issue", "reopen"]):
     state["issues"][args[2]]["state"] = "CLOSED" if args[1] == "close" else "OPEN"; save()
 elif cmd == ["issue", "edit"]:
