@@ -17,8 +17,18 @@ command -v crontab >/dev/null || { echo "BLOCKED: no crontab command on this mac
 # An unreadable crontab is not an empty one: writing over it would lose it.
 CUR="$(crontab -l 2>&1)" || { grep -qi 'no crontab' <<< "$CUR" || { echo "BLOCKED: cannot read the crontab: $CUR" >&2; exit 1; }; CUR=""; }
 JOBS="run_orchestrator.sh gate_runner.sh run_sentinel.sh"
-# The path may be written plain or escaped (it has spaces). The trailing space ends the path.
-mine() { grep -F -e "$TEAM/$1 " -e "$(printf %q "$TEAM/$1") " "${@:2}"; }   # job [grep option], crontab on stdin
+# The path may be written plain or escaped (it has spaces), and ends there.
+# Ours is a line that runs it: not a comment, and not another command that only names it.
+mine() {  # job [-v | -q], crontab on stdin
+	J1="$TEAM/$1" J2="$(printf %q "$TEAM/$1")" HOW="${2:-}" awk '
+		function starts(c, p, e) { if (substr(c, 1, length(p)) != p) return 0; e = substr(c, length(p) + 1, 1); return e == "" || index(" \t>;\"\047", e) }
+		{ c = $0; m = 0
+		  if (sub(/^[ \t]*(@[a-z]+|[^ \t#=@]+[ \t]+[^ \t]+[ \t]+[^ \t]+[ \t]+[^ \t]+[ \t]+[^ \t]+)[ \t]+/, "", c)) {
+			while (sub(/^[A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+/, "", c)) ; sub(/^((\/usr)?\/bin\/)?(ba)?sh[ \t]+/, "", c); sub(/^["\047]/, "", c)
+			m = starts(c, ENVIRON["J1"]) || starts(c, ENVIRON["J2"]) }
+		  if (m) found = 1; if (ENVIRON["HOW"] == "-v" ? !m : ENVIRON["HOW"] == "" && m) print }
+		END { exit ENVIRON["HOW"] == "-v" ? 0 : !found }'
+}
 line() {  # job -> its cron line
 	local when log; case "$1" in
 		run_orchestrator.sh) when="0 * * * *"    log=cron-orchestrator.log ;;
@@ -56,9 +66,12 @@ for f in autoteam.config.sh gate_runner.sh lane.sh codex_review.sh merge_pr.sh d
 done
 [ -z "${AUTOTEAM_NIGHTLY_CMD:-}" ] || date -d "${AUTOTEAM_NIGHT_AT:-02:00}" >/dev/null 2>&1 || block "AUTOTEAM_NIGHT_AT is not a time: '$AUTOTEAM_NIGHT_AT'"
 [ "${AUTOTEAM_AUTOMERGE:-0}" != all ] || { [ -n "${AUTOTEAM_NIGHTLY_CMD:-}" ] && [ "${AUTOTEAM_MORNING:-0}" = 1 ]; } || block "AUTOTEAM_AUTOMERGE=all needs AUTOTEAM_NIGHTLY_CMD and AUTOTEAM_MORNING=1: nobody reviews before, so something has to test at night and you have to be told in the morning"
-[ "$blocked" = 0 ] || exit 1
-
 ADD=""; for j in $JOBS; do mine "$j" -q <<< "$CUR" || ADD+="$(line "$j")"$'\n'; done
+# Nothing starts on a promise nobody tried. A loop that already runs is not stopped by it: an update adds what is missing.
+if ! mine run_orchestrator.sh -q <<< "$CUR"; then
+	READY="$(PYTHONDONTWRITEBYTECODE=1 python3 "$(dirname "$0")/steps.py" "$REPO" ready 2>&1)" || block "nothing shows that the loop works here: ${READY#REFUSED: }"
+fi
+[ "$blocked" = 0 ] || exit 1
 case "${AUTOTEAM_AUTOMERGE:-0}" in
 	1)   echo "merging: ON, for what passes every check. Risky changes wait for a person" ;;
 	all) echo "merging: ON, for everything that passes every check, risky changes included. Only .team/ and the $AUTOTEAM_HUMAN_LABEL label wait for a person" ;;
