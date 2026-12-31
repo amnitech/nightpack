@@ -68,6 +68,9 @@ def replace(path, content):
     fresh = path + ".nightpack-new"
     write(fresh, content, "x")
     shutil.copymode(path, fresh)
+    # Always newer, by whole seconds: Python and others keep what they compiled when a file has the same second and the same size.
+    at = max(time.time(), os.stat(path).st_mtime + 2)
+    os.utime(fresh, (at, at))
     os.replace(fresh, path)
 
 
@@ -341,14 +344,14 @@ class Prover:
         found = []
         for n, part in enumerate(self.findings.get("parts") or [], 1):
             mine = lambda name: any(fnmatch.fnmatchcase(name, p) for p in part["paths"])
-            here, files = [p for p in probes if mine(p["file"])], [f for f in known if f and mine(f)]
+            here, files = [p for p in probes if mine(p["file"])], [f for f in known if f and mine(f) and not steps.OF_TESTS.search(f)]
             blind, why = [p for p in here if not p["noticed"]], ""
             if not here:
                 why = "no line of it was broken"
             elif blind:
                 why = "a break in %s is not noticed: %s" % (blind[0]["file"], blind[0]["why"])
             elif len(files) > 1 and len({p["file"] for p in here}) < 2:
-                why = "%d files, and a break was tried in one only" % len(files)
+                why = "%d files besides its tests, and a break was tried in one only" % len(files)
             for name, command in [("", self.validate)] + list(self.others()) if not why else ():
                 if name == "light":   # a light change is not one of a part
                     continue

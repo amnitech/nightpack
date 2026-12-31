@@ -168,6 +168,10 @@ ok "each says why not"                               "$(p '[x["why"][:23] for x 
 make apart 'bash t.sh && bash u.sh'; echo '. ./half.sh; [ "$(half 8)" = 4 ]' > u.sh; git add .; git commit -qm more; git push -q origin main; edit findings 'd["validate_cmd"] = "bash t.sh"; d["parts"] = [{"name": "halves", "paths": ["half.sh"]}, {"name": "sums", "paths": ["add.sh"]}]'
 probes '[{"file": "add.sh", "find": "$1 + $2", "replace": "$1 - $2", "cmd": "bash t.sh"}, {"file": "half.sh", "find": "$1 / 2", "replace": "$1 / 3", "cmd": "bash u.sh"}]'
 prove --times 3; ok "a test that the checks do not run proves nothing" "$? $(p '[x["proven"] for x in d["parts"]]') $(said 'let it through (part-1-1.log)')" "0 [False, True] 1"
+make python 'python3 t.py'; unset PYTHONDONTWRITEBYTECODE; printf 'def f(a, b):\n    return a - b\n\ndef g(a, b):\n    return a - b - 1\n' > m.py; printf 'import m\nassert m.f(3, 1) == 2\nassert m.g(3, 1) == 1\n' > t.py; git add m.py t.py; git commit -qm py; git push -q origin main
+edit findings 'd["parts"] = [{"name": "m", "paths": ["m.py", "test/*"]}]'
+probes '[{"file": "m.py", "find": "a - b\n\n", "replace": "a + b\n\n", "cmd": "python3 t.py"}, {"file": "m.py", "find": "a - b - 1", "replace": "a + b - 1", "cmd": "python3 t.py"}, {"file": "m.py", "find": "b - 1", "replace": "b - 2", "cmd": "python3 t.py"}]'
+prove --times 3; ok "a language that keeps what it compiled" "$? $(p '[x["noticed"] for x in d["probes"]], d["parts"][0]["proven"]')" "0 ([True, True, True], True)"; export PYTHONDONTWRITEBYTECODE=1
 make noisy "n=\$(cat $tmp/count 2>/dev/null || echo 0); echo \$((n+1)) > $tmp/count; [ \$n != 1 ] || { echo 'FAIL sometimes 12ms'; exit 1; }"; prove; ok "not the same answer twice" "$? $(said 'same answer twice: FAIL sometimes')" "1 1"
 make red 'bash t.sh; echo "FAIL old one"; exit 1'; prove; ok "red as it is: not proven" "$? $(said 'fail on origin/main as it is: FAIL old one')" "1 1"
 make last 'git diff --name-only HEAD~1 | grep -q sh$ || exit 0; bash t.sh'; prove; ok "checks that only read the last commit" "$? $(p 'd["earlier"]') $(said 'in an earlier commit of the branch, its own test sees it')" "1 False 1"
