@@ -184,7 +184,7 @@ class Prover:
         elif codes != {0}:
             self.why.append("the checks fail on %s as it is: %s" % (self.base, "; ".join(sorted(seen[0][1])[:5]) or "see base-1.log"))
         for name, command in self.others() if codes == {0} else ():
-            if command.strip() in ("true", ":", "exit 0") or command.strip().startswith("echo "):
+            if command.strip() in ("true", ":", "exit 0") or re.fullmatch(r"echo [^;&|\n]*", command.strip()):
                 self.why.append("the %s checks check nothing: %s" % (name, command))
             elif self.run("base-" + name, self.after(command), self.tree("base-" + name))[0]:
                 self.why.append("the %s checks fail on %s as it is (base-%s.log)" % (name, self.base, name))
