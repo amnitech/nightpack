@@ -14,7 +14,8 @@ The file: {"schema_version": 1, "synthetic": false, "repository": "owner/name", 
 .team/autoteam.config.sh], "queue_label": AUTOTEAM_BACKLOG_LABEL, "open_pull_requests": <below>, "issues": [records]}
 "complete": every issue you were asked for is in it. "open_pull_requests" is what this prints:
   gh pr list --state open --limit 500 --json number,files,closingIssuesReferences \
-    --jq '[.[] | {number, files: [.files[].path], closes: [.closingIssuesReferences[].number]}]'
+    --jq '[.[] | {number, files: [.files[].path], closes: [.closingIssuesReferences[]
+          | select("\(.repository.owner.login)/\(.repository.name)" == "<owner/name>") | .number]}]'
 A record, every field present:
   id, title        of the issue. The title goes into the plan: correct it if it is wrong, and no name or address in it
   revision         when it was last changed, as a number: date -d <updatedAt> +%s. If it differs later, groom it again
@@ -86,13 +87,13 @@ def labels(issue, data):
 
     def one(what, wanted, family):
         mine = sorted(has & family)
-        if len(mine) > 1:
+        if len(mine) > 1 and (what != "type" or len(kinds(issue)) > 1):   # bug and enhancement, not feature and enhancement
             note.append("%s: it has %s. Not touched, a person picks one" % (what, " and ".join(mine)))
         elif mine and mine[0] not in {name.lower() for name in wanted}:
             note.append("%s: it says %s, groomed as %s. Not touched" % (what, mine[0], wanted[0]))
         elif not mine:
             found = next((real[name.lower()] for name in wanted if name.lower() in real), None)
-            add.append(found) if found else note.append("%s: this repo has no label %s" % (what, wanted[0]))
+            add.append(found) if found and found.lower() != data["queue_label"].lower() else note.append("%s: this repo has no label %s that can be added" % (what, wanted[0]))
 
     one("type", (issue["type"],) + OTHER_NAMES.get(issue["type"], ()), {n for t in TYPES for n in (t,) + OTHER_NAMES.get(t, ())})
     one("priority", (issue["priority"],), {p.lower() for p in PRIORITIES})
@@ -116,11 +117,13 @@ def judge(data):
         has = {name.lower() for name in i["labels"]}
         several = [p for p in PRIORITIES if p.lower() in has]
         held = [name for name in data["stop_labels"] if name.lower() in has]
-        if i["close_because"]:
-            state, why = ("human-required", "proposed to be closed: " + i["close_because"]) if re.search(r"#[0-9]+|\b[0-9a-f]{7,40}\b", i["close_because"]) \
+        doing = {pr["number"] for pr in data["open_pull_requests"] if i["id"] in pr["closes"]}
+        if doing:   # wave.py start would refuse the whole plan
+            state, why = "human-required", "pull request #%d is open and closes it" % min(doing)
+        elif i["close_because"]:
+            named = [n for n in re.findall(r"#([0-9]+)", i["close_because"]) if int(n) != i["id"]] or re.search(r"\b[0-9a-f]{7,40}\b", i["close_because"])
+            state, why = ("human-required", "proposed to be closed: " + i["close_because"]) if named \
                 else ("needs-evidence", "no pull request, commit or duplicate is named that would let it be closed: it stays open")
-        elif any(i["id"] in pr["closes"] for pr in data["open_pull_requests"]):   # wave.py start would refuse the whole plan
-            state, why = "human-required", "pull request #%d is open and closes it" % next(pr["number"] for pr in data["open_pull_requests"] if i["id"] in pr["closes"])
         elif held:
             state, why = "human-required", "it carries the label " + held[0]
         elif len(kinds(i)) > 1 and state == "ready":

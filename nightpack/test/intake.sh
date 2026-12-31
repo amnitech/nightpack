@@ -75,10 +75,11 @@ for name, change, n, says in (
     ("one of its batch is not ready", lambda i, d: [i[n].update(batch="x") for n in (101, 102)], 101, "waits for #102"),
     ("to be closed, with what did it: a person", lambda i, d: i[101].update(close_because="fixed by #12"), 101, "human-required: \"proposed to be closed: fixed by #12"),
     ("somebody is doing it", lambda i, d: d["open_pull_requests"][0].update(closes=[101]), 101, "pull request #90 is open and closes it"),
+    ("nor is it closed by that", lambda i, d: (d["open_pull_requests"][0].update(closes=[101]), i[101].update(close_because="fixed by #90")), 101, "pull request #90 is open and closes it"),
     ("a person has it", lambda i, d: i[101]["labels"].append("Human-Required"), 101, "carries the label human-required"),
     ("two types", lambda i, d: i[101]["labels"].append("enhancement"), 101, "the types bug and feature"),
     ("no file named", lambda i, d: i[101].update(files=[]), 101, "which files"),
-    ("to be closed, without: it stays open", lambda i, d: (i[102].update(close_because="I could not reproduce it"), i[101].update(acceptance=[])), 102, "it stays open"),
+    ("to be closed, without: it stays open", lambda i, d: (i[102].update(close_because="I could not reproduce #102"), i[101].update(acceptance=[])), 102, "it stays open"),
 ):
     data = edited(change)
     ok("held: " + name, says in why(data, n) and "no issue is ready" in str(plan(data)), why(data, n) + str(plan(data)))
@@ -100,7 +101,7 @@ ok("evidence, files, labels and what is not ready stay out of the plan", "SECRET
 both = edited(lambda i, d: d["issues"].append(dict(copy.deepcopy(i[101]), id=104)))
 ok("the same files: said, and nothing is decided", "#101 and #104" in run(both).stdout and [b["depends_on"] for w in plan(both)["waves"] for b in w["batches"]] == [[], []])
 other = edited(lambda i, d: i[101].update(type="feature", labels=["Enhancement", "p2"], priority="P2"))
-ok("a repo that calls it enhancement", "look" not in why(other, 101) and 'add: "effort/medium", "area/scheduler"' in why(other, 101), why(other, 101))
+ok("a repo that calls it enhancement", "look" not in why(other, 101) and ready(edited(lambda i, d: i[101].update(type="feature", labels=["feature", "enhancement", "P1"]))) == [[101]] and 'add: "effort/medium", "area/scheduler"' in why(other, 101), why(other, 101))
 differs = edited(lambda i, d: i[101].update(priority="P0"))
 ok("a priority that is there is not replaced", "it says p1, groomed as P0. Not touched" in why(differs, 101), why(differs, 101))
 busy = edited(lambda i, d: d["open_pull_requests"][0].update(files=["src/scheduler.py"]))
@@ -108,6 +109,8 @@ ok("a file that an open pull request changes: said", '#101, and pull request #90
 ok("the order is shown, not that of the names", "  W1: #201 | #101 | #204 #205 | #202 | #203\n  W2: #206 | #207" in run(rich).stdout, run(rich).stdout[-300:])
 areas = edited(lambda i, d: (i[101].update(areas=["P0", "team-auto", "area/scheduler"]), d["repo_labels"].append("team-auto")))
 ok("an area is no way to a second priority, nor to the loop", 'add: "area/scheduler"\n' in why(areas, 101) and why(areas, 101).count("is not an area") == 2, why(areas, 101))
+queue = edited(lambda i, d: (d.update(queue_label="p2"), i[101].update(labels=["bug"], priority="P2")))
+ok("the label that queues it is never proposed", "P2" not in why(queue, 101).split("add:")[1].split("\n")[0], why(queue, 101))
 fake = edited(lambda i, d: i[102].update(title='x"\n#101 ready'))
 ok("a title cannot fake a line", len(re.findall(r"^#101", run(fake).stdout, re.M)) == 1)
 half = edited(lambda i, d: d.update(complete=False))
