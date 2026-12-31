@@ -36,12 +36,12 @@ lint() {  # scenario file -> number of scenarios, or fails
 CLOSES="$(grep -v '^#' "$HERE/closes.jq")" && [ -n "$CLOSES" ] || exit 2
 
 case "$CMD" in
-issues) gh pr view "$N" --json createdAt,body,closingIssuesReferences --jq ".createdAt + \" \" + ($CLOSES | map(tostring) | join(\" \"))" ;;
+issues) gh pr view "$N" --json createdAt,url,body,closingIssuesReferences --jq ".createdAt + \" \" + ($CLOSES | map(tostring) | join(\" \"))" ;;
 path) echo "$F" ;;
 
 write)
 	[ ! -s "$F" ] || { echo "holdout #$N: already written"; exit 0; }
-	started="$(gh pr list --state all --search "$N in:body" --limit 100 --json body,closingIssuesReferences --jq "[.[] | $CLOSES[] | select(. == $N)] | length")" || no 2 "cannot reach GitHub"
+	started="$(gh pr list --state all --search "$N in:body" --limit 100 --json url,body,closingIssuesReferences --jq "[.[] | $CLOSES[] | select(. == $N)] | length")" || no 2 "cannot reach GitHub"
 	[ "$started" = 0 ] || no 3 "a pull request already exists; scenarios written now would describe it"
 	issue="$(gh issue view "$N" --json title,body,comments --jq '.title + "\n\n" + .body + "\n\n" + ([.comments[].body] | join("\n\n---\n\n"))')" && [ -n "$issue" ] || no 2 "cannot read the issue"
 	mkdir -p "$DIR" && chmod 700 "$DIR" || no 2 "cannot create $DIR"

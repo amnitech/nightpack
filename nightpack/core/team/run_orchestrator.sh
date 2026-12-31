@@ -90,14 +90,14 @@ if [ -z "$FORCE_ISSUE" ] && [ "$CAMPAIGN" = 0 ]; then
 	CLOSES="$(grep -v '^#' "$REPO/.team/closes.jq")"; B="${AUTOTEAM_BASE_BRANCH:-main}"
 	WANTED="$(gh issue list --label "$AUTOTEAM_BACKLOG_LABEL" --state open --limit 200 --json number,labels,stateReason \
 			--jq ".[] | select($GONE | not) | \"\\(.number) \\(.stateReason // \"\")\"")" \
-		&& TAKEN="$(gh pr list --state open --limit 200 --json labels,body,closingIssuesReferences \
+		&& TAKEN="$(gh pr list --state open --limit 200 --json labels,url,body,closingIssuesReferences \
 			--jq ".[] | select($GONE or any(.labels[].name; startswith(\"gate:\"))) | $CLOSES[]")" \
 		&& DEFAULT="$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name)" \
 		|| { echo "$(ts) SKIP: cannot read the issues and pull requests from GitHub" >> "$LOG"; exit 1; }
 	# GitHub closes an issue only when its pull request reaches the default branch. On another base it
 	# would stay open and be done again, so close it here, unless someone reopened it.
 	if [ -n "$WANTED" ] && [ "$DEFAULT" != "$B" ]; then
-		DONE="$(gh pr list --state merged --base "$B" --limit 200 --json body,closingIssuesReferences --jq ".[] | $CLOSES[]")" || exit 1
+		DONE="$(gh pr list --state merged --base "$B" --limit 200 --json url,body,closingIssuesReferences --jq ".[] | $CLOSES[]")" || exit 1
 		while read -r n why; do
 			[ "$why" != REOPENED ] && grep -qx "$n" <<< "$DONE" || continue
 			gh issue close "$n" --comment "Its pull request is merged into \`$B\`." >/dev/null && echo "$(ts) CLOSED #$n: merged into $B" >> "$LOG"
