@@ -213,6 +213,7 @@ again '.waves[1].batches[0].depends_on = []' 84 85; lands 86 "Closes #$fix"; nig
 ok "two corrections were not enough: tested first" "$(next) $(is)" " testing 0 2"; night green
 ok "then left open too"                      "$(next) $(is) $(jq -r '.done[0].left[0]' .team/journal/campaign/state.json)" "batch 1: #4 working 1 0 2 corrections were not enough"
 again . 88 89; opened 90 "Closes #$fix" '["human-required"]'; ok "not when a later batch stands on this wave" "$(next) $(is)" " blocked 0 1"
+w accept; w status; ok "you accept it so: the last reading is told, not 0 of 0" "$(is) $(grep -c 'accepted by you: 3 of 4 criteria met' "$tmp/out") $(grep -c 'not met: thing 2 works' "$tmp/out")" "working 1 0 1 1"
 free '.waves[1].batches[0].depends_on = []'; opened 91 "Closes #1, closes #2" '["human-required"]'; ok "a planned batch waits: it goes to the end, with what depends on it, and the rest goes on" "$(next) $(is) $(jq -c '[.waves[] | [.id, .batches[].id]]' .team/journal/campaign/plan.json)" 'batch 1: #4 working 0 0 [["W2","C"],["waiting","A","B"]]'
 w status; ok "the status names it"          "$(grep -c 'moved to the end, waiting for you: A (#1 #2), B (#3)' "$tmp/out")" 1
 lands 92 "Closes #4"; night green; says 1 | answers; ok "then nothing else is left: it needs you" "$(next) $(is)" " blocked 1 0"
