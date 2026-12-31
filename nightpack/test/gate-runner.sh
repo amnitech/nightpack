@@ -110,6 +110,8 @@ state '.no_answer = [] | .issues["70"].body = ("x" * 65000)'; pr 55 src/asked3.t
 state '.issues["70"].body = "It must round to cents"'; close 54; close 55
 pr 56 src/asked4.txt x '.body = "Closes #70" | .statusCheckRollup = [{name: "ci", status: "IN_PROGRESS", conclusion: ""}]'; run; was="$(got 56)"
 state '.issues["70"].body = "It must round to euros" | .prs["56"].statusCheckRollup = []'; run; ok "what was asked changes while it waits: read again" "$was / $(grep -c 'has changed since' "$tmp/out") $(lines "$tmp/reviews") $(grep -c 'round to euros' .team/journal/gates/56.asked.md)" "OPEN gate:green / 1 1 1"
+rm -f "$tmp/again"; pr 58 src/twice.txt x '.statusCheckRollup = [{name: "ci", status: "IN_PROGRESS", conclusion: ""}]'; run; git checkout -q b58; echo y >> src/twice.txt; git commit -qam more; git push -q origin b58; git checkout -q trunk
+state '.prs["58"].labels = ["gate:requested"]'; run; ok "a report that passed is shown to the next review too" "$(lines "$tmp/again")" 1; close 58
 pr 57 src/asked5.txt x '.body = "Closes #70" | .statusCheckRollup = [{name: "ci", status: "IN_PROGRESS", conclusion: ""}]'; run; rm .team/journal/approvals/*.asked
 state '.prs["57"].statusCheckRollup = []'; run; ok "approved before the criteria were kept: read again" "$(got 57) $(lines "$tmp/reviews")" "MERGED gate:green 1"
 rm -f "$tmp/again" "$tmp/heard"; pr 52 src/own.txt SMELL; echo 'sed -i s/SMELL/ok/ src/own.txt; git commit -qam fix; git push -q origin HEAD:b52; echo "I left the second one"' > "$tmp/fixer"; run; git checkout -q b52; git pull -q --ff-only origin b52; echo mine >> src/own.txt; git commit -qam mine; git push -q origin b52; git checkout -q trunk

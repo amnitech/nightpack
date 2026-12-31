@@ -29,6 +29,7 @@
 ### Learned from running it on a large private repo
 
 - The reviewer no longer starts from nothing on each round. It settles what it refused last time, refuses again only for real damage, and lists the rest as `LATER:`. After the merge those lines become one issue, which the loop does not pick up.
+- A new review is told of the one before even when that one passed: the same small point came back as a refusal after a hidden scenario had failed.
 - The reviewer of each pull request reads the issues it closes, and answers criterion by criterion. A diff alone never showed what was missing. A change that makes a check less strict without being asked is refused.
 - `AUTOTEAM_REQUIRED_CHECKS`: GitHub checks that must have passed. Before, a check that was skipped or never started stopped nothing.
 - `wave.py drop <batch>` takes one batch out of a running campaign. Its issues and its pull request stay open.

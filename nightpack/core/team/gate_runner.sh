@@ -459,7 +459,7 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 		echo "=== already approved at this commit, only the base moved" >> "$LOG"
 	else
 		git -C "$tree" checkout -q -f --detach "$sha" >>"$LOG" 2>&1 || { note="git checkout failed"; return; }
-		earlier="$(last_review "$pr")"; [ -n "$earlier" ] && [ "$(tail -1 "$earlier")" = "_verdict: CHANGES_REQUIRED_" ] || earlier=""
+		earlier="$(last_review "$pr")"   # one that passed too: what it called minor stays minor
 		answer="${earlier%.review.md}.fix.log"   # what the fixer of that report said, if this commit is its work
 		[ -n "$earlier" ] && [ -s "$answer" ] && [ "$(cut -d' ' -f2 "${answer%.fix.log}.fixed" 2>/dev/null)" = "$sha" ] || answer=""
 		t0="$(now)"
