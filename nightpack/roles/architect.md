@@ -36,6 +36,8 @@ Read `intent.json`, `picture.json`, `proof.json`. Decide what Nightpack may do h
 - **Profile**: what every agent that writes code reads first. `about`: the product and its parts, in a few lines. `skills`: the repo's own skills
   first, then nightpack's (`dev-workflow` for bugs and features, `issue-grooming`, `knowledge`), each with when to use it: name only those that
   help here. `habits`: how the owner works, each with its evidence (`survey-ways.json`), ten at most, and nothing the instructions already say.
+- `answers`: what the owner told since the first questions, `[{"asked": "…", "words": "…"}]`. The tests and the agents build on it.
+- No GitHub behind `origin` → no `"on"`: say so, and what the owner would have to do.
 - **Examples**: five to eight of their real issues and recent pull requests, and what would become of each: `alone` (nobody is asked; while
   `merging` is `"0"`, that means a pull request opened without a question), `waits`, `refused`.
 - **Promises**: what must be true once it is built, each with a way to try it. Seven are in every plan that has a loop, with these ids: `break`, `earlier`,

@@ -41,7 +41,8 @@ import known_red  # noqa: E402
 import steps  # noqa: E402
 
 LATE = 124
-# A break that does not compile stops every test, whatever they check.
+# A break that does not compile stops every test, whatever they check. This knows the usual words for it, not every one: the agent who
+# chose the break saw it, and the owner reads the tests.
 DEAD = re.compile(r"SyntaxError|IndentationError|ImportError|ModuleNotFoundError|Cannot find module|does not provide an export|error TS\d+|Transform failed|error during collection|errors during collection|no tests ran"
                   r"|could not compile|\[build failed\]|cannot find symbol|COMPILATION ERROR|syntax error|Parse error", re.I)
 COLOR = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
