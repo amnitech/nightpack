@@ -82,6 +82,9 @@ git reset -q --hard HEAD^; git push -qf origin main; to verify
 echo '# mine' >> .team/autoteam.config.sh; git commit -qam mine; git push -q origin main; no "the setup was edited on its way" 'as it is now' ready; git reset -q --hard HEAD^; git push -qf origin main; to verify
 echo '# mine' >> .team/autoteam.config.sh; no "the config was edited since" 'as it is now' ready
 git reset -q --hard origin/main; to verify; for _ in 1 2 3 4; do s back verify "they disagree"; to verify; done; s next; s back verify "still"; s next; ok "sent back for ever: a person" "$? $(said 'ask the owner')" "3 1"
+to attack; edit plan 'd["skills"] = [{"name": "no-such-skill", "when": "x"}]'; no "a skill that does not exist" 'no skill named' done plan
+edit plan 'd["skills"] = [{"name": "dev-workflow", "when": "a bug"}]; d["habits"] = [{"rule": "short titles", "evidence": "28 of 30"}]'; s done plan; s profile .; ok "the profile comes from the plan" "$? $(grep -c 'dev-workflow.: a bug' .team/profile.md) $(grep -c 'short titles _(28 of 30)' .team/profile.md)" "0 1 1"; git checkout -q .team/profile.md
+to verify; echo more >> .team/profile.md; git commit -qam own; edit build "d['commit'] = '$(git rev-parse HEAD)'; d['written'] = [{'path': '.team/profile.md', 'why': 'x'}]"; no "a profile that the owner did not read" 'not what the plan says' done build; git reset -q --hard HEAD^
 to intent; echo '{"claims": 3, "probes": 4}' > "$B/survey-code.json"; no "a file that holds something else" 'claims' done survey-code
 echo '{' > "$B/run.json"; no "a damaged state" 'is damaged' next
 }

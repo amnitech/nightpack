@@ -27,6 +27,11 @@ def picture():
     if not os.path.exists(at("findings")):
         f = json.load(open(os.path.join(KIT, "test/fixtures/example-findings.json"))); f["repo"]["root"] = repo; write("findings", f)
     return {"findings": sha(at("findings")), "contradictions": [], "unknown": []}
+def build():
+    run("profile", repo)   # part of the one commit of the setup
+    if git("status", "--porcelain", "--", ".team/profile.md") or not git("ls-files", ".team/profile.md"):
+        git("add", "-f", ".team/profile.md"); git("commit", "-q", "--amend", "--no-edit"); git("push", "-qf", "origin", "HEAD:" + git("branch", "--show-current"))
+    return {"tree": repo, "commit": git("rev-parse", "HEAD"), "config": sha(os.path.join(repo, ".team/autoteam.config.sh")), "written": [{"path": p, "why": "x"} for p in (".team/autoteam.config.sh", ".team/profile.md")]}
 MUST = ("break", "earlier", "reviewer", "journal", "pause", "alone")
 def verify():
     for m in MUST: open(os.path.join(B, "verify", m + ".txt"), "w").write("seen")
@@ -38,7 +43,7 @@ steps = [("intent", lambda: {"goal": "g", "never": [], "mode": "fast", "ceiling"
     ("plan", lambda: {"loop": "on", "merging": "0", "alone": [], "waits": [{"what": "x"}], "never": [{"what": "x"}], "examples": [], "few_examples": "a test", "about": "a shop", "skills": [], "habits": [], "rules": [], "uncovered": [],
         "promises": [{"id": m, "what": "x", "tried_by": "x"} for m in MUST], "settings": "x", "tolerances": "x", "where": "x", "cost": "x", "changes": "x", "stop": "x", "undo": "x"}),
     ("attack", lambda: {"by": "m", "read": "x", "plan": sha(at("plan")), "holes": []}), ("approval", None),
-    ("build", lambda: {"tree": repo, "commit": git("rev-parse", "HEAD"), "config": sha(os.path.join(repo, ".team/autoteam.config.sh")), "written": [{"path": ".team/autoteam.config.sh", "why": "x"}]}), ("verify", verify)]
+    ("build", build), ("verify", verify)]
 git("remote", "set-head", "origin", git("branch", "--show-current"))
 run("begin")
 for name, make in steps:
