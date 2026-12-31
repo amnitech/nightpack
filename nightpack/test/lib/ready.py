@@ -35,7 +35,7 @@ steps = [("intent", lambda: {"goal": "g", "never": [], "mode": "fast", "ceiling"
     ("survey-code", lambda: {"claims": say("parts", "depends", "danger", "untested", "start")}), ("survey-tests", lambda: {"claims": say("suites", "needs", "length", "red", "evals", "probes"), "probes": []}),
     ("survey-machines", lambda: {"claims": say("ci", "live", "others", "here")}), ("survey-ways", lambda: {"claims": say("rules", "habits", "skills", "private")}),
     ("picture", picture), ("proof", proof),
-    ("plan", lambda: {"loop": "on", "merging": "0", "alone": [], "waits": [{"what": "x"}], "never": [{"what": "x"}], "examples": [], "few_examples": "a test", "rules": [], "uncovered": [],
+    ("plan", lambda: {"loop": "on", "merging": "0", "alone": [], "waits": [{"what": "x"}], "never": [{"what": "x"}], "examples": [], "few_examples": "a test", "about": "a shop", "skills": [], "habits": [], "rules": [], "uncovered": [],
         "promises": [{"id": m, "what": "x", "tried_by": "x"} for m in MUST], "settings": "x", "tolerances": "x", "where": "x", "cost": "x", "changes": "x", "stop": "x", "undo": "x"}),
     ("attack", lambda: {"by": "m", "read": "x", "plan": sha(at("plan")), "holes": []}), ("approval", None),
     ("build", lambda: {"tree": repo, "commit": git("rev-parse", "HEAD"), "config": sha(os.path.join(repo, ".team/autoteam.config.sh")), "written": [{"path": ".team/autoteam.config.sh", "why": "x"}]}), ("verify", verify)]

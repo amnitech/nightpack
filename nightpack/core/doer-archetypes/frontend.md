@@ -37,6 +37,7 @@ Your task is passed in `$ARGUMENTS` (a backlog item + issue number; reviewer/val
 re-dispatched — treat them as the spec for this round).
 
 - `gh issue view <n>` — read the full issue and any prior comments.
+- If `.team/profile.md` exists, read it now: how this project works, and which skill to open for what. Open the one that fits before your first edit.
 - If `scripts/knowledge/kb.py` exists, run `python3 scripts/knowledge/kb.py route <files you will edit>`
   and `search <symptom>`, and read the matches: their invariants bind your change.
 - Read your memory (`MEMORY.md`) for prior runs, blockers, and lessons.

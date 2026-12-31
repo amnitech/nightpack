@@ -27,10 +27,13 @@ Read `intent.json`, `picture.json`, `proof.json`. Decide what Nightpack may do h
   `findings.json`: what is there is what gets proven and built. `tolerances`: what may differ later without asking again.
 - **Rules**: `blocked` (a hook refuses), `checked` (the gate refuses), `told` (written, for judgement). What the owner said must never
   happen is blocked or checked. Hooks already there stay; a conflict is shown.
+- **Profile**: what every agent that writes code reads first. `about`: the product and its parts, in a few lines. `skills`: the repo's own skills
+  first, then nightpack's (`dev-workflow` for bugs and features, `issue-grooming`, `knowledge`), each with when to use it: name only those that
+  help here. `habits`: how the owner works, each with its evidence (`survey-ways.json`), ten at most, and nothing the instructions already say.
 - **Examples**: five to eight of their real issues and recent pull requests, and what would become of each: `alone`, `waits`, `refused`.
 - **Promises**: what must be true once it is built, each with a way to try it. Six are in every plan, with these ids: `break`, `earlier`,
-  `reviewer`, `journal`, `pause`, `alone` (`steps.py` says what each means). Then yours: each hook refuses what it must in a worktree, each
-  doer finds the repo's skills.
+  `reviewer`, `journal`, `pause`, `alone` (`steps.py` says what each means). Then yours: each hook refuses what it must in a worktree, and
+  a fresh doer behaves (`core/behave.py`, id `doer`), at least one.
 - Whatever `proof.json` says no test notices goes in `uncovered`, with the file's name.
 - Another automation does the same work: say who stops, and how the owner checks it. Never two that merge.
 
@@ -40,6 +43,7 @@ Read `intent.json`, `picture.json`, `proof.json`. Decide what Nightpack may do h
  "examples": [{"ref": "#12", "outcome": "waits", "why": "…"}],
  "rules": [{"what": "…", "strength": "blocked", "how": "…", "never": "<the owner's words, copied, or absent>"}],
  "promises": [{"id": "break", "what": "…", "tried_by": "…"}],
+ "about": "…", "skills": [{"name": "…", "when": "…"}], "habits": [{"rule": "…", "evidence": "…"}],
  "uncovered": [{"what": "…", "would_cover": "…"}],
  "where": "…", "cost": "…", "changes": "…", "stop": "…", "undo": "…", "settings": "…", "tolerances": "…"}
 ```

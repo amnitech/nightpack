@@ -9,6 +9,7 @@ Usage: steps.py <repo> begin                 start; continue if it was interrupt
        steps.py <repo> done <step>           check the file of that step and close it
        steps.py <repo> back <step> <why>     a later step found a hole: this one is done again, and all that follows
        steps.py <repo> approve yes <words>   the owner's yes to the plan, and the owner's own words. Anything but yes is refused
+       steps.py <repo> profile <tree>        write .team/profile.md there, from the plan: what every agent that writes code reads first
        steps.py <repo> ready                 may the loop be switched on? Prints how far it may go
        steps.py <repo> status
 
@@ -115,6 +116,21 @@ def rows(data, key, *fields, least=1):
         if missing:
             raise Refused("%s[%d]: %s missing" % (key, i, ", ".join(missing)))
     return found
+
+
+PROFILE = ".team/profile.md"
+
+
+def profile_text(plan):
+    lines = ["# How this project works", "", "Written by the setup, from what this repo and its owner show. Read it before you write anything. `CLAUDE.md` or `AGENTS.md` wins where they differ.",
+             "", plan["about"].strip(), "", "## Which skill for what", ""]
+    lines += ["- `%s`: %s" % (s["name"], s["when"]) for s in plan["skills"]] or ["None fits: follow the steps of your own instructions."]
+    lines += ["", "Open the one that fits before your first edit, and name it in the pull request.", "", "## How work is done here", ""]
+    lines += ["- %s _(%s)_" % (h["rule"], h["evidence"]) for h in plan["habits"]] or ["Nothing was found that is not in the instructions."]
+    hard = [r for r in plan["rules"] if r["strength"] != "told"]
+    lines += ["", "## What is refused, whatever the reason", ""] + (["- %s" % r["what"] for r in hard] or ["Nothing beyond the gate."])
+    lines += ["", "Before any of it: does the problem still exist? If not, say so with the proof, and stop."]
+    return "\n".join(lines) + "\n"
 
 
 class Setup:
@@ -276,6 +292,13 @@ class Setup:
         for never in intent["never"]:
             if not any(r.get("never") == never["what"] and r["strength"] in ("blocked", "checked") for r in rules):
                 raise Refused("the owner said this must never happen: %r. It needs a rule with never set to that text, blocked or checked: telling an agent is not enough" % never["what"])
+        if not text(data.get("about")):
+            raise Refused("about: what this product is, for an agent that opens it for the first time, in a few lines")
+        rows(data, "habits", "rule", "evidence", least=0)
+        places = (os.path.join(self.repo, ".claude/skills"), os.path.join(install.CORE, "skills"), os.path.expanduser("~/.claude/skills"))
+        for skill in rows(data, "skills", "name", "when", least=0):
+            if not any(os.path.exists(os.path.join(d, skill["name"], "SKILL.md")) for d in places):
+                raise Refused("skills: there is no skill named %r, in the repo or in what comes with nightpack" % skill["name"])
         for row in rows(data, "examples", "ref", "outcome", "why", least=0):
             if row["outcome"] not in ("alone", "waits", "refused"):
                 raise Refused("examples: outcome must be alone, waits or refused")
@@ -313,6 +336,12 @@ class Setup:
         if data.get("plan") != sha(self.file("plan")) or data.get("yes") is not True or not text(data.get("words")):
             raise Refused("the owner approves with steps.py approve")
 
+    def profile(self, tree):
+        """How this project works, for every agent that writes here. Made from the plan: what the owner read is what they get."""
+        with open(os.path.join(tree, PROFILE), "w", encoding="utf-8") as fh:
+            fh.write(profile_text(self.read("plan")))
+        print("written: %s" % os.path.join(tree, PROFILE))
+
     def check_build(self, data):
         tree = data.get("tree")
         if not text(tree) or not os.path.isdir(tree):
@@ -340,6 +369,8 @@ class Setup:
         config = os.path.join(tree, install.CONFIG)
         if not os.path.exists(config) or data.get("config") != sha(config):
             raise Refused("config must be the sha256 of %s in %s, as it is now" % (install.CONFIG, tree))
+        if not os.path.exists(os.path.join(tree, PROFILE)) or install.read(os.path.join(tree, PROFILE)) != profile_text(self.read("plan")):
+            raise Refused("%s is not what the plan says: steps.py %s profile %s" % (PROFILE, self.repo, tree))
         known = self.read("proof").get("known_red")
         if known and sha(os.path.join(tree, ".team", "known-red.json")) != known["sha"]:
             raise Refused(".team/known-red.json is not the list that was proven and accepted: copy it from %s" % self.dir)
@@ -506,10 +537,10 @@ class Setup:
 
 
 def main(args):
-    if len(args) < 2 or args[1] not in ("begin", "next", "done", "back", "approve", "ready", "status"):
+    if len(args) < 2 or args[1] not in ("begin", "next", "done", "back", "approve", "profile", "ready", "status"):
         sys.exit(__doc__)
     repo, command, rest = args[0], args[1], args[2:]
-    if len(rest) != {"done": 1, "back": 2, "approve": 2}.get(command, 0) or (command in ("done", "back") and rest[0] not in NEEDS):
+    if len(rest) != {"done": 1, "profile": 1, "back": 2, "approve": 2}.get(command, 0) or (command in ("done", "back") and rest[0] not in NEEDS):
         print("usage: see steps.py, steps are: %s" % ", ".join(NEEDS), file=sys.stderr)
         return 2
     top = subprocess.run(["git", "-C", repo, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
