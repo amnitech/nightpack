@@ -43,12 +43,11 @@ One row per claim the report made. *Confirmed* cause means you read the path fro
 ## Open questions
 - <a decision only a person can make. Leave the section out if there is none.>
 
-<details><summary>Original report (author, YYYY-MM-DD)</summary>
-
-<the original body, word for word, images included>
-
-</details>
+Rewritten from the report of <YYYY-MM-DD>, which is in this issue's edit history.
 ```
+
+Leave names, addresses, tokens, raw logs and pictures of them out: say what they show. The edit history still holds a secret that was
+in the first text: tell the person, who revokes it and deletes that revision.
 
 # The title
 

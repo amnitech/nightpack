@@ -49,7 +49,9 @@ A PR that mentions an issue does not always fix it: check its diff against the c
 
 - Code: `file:line` on the default branch, not on whatever is checked out.
 - "It used to work": `git log -S'<expression>' -- <file>`. Find the commit that changed the behaviour.
-  If there is none, the claim is refuted, whoever made it.
+  None found proves nothing: the line may have moved, or it was a setting, the data or a deployment. Follow those, or
+  mark it unverifiable.
+- "It fails under load", "sometimes": a quiet run that passes refutes nothing. Say which measure would settle it.
 - "It broke today": is it the code, or what is deployed? Check which version is running before reading
   any source. Merged is not deployed.
 - What is already known: `python3 scripts/knowledge/kb.py search <symptom>`, if the repo has a bundle.
@@ -61,21 +63,14 @@ A PR that mentions an issue does not always fix it: check its diff against the c
 | Decision | When |
 |---|---|
 | **KEEP** | It already says what is wrong, where, and how to tell it is fixed. Rare. |
-| **REWRITE** | The usual case. New title, standard body, the original report kept word for word at the end. |
-| **CLOSE** | Only on evidence, named in the comment: the PR that fixed it, the duplicate, or what you ran and could not reproduce. |
+| **REWRITE** | The usual case. New title, standard body, and what the report said in your own words. GitHub keeps the original in the edit history. |
+| **CLOSE** | Only on evidence, named in the comment: the PR that fixed it, or the duplicate, with the same cause shown. "I could not reproduce it" is not evidence: keep it, and say what is missing. |
 
 Never close a feature request, or an issue that disputes a past decision, on your own judgement. Keep
 it, write the question under *Open questions*, and add the label that stops the loop (`paused` unless
 the repo's `.team/README.md` names another).
 
-**5. Label.** Exactly one priority, plus `bug` or `enhancement`. Leave the others alone.
-
-| | |
-|---|---|
-| `P0` | Production down, money wrong, data lost or exposed |
-| `P1` | A production bug users meet, or wrong numbers on screen, or every PR blocked |
-| `P2` | An improvement, a bug with an easy way around, a development-only defect |
-| `P3` | Polish |
+**5. Label.** One type, one priority, and only what is missing: [references/labels.md](references/labels.md).
 
 Do not add the label that queues an issue for the night loop unless you were asked to: that is the
 person's go.
@@ -89,6 +84,28 @@ person's go.
   be worked on at the same time.
 - **Open questions**: only what a person must decide. Never something the code could have answered, and
   never a decision you quietly made. Write criteria that hold whatever the answer.
+
+**Nothing private goes further.** A report may hold names, addresses, tokens, customer data, raw logs or screenshots of
+them. Do not repeat them in a comment, a body, a record or a plan: describe what they show. If a secret is in the open, tell
+the person at once, and only them.
+
+## A whole backlog, to run as a campaign
+
+Look first, change nothing: skip steps 4 and 5, and write one record per issue instead, all in one file outside the repo.
+The top of `.team/intake.py` says what a record holds. Then:
+
+```bash
+python3 .team/intake.py issues.json                          # what is ready, what each other one waits for, which labels are missing
+python3 .team/intake.py issues.json --plan > plan.json       # the plan, for .team/campaign_preview.py
+```
+
+The script applies the same rules each time: no criterion, a bug with nothing confirmed, two priorities or an issue it stands
+on that is not ready, and the issue waits. Do not argue with it by changing the record: find what is missing, or leave it out.
+Show the person both results. Apply comments, labels and closes only once they said yes, and only on issues whose `updatedAt` has
+not changed since. The campaign itself is theirs to start: with their yes, `--plan --automatic` writes the plan that
+`.team/wave.py start` takes.
+
+No `.team/intake.py` here? The report below is enough.
 
 ## Several at once
 
