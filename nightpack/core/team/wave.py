@@ -21,6 +21,7 @@ Usage: wave.py start <plan.json>   freeze this plan and begin. With --leave-open
        wave.py stop                end it. The loop goes back to the backlog label
        wave.py next                for run_orchestrator.sh: move on, and print the batches to do now
        wave.py active              is there one? 0 or 3, nothing else happens
+       wave.py room                for run_orchestrator.sh: how many pull requests may still be started, campaign or not
        wave.py refund              for run_orchestrator.sh: that wake started nobody, it does not count as a try
        wave.py cut                 for run_orchestrator.sh: the usage limit cut it off, that does not count either, five times
 Exit:  0 = done · 1 = could not, nothing changed · 2 = usage or refused · 3 = (next) no campaign is active
@@ -49,7 +50,7 @@ ROUNDS = 2      # corrections of one wave, then a person
 OFFERS = 5      # times a batch is given out without a pull request coming back, then a person
 TRIES = 3       # reviews without a result, or correction issues GitHub refused, then a person
 GATE = {"gate:" + s for s in ("requested", "running", "changes-required", "fixing", "unavailable", "green")}   # gate_runner.sh has it
-CHECKED = GATE - {"gate:green"}   # still to be tested, reviewed or fixed. run_orchestrator.sh counts the same ones
+CHECKED = GATE - {"gate:green"}   # still to be tested, reviewed or fixed
 NAMES = ("REPO", "BASE_BRANCH", "HUMAN_LABEL", "PAUSE_LABEL", "BACKLOG_LABEL", "AUTOMERGE", "NIGHTLY_CMD", "MORNING",
          "VALIDATOR_CMD", "REVIEW_TIMEOUT", "COOLDOWN_SECONDS", "PATH_PREPEND", "K")
 
@@ -194,6 +195,21 @@ class Campaign:
     def held(self, labels):
         return next((l for l in (self.cfg["HUMAN_LABEL"] or "human-required", self.cfg["PAUSE_LABEL"] or "paused") if l.lower() in labels), None)
 
+    def room(self, opened):
+        """How many may start, K, and how many are being checked, whoever opened them: they all go through the same gate, one at a time."""
+        most = int(self.cfg["K"]) if re.fullmatch("[0-9]+", self.cfg["K"]) and int(self.cfg["K"]) else 3   # what is not a number is not "no limit"
+        queue = [pr["number"] for pr in opened if CHECKED & set(pr["labels"]) and not pr["draft"] and not self.held(pr["labels"])]
+        # Those that wait for a broken base wait for its repair, which needs a place. K more at most: it may take a person.
+        stopped = sum(1 for n in queue if self.verdict(n) == "base-red")
+        return max(0, min(most - len(queue) + stopped, 2 * most - len(queue))), most, len(queue)
+
+    def verdict(self, n):
+        """What the gate said last of this pull request."""
+        try:
+            return (self.journal / "gates" / ("%d.tsv" % n)).read_text().rstrip("\n").split("\n")[-1].split("\t")[2]
+        except (OSError, IndexError):
+            return ""
+
     # ── One look at the current wave ────────────────────────────────────────────────────────────
     def default(self):
         if not self.main:
@@ -321,9 +337,7 @@ class Campaign:
                     later.append("batch %s waits for %s" % (batch["id"], ", ".join(waits)))
                 else:
                     todo.append((batch, detail, "batch %d" % number))
-            most = int(self.cfg["K"]) if self.cfg["K"].isdigit() and int(self.cfg["K"]) else 3
-            # Whoever opened them: they all go through the same gate, one at a time.
-            queue = sum(1 for pr in opened if CHECKED & set(pr["labels"]) and not pr["draft"] and not self.held(pr["labels"]))
+            room, most, queue = self.room(opened)
             todo.sort(key=lambda one: one[1] is None)   # what was cut off before what is new
             if person and not (todo or busy) and self.postpone([b for b in self.wave["batches"] if found[b["id"]][0] == "person"]):
                 continue
@@ -333,7 +347,7 @@ class Campaign:
                 self.advance(tip, left=person)
                 continue
             if todo or busy or person or later:
-                out = [self.offer(*one) for one in todo[:max(0, most - queue)]]
+                out = [self.offer(*one) for one in todo[:room]]
                 full = ["%d pull requests are still being checked, and AUTOTEAM_K is %d: %d more to start when there is room" % (queue, most, len(todo) - len(out))] if len(todo) > len(out) and queue else []
                 self.save("working" if todo or busy else "blocked", *person, *(later if person else []), *full)
                 return out
@@ -681,12 +695,17 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
 def main(args):
     leave = args[:1] == ["start"] and args[2:] == ["--leave-open"]
     args = args[:2] if leave else args
-    if not args or args[0] not in ("start", "status", "retry", "accept", "stop", "next", "active", "refund", "cut", "drop") or len(args) != (2 if args[0] in ("start", "drop") else 1):
+    if not args or args[0] not in ("start", "status", "retry", "accept", "stop", "next", "active", "room", "refund", "cut", "drop") or len(args) != (2 if args[0] in ("start", "drop") else 1):
         print(__doc__.split("\n\n")[2], file=sys.stderr)
         return 2
     command = args[0]
     path = os.path.abspath(args[1]) if command == "start" else None
     campaign = Campaign()
+    if command == "room":
+        out = run("gh", "pr", "list", "--state", "open", "--base", campaign.base, "--limit", "1000", "--json", "number,labels,isDraft,isCrossRepository",
+                  "--jq", ".[] | select(.isCrossRepository | not) | {number, draft: .isDraft, labels: [.labels[].name | ascii_downcase]} | tojson")
+        print("%d %d %d" % campaign.room([json.loads(line) for line in out.split("\n") if line]))
+        return 0
     if command not in ("status", "active"):
         campaign.claim()
     if command == "start":

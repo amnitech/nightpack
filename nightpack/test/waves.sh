@@ -163,7 +163,9 @@ opened 44 "Closes #8" '[]'; ok "K: what was cut off comes first" "$(next)" "batc
 state '.prs["44"].labels = ["gate:fixing"]'; opened 45 "nothing of ours" '["gate:changes-required"]'; config AUTOTEAM_K=2; ok "K: lowered below what is in progress: nothing is undone" "$(next) $(is)" " working 0 0"
 for i in 41 43 44; do state ".prs[\"$i\"].state = \"CLOSED\""; done; config; ok "K: another one's in the gate counts too" "$(next)" "batch 1: #1|batch 3: #3"; config AUTOTEAM_K=1; ok "K: even when it is all there is" "$(next) $(is)" " working 0 0"
 echo "$(tip) 900" > .team/journal/night-red; state '.issues["900"].state = "OPEN"'; ok "K: full, a red night: its repair gets in" "$(next)" "repair of the night run: #900"
-rm .team/journal/night-red; config; w stop; cp "$tmp/before" "$GH_STATE"; plan; w start "$tmp/plan.json"; next >/dev/null
+rm .team/journal/night-red; mkdir -p .team/journal/gates; state '.prs["45"].labels = ["gate:unavailable"]'; printf '1\tx\tbase-red\tat y\n' > .team/journal/gates/45.tsv; ok "K: one that waits for a broken base takes no place" "$(next)" "batch 1: #1"
+opened 46 "nor of ours" '["gate:unavailable"]'; cp .team/journal/gates/45.tsv .team/journal/gates/46.tsv; ok "K: twice K at most" "$(next) $(is)" " working 0 0"; rm -r .team/journal/gates
+config; w stop; cp "$tmp/before" "$GH_STATE"; plan; w start "$tmp/plan.json"; next >/dev/null
 drop() { w drop "$1"; echo "$? $(grep -c "$2" "$tmp/out")"; }
 ok "drop: not one that others wait for"     "$(drop A 'batch B waits for it') $(drop B 'batch C waits for it') $(drop Z 'no batch Z')" "2 1 2 1 2 1"
 ok "a later wave goes, this one stays"      "$(drop C .) $(jq -r '[.waves[].id, (.deferred | sort | join("+"))] | join(" ")' .team/journal/campaign/plan.json) $(next)" "0 2 W1 4+5 batch 1: #1 #2"
@@ -271,6 +273,7 @@ tip > .team/journal/night-wanted; ok "not twice on the same commit" "$(gate)" 2
 lands 14 "Closes #4"; { says 1; } | answers; echo 'touch "$T/repo/.team/PAUSE"' >> "$tmp/answer"; wake >/dev/null; gate >/dev/null
 ok "finished"                               "$(is)" "finished 2 0"; rm -f .team/PAUSE "$tmp/given"; bash .team/run_orchestrator.sh --campaign; ok "no campaign: what moved wakes nobody" "$([ -e "$tmp/given" ]; echo $?)" 1
 ok "back to the labels"                     "$(wake) $(grep -c 'PICK up to' "$tmp/given")" "0 1 1"
+ok "one named by hand: that one, alone"     "$(wake 5) $(grep -c '#5: PICK that one and no other' "$tmp/given") $(grep -c 'PICK up to' "$tmp/given")" "0 1 1 0"
 echo '{' > .team/journal/campaign/state.json; ok "a damaged campaign wakes nobody" "$(wake)" "1 0"
 ok "no file of ours is left behind"         "$(git status --porcelain | wc -l | tr -d ' ') $(ls -d .team/__pycache__ 2>/dev/null | wc -l | tr -d ' ')" "0 0"
 }
