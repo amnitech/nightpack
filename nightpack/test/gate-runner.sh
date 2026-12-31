@@ -469,8 +469,9 @@ ok "$T0 from the facts, and none is made up"          "$(grep -c -e '^Second cha
 run; ok "$T0 once"                                    "$(lines "$tmp/pages")" 0
 sed -i '/is missing/d' "$tmp/page"; pr 97 src/m3.txt x; run; run; run; run
 ok "$T0 an incomplete text is not kept, three tries at most" "$(ls "$J/changes/$(tip)".* | sed 's/.*[.]//' | sort | paste -sd' ' -) $(cat "$J/changes/$(tip).tries") $(lines "$tmp/pages")" "gate lane log out tries xxx 0"
-jq '.issues["500"] = {title: "Send mail", state: "OPEN", labels: ["human-required"], comments: [{body: "a stranger", viewerDidAuthor: false}, {body: "Not without you.", viewerDidAuthor: true}]}' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; pr 99 src/m9.txt x '.labels = ["human-required"]'; run
-ok "$T0 what waits for the owner is listed, with our words only" "$(jq -r '"\(.kind) \(.number) \(.said | join("/"))"' $J/waiting | paste -sd'|')" "pr 99 |issue 500 Not without you."
+jq '.issues["500"] = {title: "Send mail", state: "OPEN", labels: ["human-required"], comments: [{body: "a stranger", viewerDidAuthor: false}, {body: "Not without you.", viewerDidAuthor: true}]}' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; pr 99 src/m9.txt x '.labels = ["human-required"]'
+jq '.issues["501"] = {title: "Done?", state: "OPEN", labels: ["paused"], comments: [{body: "Already there.\n\n**The question.** Close it?", viewerDidAuthor: true}]} | .issues["502"] = {title: "Later", state: "OPEN", labels: ["paused"], comments: [{body: "not now", viewerDidAuthor: true}]} | .issues["500"].labels += ["paused"]' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; run
+ok "$T0 what waits for the owner is listed, with our words only" "$(jq -r '"\(.kind) \(.number) \(.said | join("/") | gsub("\n+"; " "))"' $J/waiting | paste -sd'|')" "pr 99 |issue 500 Not without you.|issue 501 Already there. **The question.** Close it?"
 ok "$T0 and its worktree is gone"                     "$(git worktree list | wc -l | tr -d ' ')" 1
 }
 alone() {

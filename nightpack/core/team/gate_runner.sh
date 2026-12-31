@@ -722,14 +722,16 @@ $1"; }
 }
 
 # ── The page a person reads before deciding on a risky change ───────────────────────────────────
-waiting_pass() {  # what waits for the owner, for the morning page: every open issue and pull request that carries $HUMAN
+waiting_pass() {  # what waits for the owner, for the morning page: every open issue and pull request that carries $HUMAN,
+	# and those that carry $HOLD when the last word there is a question: the others are the owner's own choice
 	[ "${AUTOTEAM_MORNING:-0}" = 1 ] || return 0
-	local kind out; out="$(mktemp "$J/.waiting.XXXXXX")" || return 0
-	for kind in pr issue; do
+	local kind label keep out; out="$(mktemp "$J/.waiting.XXXXXX")" || return 0
+	for kind in pr issue; do for label in "$HUMAN" "$HOLD"; do
+		keep=.; [ "$label" = "$HUMAN" ] || keep='select((.said[-1] // "") | test("(^|\\n)\\*\\*The question\\.\\*\\*"))'
 		# Words from outside never stand for ours: only comments of this account are kept. The page says when 100 are not all of them.
-		gh "$kind" list --state open --label "$HUMAN" --limit 100 --json number,title,url,comments \
-			--jq ".[] | {kind: \"$kind\", number, title, url, said: [.comments[]? | select(.viewerDidAuthor == true) | .body // empty | .[:4000]][-8:]} | tojson" >> "$out" || { rm -f "$out"; say "WARNING: could not list what waits for a person"; return 0; }
-	done
+		gh "$kind" list --state open --label "$label" --limit 100 --json number,title,url,comments,labels \
+			--jq ".[] | select(\"$label\" == \"$HUMAN\" or ([.labels[].name | ascii_downcase] | index(\"$(low "$HUMAN")\") | not)) | {kind: \"$kind\", number, title, url, said: [.comments[]? | select(.viewerDidAuthor == true) | .body // empty | .[:4000]][-8:]} | $keep | tojson" >> "$out" || { rm -f "$out"; say "WARNING: could not list what waits for a person"; return 0; }
+	done; done
 	mv "$out" "$J/waiting"
 }
 packet_pass() {
