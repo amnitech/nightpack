@@ -344,7 +344,7 @@ class Prover:
         found = []
         for n, part in enumerate(self.findings.get("parts") or [], 1):
             mine = lambda name: any(fnmatch.fnmatchcase(name, p) for p in part["paths"])
-            here, files = [p for p in probes if mine(p["file"])], [f for f in known if f and mine(f) and not steps.OF_TESTS.search(f)]
+            here, files = [p for p in probes if mine(p["file"])], [f for f in known if f and mine(f) and not steps.A_TEST.search(f)]
             blind, why = [p for p in here if not p["noticed"]], ""
             if not here:
                 why = "no line of it was broken"
