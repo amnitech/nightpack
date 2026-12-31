@@ -18,6 +18,11 @@
   "effort/high",
   "area/scheduler"
  ],
+ "stop_labels": [
+  "human-required",
+  "paused"
+ ],
+ "queue_label": "team-auto",
  "issues": [
   {
    "id": 101,
@@ -47,7 +52,7 @@
     "Ten minutes waiting for a worker leaves the full five-minute execution budget.",
     "Execution exceeding five minutes still times out."
    ],
-   "close": false,
+   "close_because": "",
    "files": [
     "src/scheduler.py"
    ],
@@ -72,17 +77,17 @@
    "claims": [
     {
      "claim": "It fails under load",
-     "verdict": "UNVERIFIED",
+     "verdict": "UNVERIFIABLE",
      "evidence": "an idle run passed, which says nothing about load"
     },
     {
      "claim": "It used to work",
-     "verdict": "UNVERIFIED",
+     "verdict": "UNVERIFIABLE",
      "evidence": "no commit found; the expression may have been moved"
     }
    ],
    "acceptance": [],
-   "close": false,
+   "close_because": "",
    "files": [],
    "depends_on": [],
    "batch": "",
@@ -112,7 +117,7 @@
    "acceptance": [
     "The worker keeps one timer."
    ],
-   "close": false,
+   "close_because": "",
    "files": [],
    "depends_on": [],
    "batch": "",

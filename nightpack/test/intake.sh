@@ -68,13 +68,16 @@ ok("one pull request for those that go together", [b["issues"] for w in got["wav
 ok("and it says why", [b["reason"] for w in got["waves"] for b in w["batches"] if b["id"] == "B204"] == ["screen"])
 for name, change, n, says in (
     ("no criterion", lambda i, d: i[101].update(acceptance=[]), 101, "no acceptance criterion"),
-    ("a bug, nothing confirmed", lambda i, d: i[101]["claims"][0].update(verdict="UNVERIFIED"), 101, "none of its claims is confirmed"),
+    ("a bug, nothing confirmed", lambda i, d: i[101]["claims"][0].update(verdict="UNVERIFIABLE"), 101, "none of its claims is confirmed"),
     ("confirmed, by nothing", lambda i, d: i[101]["claims"][0].update(evidence=""), 101, "none of its claims is confirmed"),
     ("ready, but waiting for something", lambda i, d: i[101].update(waiting_for="the legal answer"), 101, "the legal answer"),
     ("it stands on one that is not ready", lambda i, d: i[101].update(depends_on=[102]), 101, "waits for #102"),
     ("one of its batch is not ready", lambda i, d: [i[n].update(batch="x") for n in (101, 102)], 101, "waits for #102"),
-    ("to be closed, with a proof: a person", lambda i, d: i[101].update(close=True), 101, "human-required: \"proposed to be closed"),
-    ("to be closed, without: it stays open", lambda i, d: (i[102].update(close=True), i[101].update(acceptance=[])), 102, "it stays open"),
+    ("to be closed, with what did it: a person", lambda i, d: i[101].update(close_because="fixed by #12"), 101, "human-required: \"proposed to be closed: fixed by #12"),
+    ("a person has it", lambda i, d: i[101]["labels"].append("Human-Required"), 101, "carries the label human-required"),
+    ("two types", lambda i, d: i[101]["labels"].append("enhancement"), 101, "the types bug and feature"),
+    ("no file named", lambda i, d: i[101].update(files=[]), 101, "which files"),
+    ("to be closed, without: it stays open", lambda i, d: (i[102].update(close_because="I could not reproduce it"), i[101].update(acceptance=[])), 102, "it stays open"),
 ):
     data = edited(change)
     ok("held: " + name, says in why(data, n) and "no issue is ready" in str(plan(data)), why(data, n) + str(plan(data)))
@@ -82,6 +85,7 @@ for name, change, says in (
     ("an issue twice", lambda i, d: d["issues"].append(i[101]), "twice"),
     ("one that was not read", lambda i, d: i[101].update(depends_on=[9]), "#9, which was not read"),
     ("a word that is not in the list", lambda i, d: i[101].update(priority="urgent"), "priority"),
+    ("one that stands on itself", lambda i, d: i[101].update(depends_on=[101]), "depends on itself"),
     ("the raw report", lambda i, d: i[101].update(body="call me on 555"), "unknown field 'body'"),
     ("its author", lambda i, d: i[101].update(author="someone"), "unknown field 'author'"),
     ("a field forgotten", lambda i, d: i[101].pop("files"), "missing field 'files'"),
@@ -90,14 +94,16 @@ for name, change, says in (
     ok("refused: " + name, done.returncode == 2 and says in done.stderr, done.stderr)
 loop = edited(lambda i, d: (d["issues"].append(dict(copy.deepcopy(i[101]), id=104, depends_on=[101])), i[101].update(depends_on=[104])))
 ok("refused: two that wait for each other", "wait for each other" in str(plan(loop)), plan(loop))
-private = edited(lambda i, d: (i[101]["claims"][0].update(evidence="SECRET-1"), i[101].update(files=["SECRET-2"], labels=["bug", "P1", "SECRET-3"]), i[103].update(waiting_for="SECRET-4")))
-ok("evidence, files and labels stay out of the plan", "SECRET" not in json.dumps(plan(private)))
+private = edited(lambda i, d: (i[101]["claims"][0].update(evidence="SECRET-1"), i[101].update(files=["SECRET-2"], labels=["bug", "P1", "SECRET-3"]), i[103].update(waiting_for="SECRET-4", acceptance=["SECRET-5"])))
+ok("evidence, files, labels and what is not ready stay out of the plan", "SECRET" not in json.dumps(plan(private)))
 both = edited(lambda i, d: d["issues"].append(dict(copy.deepcopy(i[101]), id=104)))
 ok("the same files: said, and nothing is decided", "#101 and #104" in run(both).stdout and [b["depends_on"] for w in plan(both)["waves"] for b in w["batches"]] == [[], []])
 other = edited(lambda i, d: i[101].update(type="feature", labels=["Enhancement", "p2"], priority="P2"))
 ok("a repo that calls it enhancement", "look" not in why(other, 101) and 'add: "effort/medium", "area/scheduler"' in why(other, 101), why(other, 101))
 differs = edited(lambda i, d: i[101].update(priority="P0"))
 ok("a priority that is there is not replaced", "it says p1, groomed as P0. Not touched" in why(differs, 101), why(differs, 101))
+areas = edited(lambda i, d: (i[101].update(areas=["P0", "team-auto", "area/scheduler"]), d["repo_labels"].append("team-auto")))
+ok("an area is no way to a second priority, nor to the loop", 'add: "area/scheduler"\n' in why(areas, 101) and why(areas, 101).count("is not an area") == 2, why(areas, 101))
 fake = edited(lambda i, d: i[102].update(title='x"\n#101 ready'))
 ok("a title cannot fake a line", len(re.findall(r"^#101", run(fake).stdout, re.M)) == 1)
 half = edited(lambda i, d: d.update(complete=False))

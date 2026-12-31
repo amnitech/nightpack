@@ -10,22 +10,25 @@ Usage: python3 intake.py FILE                      what it would do, to read
 Exit:  0 = done · 1 = cannot read the file · 2 = bad usage or record
 
 The file: {"schema_version": 1, "synthetic": false, "repository": "owner/name", "base": "<commit>", "complete": true,
-"campaign": "<name>", "repo_labels": [every label the repo has], "issues": [records]}. A record, every field present:
-  id, title        of the issue
+"campaign": "<name>", "repo_labels": [every label the repo has], "stop_labels": [AUTOTEAM_HUMAN_LABEL and AUTOTEAM_PAUSE_LABEL of
+.team/autoteam.config.sh], "queue_label": AUTOTEAM_BACKLOG_LABEL, "issues": [records]}. A record, every field present:
+  id, title        of the issue. The title goes into the plan: without a name or an address in it
   revision         when it was last changed, as a number: date -d <updatedAt> +%s. If it differs later, groom it again
   labels           those it has now
   type, priority, effort, areas     your judgement: see the lists below. Areas are label names of the repo
   readiness        ready, needs-evidence, blocked or human-required
   waiting_for      in one sentence, what evidence, event or decision is missing. "" if ready
-  claims           [{"claim", "verdict": CONFIRMED, REFUTED or UNVERIFIED, "evidence"}], in your words, never the report's
+  claims           [{"claim", "verdict": CONFIRMED, REFUTED or UNVERIFIABLE, "evidence"}], in your words, never the report's
   acceptance       ["Given ..., when ..., then ..."]
-  close            true to propose closing it. It takes a CONFIRMED claim that says why
-  files            what a fix should touch
+  close_because    to propose closing it: what makes it useless, naming the pull request or the commit that did it, or the
+                   duplicate, e.g. "fixed by #12". Else ""
+  files            what a fix should touch, one at least if it is ready
   depends_on       issues whose change must be there first. The same files are no reason
   batch            a name shared by the issues that one pull request should do together, "" if alone
   test_profile     what it takes to test it, e.g. unit, browser
 """
 import json
+import re
 import sys
 
 sys.dont_write_bytecode = True   # nothing of ours is left in .team/
@@ -34,7 +37,7 @@ import campaign_preview as plans  # noqa: E402
 TYPES = ("bug", "feature", "docs", "chore", "question", "security", "performance", "breaking")
 PRIORITIES = ("P0", "P1", "P2", "P3")
 EFFORTS = ("low", "medium", "high")
-VERDICTS = ("CONFIRMED", "REFUTED", "UNVERIFIED")
+VERDICTS = ("CONFIRMED", "REFUTED", "UNVERIFIABLE")
 OTHER_NAMES = {"feature": ("enhancement", "feature-request"), "docs": ("documentation",)}   # what repos call the same type
 WAVE = 5   # batches read together at the end of a wave: more, and nobody can tell what broke what
 
@@ -50,20 +53,28 @@ RECORD = plans.record({
     "type": plans.choice(TYPES), "priority": plans.choice(PRIORITIES), "effort": plans.choice(EFFORTS), "areas": plans.references(plans.text, empty=True),
     "readiness": plans.choice(plans.READINESS), "waiting_for": words, "acceptance": plans.references(plans.text, empty=True),
     "claims": plans.listed(plans.record({"claim": plans.text, "verdict": plans.choice(VERDICTS), "evidence": words}), empty=True),
-    "close": plans.flag, "files": plans.references(plans.text, empty=True), "depends_on": plans.references(plans.number, empty=True),
+    "close_because": words, "files": plans.references(plans.text, empty=True), "depends_on": plans.references(plans.number, empty=True),
     "batch": words, "test_profile": plans.text,
 })
 INTAKE = plans.record({**{name: plans.PLAN_FIELDS[name] for name in ("schema_version", "synthetic", "repository", "base", "complete", "campaign")},
-                       "repo_labels": plans.references(plans.text, empty=True), "issues": plans.listed(RECORD, empty=True)})
+                       "repo_labels": plans.references(plans.text, empty=True), "stop_labels": plans.references(plans.text), "queue_label": plans.text, "issues": plans.listed(RECORD, empty=True)})
 
 
 def proven(issue):
     return any(c["verdict"] == "CONFIRMED" and c["evidence"] for c in issue["claims"])
 
 
-def labels(issue, known):
+def kinds(issue):
+    """The types its labels say."""
+    has = {name.lower() for name in issue["labels"]}
+    return [t for t in TYPES if has & {t, *OTHER_NAMES.get(t, ())}]
+
+
+def labels(issue, data):
     """The labels to add, and what a person has to look at. One that is there is never replaced or removed."""
-    real = {name.lower(): name for name in known}
+    real = {name.lower(): name for name in data["repo_labels"]}
+    others = {n for t in TYPES for n in (t,) + OTHER_NAMES.get(t, ())} | {p.lower() for p in PRIORITIES} | {"effort/" + e for e in EFFORTS}
+    others |= {name.lower() for name in data["stop_labels"] + [data["queue_label"]]}
     has = {name.lower() for name in issue["labels"]}
     add, note = [], []
 
@@ -82,25 +93,36 @@ def labels(issue, known):
     if any(name.startswith("effort/") for name in list(real) + list(has)):   # not every repo uses them
         one("effort", ("effort/" + issue["effort"],), {"effort/" + e for e in EFFORTS})
     for area in issue["areas"]:
-        if area.lower() not in real:
+        if area.lower() in others:
+            note.append("area: %s is not an area" % area)
+        elif area.lower() not in real:
             note.append("area: this repo has no label %s" % area)
         elif area.lower() not in has:
             add.append(real[area.lower()])
     return add, note
 
 
-def judge(issues):
+def judge(data):
     """id -> (readiness, why). What the record says, unless a rule is stricter."""
-    out = {}
+    out, issues = {}, data["issues"]
     for i in issues:
         state, why = i["readiness"], i["waiting_for"]
-        several = [p for p in PRIORITIES if p.lower() in {name.lower() for name in i["labels"]}]
-        if i["close"]:
-            state, why = ("human-required", "proposed to be closed") if proven(i) else ("needs-evidence", "nothing proven says that it can be closed: it stays open")
+        has = {name.lower() for name in i["labels"]}
+        several = [p for p in PRIORITIES if p.lower() in has]
+        held = [name for name in data["stop_labels"] if name.lower() in has]
+        if i["close_because"]:
+            state, why = ("human-required", "proposed to be closed: " + i["close_because"]) if re.search(r"#[0-9]+|\b[0-9a-f]{7,40}\b", i["close_because"]) \
+                else ("needs-evidence", "no pull request, commit or duplicate is named that would let it be closed: it stays open")
+        elif held:
+            state, why = "human-required", "it carries the label " + held[0]
+        elif len(kinds(i)) > 1 and state == "ready":
+            state, why = "human-required", "it has the types %s" % " and ".join(kinds(i))
         elif len(several) > 1 and state == "ready":
             state, why = "human-required", "it has the priorities %s" % " and ".join(several)
         elif state == "ready" and not i["acceptance"]:
             state, why = "needs-evidence", "no acceptance criterion: nobody could tell that it is done"
+        elif state == "ready" and not i["files"]:
+            state, why = "needs-evidence", "nobody said which files a fix touches"
         elif state == "ready" and i["type"] == "bug" and not proven(i):
             state, why = "needs-evidence", "a bug, and none of its claims is confirmed"
         elif state == "ready" and why:
@@ -128,13 +150,15 @@ def check(data):
         known[i["id"]] = i
     for i in data["issues"]:
         for n in i["depends_on"]:
+            if n == i["id"]:
+                raise plans.PlanError("issue %d depends on itself" % n)
             if n not in known:
                 raise plans.PlanError("issue %d depends on #%d, which was not read. Leave it out if it is closed" % (i["id"], n))
     data["issues"].sort(key=lambda i: i["id"])   # the order of the file changes nothing
 
 
 def plan(data, automatic=False):
-    state = judge(data["issues"])
+    state = judge(data)
     ready = [i for i in data["issues"] if state[i["id"]][0] == "ready"]
     groups = {}
     for i in ready:
@@ -160,7 +184,7 @@ def plan(data, automatic=False):
     out.update(
         progression="automatic" if automatic else "supervised", auto_merge=automatic,
         issues=[dict(id=i["id"], title=i["title"], revision=i["revision"], readiness=state[i["id"]][0],
-                     acceptance=[dict(id="%d.%d" % (i["id"], n), criterion=text) for n, text in enumerate(i["acceptance"], 1)]) for i in data["issues"]],
+                     acceptance=[dict(id="%d.%d" % (i["id"], n), criterion=text) for n, text in enumerate(i["acceptance"], 1) if state[i["id"]][0] == "ready"]) for i in data["issues"]],
         waves=[dict(id="W%d" % (n // WAVE + 1), batches=order[n:n + WAVE]) for n in range(0, len(order), WAVE)],
         deferred=[i["id"] for i in data["issues"] if state[i["id"]][0] != "ready"])
     if not order:
@@ -169,7 +193,7 @@ def plan(data, automatic=False):
 
 
 def report(data):
-    show, state, lines = json.dumps, judge(data["issues"]), []   # quoted: a title cannot fake a line of this report
+    show, state, lines = json.dumps, judge(data), []   # quoted: a title cannot fake a line of this report
     ready = [i for i in data["issues"] if state[i["id"]][0] == "ready"]
     lines.append("%s: %d issues read, %d ready. Nothing was changed." % (data["repository"], len(data["issues"]), len(ready)))
     if not data["complete"]:
@@ -177,7 +201,7 @@ def report(data):
     for i in data["issues"]:
         kind, why = state[i["id"]]
         lines += ["", "#%d %s" % (i["id"], show(i["title"], ensure_ascii=False)), "  %s%s" % (kind, ": " + show(why, ensure_ascii=False) if why else "")]
-        add, note = labels(i, data["repo_labels"])
+        add, note = labels(i, data)
         lines += ["  add: " + ", ".join(show(x, ensure_ascii=False) for x in add)] if add else []
         lines += ["  look: " + show(x, ensure_ascii=False) for x in note]
         lines += ["  %s: %s" % (c["verdict"].lower(), show(c["claim"] + (" (%s)" % c["evidence"] if c["evidence"] else ""), ensure_ascii=False)) for c in i["claims"]]

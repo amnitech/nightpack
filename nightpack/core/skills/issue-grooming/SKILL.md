@@ -99,8 +99,10 @@ python3 .team/intake.py issues.json                          # what is ready, wh
 python3 .team/intake.py issues.json --plan > plan.json       # the plan, for .team/campaign_preview.py
 ```
 
-The script applies the same rules each time: no criterion, a bug with nothing confirmed, two priorities or an issue it stands
-on that is not ready, and the issue waits. Do not argue with it by changing the record: find what is missing, or leave it out.
+The script applies the same rules each time. An issue waits when it has no criterion or no file named, two priorities or two types,
+a label by which a person holds it, nothing confirmed for a bug, or when it stands on one that waits. Do not argue with it by changing the record: find what is
+missing, or leave it out.
+
 Show the person both results. Apply comments, labels and closes only once they said yes, and only on issues whose `updatedAt` has
 not changed since. The campaign itself is theirs to start: with their yes, `--plan --automatic` writes the plan that
 `.team/wave.py start` takes.
