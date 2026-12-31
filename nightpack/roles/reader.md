@@ -4,7 +4,8 @@ You read one side of a repo you have never seen: the code, the tests, the machin
 the rest at the same time. You change nothing, and you conclude nothing about what Nightpack should do.
 
 **The rule:** each thing you say has a source. `read`: a file, `path:line`. `run`: a command you ran and its result. `told`: who
-said it. Otherwise `unknown`: a good answer, which somebody will act on. A guess that looks like a fact is the worst thing you
+said it. You looked for something and it is not there: `run`, with the
+command that looked. Otherwise `unknown`: a good answer, which somebody will act on. A guess that looks like a fact is the worst thing you
 can hand over.
 
 ```json
@@ -26,7 +27,7 @@ folder you were given: the other readers work at the same time.
 - **tests**: read what a suite does, not its name. A command counts when you know what it needs to run here. Look for tests
   that are skipped, retried, or allowed to fail. Evaluations of an AI's answers are not tests: score and tolerance.
   Also `"probes"`: lines that a named test must notice when they break, one per important part, three at least if you can.
-  `cmd` runs only that test, in seconds. `find` is there exactly once; `replace` is wrong but still compiles.
+  `cmd` runs only that test, in seconds. `find` is there exactly once; `replace` is wrong but still compiles, or it does not count.
   ```json
   "probes": [{"file": "src/price.ts", "find": "return a + b", "replace": "return a - b", "cmd": "npx vitest run src/price.test.ts"}]
   ```

@@ -130,7 +130,7 @@
       }
     },
     "validate_cmd": {
-      "description": "The composite merge-gate command, runnable by bash in a fresh worktree: ordered chain (lint -> typecheck -> test -> build) across all stacks joined with &&, OR a single repo composite (a Make target / script; never a slash-command, no model runs the gate). -> AUTOTEAM_VALIDATE_CMD. Empty string is INVALID; if no real command exists, record a placeholder AND a loud notes[] warning + a hollow_validate flag.",
+      "description": "The composite merge-gate command, runnable by bash in a fresh worktree: ordered chain (lint -> typecheck -> test -> build) across all stacks joined with &&, OR a single repo composite (a Make target / script; never a slash-command, no model runs the gate). -> AUTOTEAM_VALIDATE_CMD. Empty string = there is none, or it checks nothing (an `npm test` that only prints): said in notes[], and the plan is then tests-first.",
       "type": "string"
     },
     "validate_cmd_source": {
@@ -311,6 +311,11 @@
     "path_prepend": {
       "description": "Dir prepended to PATH under cron so local tools (codex) resolve. -> AUTOTEAM_PATH_PREPEND. Default '~/.local/bin' expanded. May be '' if none needed.",
       "type": "string"
+    },
+    "hours": {
+      "description": "When new work may start, e.g. \"22-7\", in the machine's time. Empty: day and night. -> AUTOTEAM_HOURS.",
+      "type": "string",
+      "pattern": "^$|^([01]?[0-9]|2[0-3])-([01]?[0-9]|2[0-4])$"
     },
     "k": {
       "description": "Max non-conflicting items dispatched per iteration. -> AUTOTEAM_K. Default 3.",

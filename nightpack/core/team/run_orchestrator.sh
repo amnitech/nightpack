@@ -27,6 +27,15 @@ if [ -e "$REPO/.team/PAUSE" ]; then
 	echo "$(ts) PAUSED: $(cat "$REPO/.team/PAUSE" 2>/dev/null)" >> "$LOG"; exit 0
 fi
 
+# Only at the hours the owner chose. An issue named by hand is started at any hour.
+hours() {
+	[ -n "${AUTOTEAM_HOURS:-}" ] && [ -z "$FORCE_ISSUE" ] || return 0
+	[[ "$AUTOTEAM_HOURS" =~ ^([01]?[0-9]|2[0-3])-([01]?[0-9]|2[0-4])$ ]] || { echo "$(ts) ERROR: AUTOTEAM_HOURS must look like 22-7, nothing starts" >> "$LOG"; return 1; }
+	local from=$((10#${BASH_REMATCH[1]})) to=$((10#${BASH_REMATCH[2]})) h=$((10#$(date +%H)))
+	if [ "$from" -lt "$to" ]; then [ "$h" -ge "$from" ] && [ "$h" -lt "$to" ]; else [ "$h" -ge "$from" ] || [ "$h" -lt "$to" ]; fi \
+		|| { echo "$(ts) SKIP: outside the hours $AUTOTEAM_HOURS" >> "$LOG"; return 1; }
+}
+
 # Adaptive cooldown — after a quota/credit hit we back off until the reset.
 if [ -e "$COOLDOWN" ]; then
 	until=$(cat "$COOLDOWN" 2>/dev/null || echo 0); now=$(date +%s)
@@ -45,6 +54,9 @@ rm -f "$REPO/.team/journal/campaign/wake"   # gate_runner.sh asks again until so
 # (one batch at a time; the next hourly fire skips while this one holds the lock).
 # Counting `agent-*` worktrees was unreliable: prior-session worktrees inflate it.
 # The K limit is enforced inside the playbook.
+
+# What was merged meanwhile goes live at any hour.
+hours || { "$REPO/.team/deploy.sh" 2>&1 | sed "s/^/$(ts) /" >> "$LOG"; exit 0; }
 
 # Without its playbook the agent would only get "do one iteration", with every permission.
 [ -s "$REPO/.team/orchestrator.md" ] || { echo "$(ts) ERROR: .team/orchestrator.md is missing, nothing started" >> "$LOG"; exit 1; }
@@ -101,6 +113,7 @@ if [ -z "$FORCE_ISSUE" ] && [ "$CAMPAIGN" = 0 ]; then
 	echo "$(ts) WAITING: $WAITING" >> "$LOG"
 fi
 
+hours || { [ "$CAMPAIGN" = 0 ] || python3 "$REPO/.team/wave.py" refund 2>>"$LOG"; exit 0; }   # what came before may have taken an hour
 git fetch origin --quiet 2>/dev/null || true
 echo "$(ts) START engine=claude-p force_issue=${FORCE_ISSUE:-none}" >> "$LOG"
 

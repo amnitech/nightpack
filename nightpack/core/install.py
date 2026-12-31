@@ -99,7 +99,7 @@ def config_values(f):
         "REPO": f["repo"]["root"], "BASE_BRANCH": f["repo"]["default_branch"],
         "WORKTREE_PREFIX": f["worktree_prefix"], "VALIDATE_CMD": f["validate_cmd"],
         "DOERS": " ".join(d + "-engineer" for d in doer_domains(f)),
-        "DEPLOY_HINT": f["deploy"].get("cmd") or "nothing to run: a merge is live",
+        "DEPLOY_HINT": f["deploy"].get("cmd") or "nothing to run after a merge",
         "PROTECTED_PATHS": " · ".join(f["protected_paths"]),
         "HUMAN_REQUIRED_CLASSES": f["human_required_classes"],
         "VALIDATOR_CMD": f["inventory"]["validator"].get("resolved_cmd"),
@@ -112,7 +112,7 @@ def config_values(f):
                        "fix_rounds": "FIX_ROUNDS", "light_paths": "LIGHT_PATHS", "light_max_lines": "LIGHT_MAX_LINES",
                        "gate_paths": "GATE_PATHS", "automerge": "AUTOMERGE", "max_diff_lines": "MAX_DIFF_LINES",
                        "sensitive_paths": "SENSITIVE_PATHS", "review_packet": "PACKET", "holdout": "HOLDOUT",
-                       "holdout_cmd": "HOLDOUT_CMD", "nightly_cmd": "NIGHTLY_CMD", "required_checks": "REQUIRED_CHECKS", "night_at": "NIGHT_AT", "morning": "MORNING"}.items():
+                       "holdout_cmd": "HOLDOUT_CMD", "nightly_cmd": "NIGHTLY_CMD", "required_checks": "REQUIRED_CHECKS", "night_at": "NIGHT_AT", "hours": "HOURS", "morning": "MORNING"}.items():
         values[key] = f.get(field)
     text = {}
     for key, v in values.items():

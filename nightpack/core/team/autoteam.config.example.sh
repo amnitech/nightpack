@@ -22,6 +22,8 @@ AUTOTEAM_DOERS="<backend-doer> <frontend-doer>"   # agents that write code: .cla
 AUTOTEAM_MODEL="opus"
 AUTOTEAM_MAX_TURNS="400"                          # for one run of the orchestrator or of the fixer
 AUTOTEAM_RUN_TIMEOUT="7200"                       # seconds; a run that lasts longer is stopped
+AUTOTEAM_HOURS=""                                 # new work starts only then, e.g. "22-7", in this machine's time. "" = day and night.
+                                                  # What has begun finishes, and the gate goes on with what is ready
 AUTOTEAM_COOLDOWN_SECONDS="18000"                 # how long to sleep once your plan's usage limit is reached
 
 # ── The checks. Shell commands, run in a fresh worktree of the pull request merged with the base branch. ──

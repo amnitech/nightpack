@@ -70,6 +70,9 @@ python3 <skill>/core/steps.py . next      # who does what now
 | `build` | [builder](roles/builder.md) | files, rules, agents and skills, on a branch |
 | `verify` | [verifier](roles/verifier.md), who built nothing | every promise of the plan, tried |
 
+A repo with few or no tests takes the same road twice. The first plan is about tests only: a [tester](roles/tester.md) writes them, `prove.py --tests`
+shows that each one turns red when its line breaks, the owner merges them, and `steps.py` says how to go on to the plan of the loop.
+
 The owner then merges the branch of the setup, and you [arm](stages/arm.md): `arm.sh` refuses while one step does not hold.
 
 Something wrong found late is fixed where it comes from: `steps.py . back <step> "<why>"`.
