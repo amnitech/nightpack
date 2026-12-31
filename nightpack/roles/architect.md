@@ -6,6 +6,10 @@ Read the four surveys. Write two files:
 - `findings.json`: the values `install.py` needs, the settings of the loop included (`nightly_cmd`, `morning`, `k`): they are proven as they are. [read.md](../stages/read.md) explains each one, and
   `install.py --check-findings` checks them. A value comes from a claim with a source. A claim that is `unknown` gives a note, and `null` or the
   empty value that the schema allows.
+- Thorough setup, and an owner who wants some merging: `parts` in `findings.json`, one per part of the product that could merge without a person,
+  with its files **and its tests** as patterns (`src/cart/*`). Cut them where a break stays inside: what every part uses is a part of its own, or
+  is left out. A part of several files needs probes in two of them at least: ask the tests' reader for more (`back survey-tests`). What costs
+  money, data or access is left out unless the owner said otherwise.
 - `picture.json`: where the readers disagree and how you settled it (look at the source yourself), and what each unknown means for
   the plan. Every unknown of every reader must be there.
 
@@ -28,7 +32,8 @@ Read `intent.json`, `picture.json`, `proof.json`. Decide what Nightpack may do h
   Unless the failures are single tests that nobody can repair now: put `python3 .team/known_red.py <name> -- ` before each test command in
   `validate_cmd` (its first lines say how), and prove again. The proof makes the list, `known_red` in the plan says what these tests are and
   what accepting them hides, and the owner says yes to that too. Any other failure still stops a change.
-- `merging`: `"0"` in this version of the setup.
+- `merging`: `"0"` after a fast setup. After a thorough one, at most the owner's ceiling, and only the proven `parts` of `proof.json` merge alone:
+  each part that is not proven goes in `waits`, by its name, with what would prove it. It needs a `nightly_cmd` (the command of the checks will do): each night one proven break is tried again.
 - `settings`: what the config decides besides (`nightly_cmd`, `morning`, `light_paths`, `holdout`, `required_checks`, `k`), and why. They are
   already in `findings.json`, proven as they are: another value means `steps.py back picture`, and a new proof. `tolerances`: what may differ later without asking again.
 - **Rules**: `blocked` (a hook refuses), `checked` (the gate refuses), `told` (written, for judgement). What the owner said must never

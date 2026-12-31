@@ -61,7 +61,7 @@ for c in git gh claude flock timeout python3 "${V%% *}"; do
 done
 as_cron gh auth status >/dev/null 2>&1 || block "gh is not signed in from cron: run 'gh auth login' (with --insecure-storage if your keyring is locked when you are away)"
 as_cron env GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes" git -C "$REPO" fetch -q origin "$B" || block "cannot fetch $B from cron: use an https remote with 'gh auth setup-git', or an ssh key that needs no agent"
-for f in autoteam.config.sh gate_runner.sh lane.sh codex_review.sh merge_pr.sh deploy.sh holdout.sh closes.jq fix_prompt.md packet_prompt.md; do
+for f in autoteam.config.sh gate_runner.sh lane.sh codex_review.sh merge_pr.sh control.py deploy.sh holdout.sh closes.jq fix_prompt.md packet_prompt.md; do
 	git -C "$REPO" show "origin/$B:.team/$f" 2>/dev/null | cmp -s - "$TEAM/$f" || block ".team/$f is not on $B as it is here: the gate runs from there, commit and push it first"
 done
 [ -z "${AUTOTEAM_NIGHTLY_CMD:-}" ] || date -d "${AUTOTEAM_NIGHT_AT:-02:00}" >/dev/null 2>&1 || block "AUTOTEAM_NIGHT_AT is not a time: '$AUTOTEAM_NIGHT_AT'"
@@ -77,6 +77,7 @@ case "${AUTOTEAM_AUTOMERGE:-0}" in
 	all) echo "merging: ON, for everything that passes every check, risky changes included. Only .team/ and the $AUTOTEAM_HUMAN_LABEL label wait for a person" ;;
 	*)   echo "merging: off, every pull request waits for a person" ;;
 esac
+[ "${AUTOTEAM_AUTOMERGE:-0}" = 0 ] || [ -z "${AUTOTEAM_MERGE_PATHS:-}" ] || echo "         but only changes to $AUTOTEAM_MERGE_PATHS: the checks were seen to stop a break there"
 echo "night run: $([ -n "${AUTOTEAM_NIGHTLY_CMD:-}" ] && echo "at ${AUTOTEAM_NIGHT_AT:-02:00}, and a first one now" || echo "off, only the checks of each pull request run (AUTOTEAM_NIGHTLY_CMD)")"
 if [ "$MODE" = --print ]; then
 	echo "every check passes"; [ -n "$ADD" ] && printf 'would add to your crontab:\n%s' "$ADD" || echo "the cron lines are already there"; exit 0

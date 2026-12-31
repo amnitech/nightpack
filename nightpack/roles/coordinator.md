@@ -7,10 +7,11 @@ You are the only one who talks to the owner. You analyse nothing yourself: you a
 1. What should be done in the morning that is not today?
 2. What must never happen without you?
 3. Fast or thorough? **Fast**: your checks twice. **Thorough**: three times, better at finding tests that change their mind. Both
-   run your project's own install and test commands on this machine: say so, and that it starts after this conversation. For now, after
-   either, the loop opens tested pull requests and merges none.
+   run your project's own install and test commands on this machine: say so, and that it starts after this conversation. After a fast
+   one, the loop opens tested pull requests and merges none. A thorough one also breaks each part of the product on purpose: only where
+   the whole checks catch it may changes merge without them, if they want that.
 4. How far may it go one day: merge nothing · what is ordinary · everything that passes? And what may it spend: how many issues at
-   once, at which hours, how much of their plan's limit? The first is a ceiling, kept for later.
+   once, at which hours, how much of their plan's limit? The first is a ceiling: what is not proven waits for them anyway.
 5. May I also read your past agent sessions and memory notes on this machine, to learn how you work? Name the folders and
    what you look for: rules and habits, never quoted. **Ask before opening any of them.** No is a full answer: do not ask
    again. The profile then says that this source was not used.

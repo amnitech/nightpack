@@ -162,6 +162,8 @@ status() {
 	[ ! -s "$J/nights.tsv" ] || echo "last night run: $(night 3), at $(night 2 | cut -c1-12), $(date -u -d "@$(night 1)" '+%F %H:%M UTC' 2>/dev/null)"
 	[ ! -e "$NIGHT" ] || if [ "$(night 3)" = running ]; then echo "a night run is going on, or was stopped halfway: nothing is merged or deployed until it answers"
 	else echo "the night run failed: only its repair (issue #$(cut -s -d' ' -f2 "$NIGHT")) is merged, and nothing is deployed"; fi
+	[ ! -s "$J/blind" ] || echo "the checks let a break through in $(cut -f1,2 "$J/blind" | tr '\t' ' '): a person merges until they stop it again"
+	[ ! -s "$J/controls.tsv" ] || echo "last break put there on purpose: $(tail -1 "$J/controls.tsv" | cut -f3-5 | tr '\t' ' ')"
 	[ ! -e "$J/unproven" ] || echo "$B is unproven since #$(cat "$J/unproven") merged: nothing is deployed until it passes. Last try: $(cut -d' ' -f2 "$J/unproven.tried" 2>/dev/null || echo none yet)"
 }
 times() {
@@ -311,6 +313,7 @@ night_run() {
 	case "$rc" in 0) result=green ;; unavailable|124|137|143) result=unavailable ;; *) result=red ;; esac
 	night_record "$result" || { say "cannot write to $J, nothing done"; return 1; }
 	say "night run of $B at ${base_sha:0:12}: $result"; did
+	[ "$result" != green ] || control "$base_sha"
 	case "$result" in
 		green) if git fetch -q origin "$B" && [ "$(git rev-parse "origin/$B")" = "$base_sha" ]; then night_over "$base_sha"
 		       else say "$B moved during the night run, it is run again"; fi ;;
@@ -318,6 +321,36 @@ night_run() {
 	esac
 	return 0
 }
+# controls.tsv: when, commit, part, file, noticed|missed|gone|unknown. blind: the part and file of a break that went through. While it is there
+# a person merges: what let one through would let the next one. It goes when that same break is stopped again, or by hand (rm).
+control() {  # commit: do the checks still stop a break where changes merge alone?
+	local tree="$TREES-gate-night" n what one rc ready="$J/control-ready"
+	[ "${AUTOTEAM_AUTOMERGE:-0}" != 0 ] && [ -n "${AUTOTEAM_MERGE_PATHS:-}" ] || return 0
+	n="$(lines_of "$J/controls.tsv")"; rm -f "$ready"
+	new_tree "$tree" "$1" >>"$LOG" || { drop_tree "$tree"; say "WARNING: no break was tried tonight"; return 0; }
+	what="$(python3 "$HERE/control.py" "$HERE/breaks.json" "$tree" "$n" "$J/blind" 2>>"$LOG")"; rc=$?
+	one="$what"; what="$(cut -f1,2 <<< "$one")"
+	case "$rc" in
+		0) # An install that fails says nothing about the tests: they leave a mark when they begin.
+		   checks "$tree" "$(printf ': > %q\n%s' "$ready" "$AUTOTEAM_VALIDATE_CMD")" control; rc=$?
+		   [ -e "$ready" ] || rc=125
+		   rm -f "$ready"
+		   case "$rc" in 0) rc=missed ;; 124|125|126|127|137|143) rc=unknown ;; *) rc=noticed ;; esac ;;
+		3) rc=gone ;;
+		4) drop_tree "$tree"; return 0 ;;
+		*) rc=unknown ;;
+	esac
+	drop_tree "$tree"
+	printf '%s\t%s\t%s\t%s\n' "$(now)" "$1" "$what" "$rc" >> "$J/controls.tsv"
+	say "a break in ${what/$'\t'/, }, to see whether the checks stop it: $rc"
+	case "$rc" in
+		noticed) rm -f "$J/blind" ;;
+		missed) printf '%s\n' "$one" > "$J/blind"; say "WARNING: the checks let it through. Nothing merges alone until they stop it again" ;;
+		gone) say "WARNING: that line has changed, so nothing shows any more that the checks see a break there. A new proof would: /nightpack, thorough"
+		      [ ! -s "$J/blind" ] || say "WARNING: and it is the one they let through. A person merges until you have looked and removed $J/blind" ;;
+	esac
+}
+lines_of() { [ -e "$1" ] && wc -l < "$1" | tr -d ' ' || echo 0; }
 night_over() {  # commit
 	[ -e "$NIGHT" ] || return 0
 	local issue out; issue="$(cut -s -d' ' -f2 "$NIGHT")"

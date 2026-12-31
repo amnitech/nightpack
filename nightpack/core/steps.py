@@ -9,13 +9,15 @@ Usage: steps.py <repo> begin                 start; continue if it was interrupt
        steps.py <repo> done <step>           check the file of that step and close it
        steps.py <repo> back <step> <why>     a later step found a hole: this one is done again, and all that follows
        steps.py <repo> approve yes <words>   the owner's yes to the plan, and the owner's own words. Anything but yes is refused
-       steps.py <repo> profile <tree>        write .team/profile.md there, from the plan: what every agent that writes code reads first
+       steps.py <repo> profile <tree>        write there what comes from the plan: .team/profile.md, that every agent that writes code reads
+                                             first, and what may merge alone: in the config, and .team/breaks.json
        steps.py <repo> ready                 may the loop be switched on? Prints how far it may go
        steps.py <repo> status
 
 Everything is in <repo>/.team/.bootstrap/, which git ignores.
 Exit: 0 = done · 1 = refused, it says why · 2 = usage · 3 = nothing can start: a person is needed
 """
+import fnmatch
 import hashlib
 import json
 import os
@@ -88,7 +90,7 @@ WHO = {name: who for name, who, _ in STEPS}
 # No tests yet: what is built is tests, and a script tries them. The loop is not installed.
 FIRST = {"build": "tester", "verify": "prover"}
 # What a branch of tests may touch: tests, and what declares or configures them.
-A_TEST = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|cypress)/|(^|/)test_[^/]*$|[._-](test|spec)s?\.[^/]+$|(^|/)conftest\.py$")
+A_TEST = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|cypress)/|(^|/)tests?[._][^/]*$|(^|/)test_[^/]*$|[._-](tests?|specs?)\.[^/]+$|(Tests?|Spec)\.[A-Za-z]+$|(^|/)conftest\.py$")   # lane.sh has the same
 RUNNER = re.compile(r"(^|/)(package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-(lock|workspace)\.yaml|bun\.lockb?|pyproject\.toml|poetry\.lock|uv\.lock|Pipfile(\.lock)?|requirements[^/]*\.txt|setup\.cfg"
                     r"|tox\.ini|pytest\.ini|noxfile\.py|go\.(mod|sum)|Cargo\.(toml|lock)|Gemfile(\.lock)?|composer\.(json|lock)|phpunit[^/]*|[Mm]akefile|justfile|(jest|vitest|vite|playwright|karma|babel)\.config\.[^/]+|tsconfig[^/]*\.json|\.gitignore)$")
 READINGS = 2   # of the critic. What it still finds then is the owner's to weigh: there is always one more thing
@@ -127,6 +129,7 @@ def rows(data, key, *fields, least=1):
 
 
 PROFILE = ".team/profile.md"
+BREAKS = ".team/breaks.json"
 
 
 def profile_text(plan):
@@ -251,6 +254,8 @@ class Setup:
                     found = install.read(os.path.join(self.repo, probe["file"])).count(probe["find"])
                 except (OSError, UnicodeDecodeError):
                     found = 0
+                if A_TEST.search(probe["file"]) or os.path.normpath(probe["file"]) != probe["file"]:
+                    raise Refused("probes[%d]: file is a file of the product, from the root of the repo: %s is not" % (i, probe["file"]))
                 if found != 1:
                     raise Refused("probes[%d]: its text is %d times in %s, once is needed" % (i, found, probe["file"]))
 
@@ -260,6 +265,13 @@ class Setup:
             raise Refused("findings.json: " + "; ".join(errors[:5]))
         if data.get("findings") != sha(self.file("findings")):
             raise Refused("findings must be the sha256 of findings.json as it is now: %s" % sha(self.file("findings")))
+        findings = self.read("findings")
+        for part in rows(findings, "parts", "name", least=0) if "parts" in findings else []:
+            # In the config they are one line, split at spaces. And one line broken must not open the whole repo.
+            if not isinstance(part.get("paths"), list) or not part["paths"] or not all(isinstance(p, str) and re.fullmatch(r"[A-Za-z0-9_.@-][\w.@*?/+-]*", p) for p in part["paths"]):
+                raise Refused("parts: the paths of %s are shell patterns like src/cart/*, without a space, and none starts with *" % part["name"])
+        if not re.fullmatch(r"|([01]?\d|2[0-3])-([01]?\d|2[0-4])", findings.get("hours") or ""):
+            raise Refused('hours must look like "22-7"')
         rows(data, "contradictions", "what", "settled", least=0)
         said = {row["question"] for row in rows(data, "unknown", "question", "means", least=0)}
         lost = ["%s/%s" % (which, c["question"]) for which in SURVEYS for c in self.read("survey-" + which)["claims"]
@@ -282,6 +294,14 @@ class Setup:
                 raise Refused("it says proven, and was not tried: %s" % (", ".join(sorted(lacks)) or "a broken line that a test notices"))
             if data["why"] or data["earlier"] is not True or any(code[n] != 0 for n in code if n in ("reviewer", "probes") or n.startswith(("base-", "repaired"))) or not code["earlier"] or len({run["log"] for run in runs}) != len(runs):
                 raise Refused("it says proven, and its own runs say otherwise: run prove.py again")
+        for part in (p for p in data.get("parts") or [] if p["proven"]):
+            mine = [p for p in data["probes"] if any(fnmatch.fnmatchcase(p["file"], q) for q in part["paths"])]
+            n = str(data["parts"].index(part) + 1)
+            broken = ["part-%s-%d" % (n, i) for i in range(1, len(mine) + 1)]
+            if data["verdict"] != "proven" or code.get("base-3") != 0 or not mine or not all(p["noticed"] for p in mine) \
+                    or not all(0 < (code.get(b) or 0) < 124 and code.get(b + "-repaired") == 0 for b in broken) \
+                    or not all((code[r] == 0) if r.endswith("-repaired") else 0 < (code[r] or 0) < 124 for r in code if r.startswith("part-%s-" % n)):
+                raise Refused("it says that %s is proven, and its own runs say otherwise: run prove.py again" % part["name"])
         beside = [run["log"] for run in runs]
         if data.get("known_red"):
             if sha(self.file("known-red")) != data["known_red"]["sha"]:
@@ -343,9 +363,36 @@ class Setup:
         if order.index(data["merging"]) > order.index(intent["ceiling"]):
             raise Refused("merging goes further than what the owner allowed (%s)" % intent["ceiling"])
         if data["merging"] != "0":
-            raise Refused("this version of the setup opens tested pull requests and merges none, fast or thorough: merging must be 0")
+            if intent["mode"] != "thorough" or not self.rights(proof):
+                raise Refused("merging alone is earned by a part of the product, in a thorough setup, when the checks stop a break there. None did: merging must be 0")
+            if not proof["settings"].get("AUTOTEAM_NIGHTLY_CMD"):
+                raise Refused("merging alone needs a night run, which also tries one break each night: nightly_cmd in findings.json. The same command as the checks will do")
+            if data["merging"] == "all" and not (proof["settings"].get("AUTOTEAM_NIGHTLY_CMD") and self.settings_of_findings().get("morning")):
+                raise Refused("merging all needs the tests of the night and the morning page: nightly_cmd and morning in findings.json")
+            for part in proof["parts"]:
+                if not part["proven"] and not any(part["name"] in row["what"] for row in data["waits"]):
+                    raise Refused("waits: %s is missing. %s" % (part["name"], part["why"]))
         if data["loop"] == "on" and proof["verdict"] != "proven":
             raise Refused("the checks are not proven (%s): loop must be tests-first or off" % "; ".join(proof["why"]))
+
+    def settings_of_findings(self):
+        return self.read("findings")
+
+    @staticmethod
+    def rights(proof):
+        """The files that may merge without a person: those of the proven parts, nothing else."""
+        return " ".join(path for part in proof.get("parts") or [] if part["proven"] for path in part["paths"])
+
+    def breaks(self):
+        """One of these is put back each night, to see whether the checks still stop it."""
+        proof = self.read("proof")
+        return json.dumps([dict({k: p[k] for k in ("file", "find", "replace")}, part=part["name"]) for part in proof["parts"] if part["proven"]
+                           for p in proof["probes"] if any(fnmatch.fnmatchcase(p["file"], q) for q in part["paths"])], indent=1, ensure_ascii=False) + "\n"
+
+    def merges(self):
+        """What the plan and the proof put in the config."""
+        merging = self.read("plan")["merging"]
+        return {"AUTOTEAM_AUTOMERGE": merging, "AUTOTEAM_MERGE_PATHS": self.rights(self.read("proof")) if merging != "0" else ""}
 
     def check_attack(self, data):
         if not text(data.get("by")) or not text(data.get("read")):
@@ -372,6 +419,23 @@ class Setup:
         with open(os.path.join(tree, PROFILE), "w", encoding="utf-8") as fh:
             fh.write(content)
         print("written: %s" % os.path.join(tree, PROFILE))
+        path = os.path.join(tree, install.CONFIG)
+        if os.path.exists(path):
+            config, there = install.read(path), install.config_in_use(path) or {}
+            for name, value in self.merges().items():
+                if (there.get(name) or "") == value:
+                    continue
+                line = "%s='%s'" % (name, value)
+                config, n = re.subn(r"(?m)^%s=(\"[^\"\n]*\"|'[^'\n]*')" % name, lambda _: line, config)
+                if not n:
+                    config = config.rstrip("\n") + "\n" + line + "\n"
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(config)
+            print("written: what may merge alone, in %s" % path)
+            if self.read("plan")["merging"] != "0":
+                with open(os.path.join(tree, BREAKS), "w", encoding="utf-8") as fh:
+                    fh.write(self.breaks())
+                print("written: %s, one of them is tried each night" % BREAKS)
 
     def first(self):
         """The owner said yes to tests, not to a loop."""
@@ -429,6 +493,8 @@ class Setup:
             raise Refused("config must be the sha256 of %s in %s, as it is now" % (install.CONFIG, tree))
         if not os.path.exists(os.path.join(tree, PROFILE)) or install.read(os.path.join(tree, PROFILE)) != profile_text(self.read("plan")):
             raise Refused("%s is not what the plan says: steps.py %s profile %s" % (PROFILE, self.repo, tree))
+        if self.read("plan")["merging"] != "0" and (not os.path.exists(os.path.join(tree, BREAKS)) or install.read(os.path.join(tree, BREAKS)) != self.breaks()):
+            raise Refused("%s is not what the proof says: steps.py %s profile %s" % (BREAKS, self.repo, tree))
         known = self.read("proof").get("known_red")
         if known and sha(os.path.join(tree, ".team", "known-red.json")) != known["sha"]:
             raise Refused(".team/known-red.json is not the list that was proven and accepted: copy it from %s" % self.dir)
@@ -439,9 +505,9 @@ class Setup:
             elif not os.path.exists(os.path.join(tree, row["path"])):
                 raise Refused("%s is not in %s" % (row["path"], tree))
         there, proven = install.config_in_use(config) or {}, self.read("proof")["settings"]
-        for name, value in dict(proven, AUTOTEAM_AUTOMERGE=self.read("plan")["merging"]).items():
+        for name, value in dict(proven, **self.merges()).items():
             if (there.get(name) or "") != (value or ""):
-                raise Refused("%s is %r, and %r was %s" % (name, there.get(name), value, "planned" if name.endswith("AUTOMERGE") else "proven"))
+                raise Refused("%s is %r, and %r was %s" % (name, there.get(name), value, "planned" if name in self.merges() else "proven"))
 
     def check_verify(self, data):
         if self.first():
@@ -610,6 +676,8 @@ class Setup:
         self.same(self.repo, build)   # in the repo itself: merged there, and not edited since
         self.unchanged(proof, build)
         print("ready: merging=%s loop=%s mode=%s" % (plan["merging"], plan["loop"], self.read("intent")["mode"]))
+        if plan["merging"] != "0":
+            print("alone: only changes to %s" % self.rights(proof))
 
     def unchanged(self, proof, build):
         """The repo goes on living. What was tried is what is there, plus what the setup added, exactly as it was tried."""
@@ -627,6 +695,7 @@ class Setup:
                 one = lambda p: [p.get(k) for k in ("file", "find", "replace", "cmd")]
                 seen = [one(p) for p in again["probes"] if p["noticed"]]
                 lost = [p["file"] for p in proof["probes"] if p["noticed"] and one(p) not in seen]
+                lost += [p["name"] for p in proof.get("parts") or [] if p["proven"] and [p["name"], p["paths"]] not in [[q["name"], q["paths"]] for q in again.get("parts") or [] if q["proven"]]]
                 if lost or times(again) < times(proof):
                     raise Refused("tried again, it shows less than what the owner said yes to (%s): steps.py back proof" % (", ".join(lost) or "fewer runs"))
                 proof = again

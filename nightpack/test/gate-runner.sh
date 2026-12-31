@@ -361,6 +361,22 @@ ok "$T0 on the exact commit of the base, then cleans up" "$(tail -1 $J/nights.ts
 run; ok "$T0 once a night"                           "$(runs)" 1
 back 90000; run; ok "$T0 and again the next one"     "$(result) $(runs)" "green 2"
 
+echo '[{"part": "the app", "file": "app.txt", "find": "two", "replace": "BUG"}, {"part": "the app", "file": "app.txt", "find": "three", "replace": "3"}, {"part": "old", "file": "app.txt", "find": "four", "replace": "4"}]' > .team/breaks.json
+back 90000; run; ok "$T0 nothing is broken on purpose where nothing merges alone by proof" "$(ls $J | grep -c controls)" 0
+config "$nc" "$today" 'AUTOTEAM_MERGE_PATHS="app.txt src/*"'; ctl() { tail -1 $J/controls.tsv | cut -f3-5 | tr '\t' ' '; }
+back 90000; run; ok "$T0 a break put on purpose is stopped" "$(ctl) $(ls $J | grep -c blind) $(git worktree list | wc -l | tr -d ' ')" "the app app.txt noticed 0 1"
+back 90000; run; ok "$T0 the next one goes through"  "$(ctl) $(cut -f1,2 $J/blind)" "the app app.txt missed the app	app.txt"
+pr 90 src/n0.txt x; run; ok "$T0 then a person merges" "$(got 90) $(grep -c 'went through the checks' "$tmp/out")" "OPEN gate:green,human-required 1"; close 90
+bash .team/gate_runner.sh --status > "$tmp/out"; ok "$T0 and the status says it" "$(grep -c 'let a break through in the app app.txt' "$tmp/out")" 1
+back 90000; run; ok "$T0 the same one is tried until it is stopped" "$(ctl) $(ls $J | grep -c blind)" "the app app.txt missed 1"
+jq 'reverse' .team/breaks.json > "$tmp/b" && cat "$tmp/b" > .team/breaks.json; paths='AUTOTEAM_MERGE_PATHS="app.txt src/*"'
+config "$nc" "$today" "$paths" 'AUTOTEAM_PREPARE_CMD="grep -q three app.txt"'; back 90000; run
+ok "$T0 an install that fails says nothing of the tests" "$(ctl | cut -d' ' -f1-4) $(ls $J | grep -c blind)" "the app app.txt unknown 1"
+config "$nc" "$today" "$paths" 'AUTOTEAM_VALIDATE_CMD="bash scripts/check.sh && grep -q three app.txt"'; back 90000; run
+ok "$T0 the same one again, whatever the list says now, and stopped: merges go on" "$(ctl) $(ls $J | grep -c blind)" "the app app.txt noticed 0"
+jq '[.[0]]' .team/breaks.json > "$tmp/b" && cat "$tmp/b" > .team/breaks.json; config "$nc" "$today" "$paths"
+back 90000; run; ok "$T0 a line that is not there any more is said" "$(ctl) $(grep -c 'that line has changed' "$tmp/out")" "old app.txt gone 1"
+rm .team/breaks.json $J/controls.tsv; git rm -q --cached .team/breaks.json; config "$nc" "$today"
 push src/leak.txt LEAK "a leak for @someone"; back 90000; echo 1 > "$tmp/night-says"; run
 ok "$T0 red once: merges stop, nobody is called yet" "$(result) $(held) $(issue)" "red held none"
 rm "$tmp/night-says"; git -C "$ORIGIN" rev-parse trunk > "$tmp/bad"; git fetch -q; git checkout -q -B p origin/trunk; git revert --no-edit HEAD >/dev/null; git push -q origin p:trunk; git checkout -q trunk; run

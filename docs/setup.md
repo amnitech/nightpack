@@ -38,8 +38,9 @@ repo before you say yes to it.
 5. **It is built and tried**: an agent that built nothing tries every promise of the plan.
 6. **Arm.** The script that starts the loop refuses while one of these does not hold.
 
-**Fast** runs your checks twice on the same commit, **thorough** three times. After either, the loop opens tested, reviewed pull requests
-and merges none; you can let it merge later, in the config.
+**Fast** runs your checks twice on the same commit. The loop then opens tested, reviewed pull requests and merges none.
+**Thorough** runs them three times, then breaks each part of the product on purpose. Where your whole checks stop every break, that part may
+merge without you, if you want it. The rest waits, and the plan says what would prove it. Each night one of those breaks is tried again.
 
 It runs your project's own install and test commands on your machine, as you do, in copies next to the repo.
 
@@ -57,7 +58,8 @@ commands first.
 1. Pick five small issues. Run `/issue-grooming` on them. Label them `team-auto`.
 2. In the morning, `.team/gate_runner.sh --status`. Read the gate's comments and merge yourself.
 3. Each time you disagree with it, change something: a sensitive path, a test, an issue that was too vague.
-4. When a week goes by without you catching something it missed, consider `AUTOTEAM_AUTOMERGE="1"`.
+4. When a week goes by without you catching something it missed, let it merge what is proven: `/nightpack` again, thorough. Setting
+   `AUTOTEAM_AUTOMERGE` by hand works too, but then nothing limits it to the parts your tests really watch: that is `AUTOTEAM_MERGE_PATHS`.
 
 Not ready for agents on your issues? Label nothing `team-auto`, and use only the gate: put `gate:requested` on
 your own pull requests.

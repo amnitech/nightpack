@@ -10,8 +10,11 @@
 #   LANE=2  risk      Sensitive path, deletion, large diff, or a change to the gate itself.
 #                     Same checks as lane 1 (or AUTOTEAM_VALIDATE_FULL_CMD), then a person merges.
 #                     With AUTOTEAM_AUTOMERGE=all it also prints ALONE=1: no person before the merge,
-#                     the owner reads about it the next morning. Never for .team/ itself: what stops the
+#                     the owner reads about it the next morning. Never when a test is deleted, nor for .team/ itself: what stops the
 #                     machine, and what it may do, is not for the machine to change.
+#
+# AUTOTEAM_MERGE_PATHS: the parts of the product where the setup saw the checks catch a break. A change to
+# any other file is LANE=2 and never ALONE, and its WHY says what is missing. Empty = the owner did not limit it.
 #
 # Usage: lane.sh <base-ref> <commit>               prints LANE=<n>, then one WHY=<reason> per line
 #        lane.sh --gate-files <base-ref> <commit>  prints the changed files that are part of the gate
@@ -97,13 +100,27 @@ if [ -n "${AUTOTEAM_SENSITIVE_PATHS:-}" ]; then
 	[ "$rc" -le 1 ] || cannot "AUTOTEAM_SENSITIVE_PATHS is not a valid regex"
 	[ -z "$HIT" ] || why+=("sensitive path: $(paste -sd' ' - <<< "$HIT")")
 fi
+# A test that is gone cannot turn red, so nothing green says whether this one may go. A person does, whatever AUTOMERGE says.
+LOST="$(grep -E '(^|/)(tests?|__tests__|specs?|e2e|cypress)/|(^|/)tests?[._][^/]*$|(^|/)test_[^/]*$|[._-](tests?|specs?)\.[^/]+$|(Tests?|Spec)\.[A-Za-z]+$|(^|/)conftest\.py$' <<< "$DELETED" | grep -viE '(^|/)docs?/.*\.(md|txt|rst)$' | paste -sd' ' -)"
 [ -z "$DELETED" ] || why+=("deletes or renames: $(paste -sd' ' - <<< "$DELETED")")
 [ "$N_LINES" -le "$MAX" ] || why+=("$N_LINES changed lines, more than $MAX")
+unproven=""
+if [ -n "${AUTOTEAM_MERGE_PATHS:-}" ] && [ "${AUTOTEAM_AUTOMERGE:-0}" != 0 ]; then
+	while IFS= read -r f; do
+		ok=0
+		# shellcheck disable=SC2053
+		for pat in $AUTOTEAM_MERGE_PATHS ${AUTOTEAM_LIGHT_PATHS:-}; do [[ "$f" == $pat ]] && ok=1; done
+		[ "$ok" = 1 ] || unproven="${unproven:+$unproven }$f"
+	done <<< "$CHANGED"
+	[ -z "$unproven" ] || why+=("outside the parts proven for automatic merging: $unproven")
+fi
 if [ "${#why[@]}" -gt 0 ]; then
 	echo LANE=2; printf 'WHY=%s\n' "${why[@]}"
 	if [ "${AUTOTEAM_AUTOMERGE:-0}" = all ]; then
 		# A name between quotes may hide any path: it counts as .team/ too.
 		if grep -qiE '^"|^\.team/' <<< "$GATE_FILES"; then echo "WHY=.team/ is only changed by a person"
+		elif [ -n "$LOST" ]; then echo "WHY=a test is taken away: $LOST"
+		elif [ -n "$unproven" ]; then :   # said above
 		elif [ -z "${AUTOTEAM_NIGHTLY_CMD:-}" ] || [ "${AUTOTEAM_MORNING:-0}" != 1 ]; then echo "WHY=merging risky changes alone needs a night run and the morning page (AUTOTEAM_NIGHTLY_CMD, AUTOTEAM_MORNING)"
 		else echo ALONE=1; fi
 	fi

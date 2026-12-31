@@ -9,7 +9,7 @@ export LOG="$tmp/gh.log"
 git init -q --bare "$tmp/o.git" 2>/dev/null; git init -q "$tmp/r" 2>/dev/null; cd "$tmp/r" || exit 1
 # Not called main on purpose: the base branch comes from the config.
 git checkout -q -b trunk; git remote add origin "$tmp/o.git"
-seq 50 > app.py; echo x > old.py; git add .; git commit -qm base; git push -q origin trunk
+seq 50 > app.py; echo x > old.py; mkdir -p test; echo x > test/old_test.py; git add .; git commit -qm base; git push -q origin trunk
 mkdir -p "$tmp/base" "$tmp/bin" .team/journal/approvals .team/journal/tested; cp "$KIT"/core/team/{merge_pr,lane}.sh "$tmp/base/"
 cat > "$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
@@ -36,7 +36,7 @@ check() {  # name, expected exit code
 	echo "$TESTED" > ".team/journal/tested/$SHA"; git commit-tree -p trunk -m tested "HEAD^{tree}" > ".team/journal/tested/$SHA.merged"
 	[ -z "$OTHER" ] || MERGED_AS="$(git commit-tree -p "$MERGED_ON" -m other "trunk^{tree}")"
 	{ grep -E '^AUTOTEAM_(SENSITIVE_PATHS|MAX_DIFF_LINES)=' "$KIT/core/team/autoteam.config.example.sh"
-	  echo "AUTOTEAM_BASE_BRANCH=trunk; AUTOTEAM_HUMAN_LABEL=human; AUTOTEAM_AUTOMERGE=$AUTO; AUTOTEAM_LIGHT_PATHS='docs/*'; AUTOTEAM_NIGHTLY_CMD=$NIGHTLY; AUTOTEAM_MORNING=1; AUTOTEAM_REQUIRED_CHECKS='${REQUIRED:-}'"; } > "$tmp/base/autoteam.config.sh"
+	  echo "AUTOTEAM_BASE_BRANCH=trunk; AUTOTEAM_HUMAN_LABEL=human; AUTOTEAM_AUTOMERGE=$AUTO; AUTOTEAM_LIGHT_PATHS='docs/*'; AUTOTEAM_NIGHTLY_CMD=$NIGHTLY; AUTOTEAM_MORNING=1; AUTOTEAM_REQUIRED_CHECKS='${REQUIRED:-}'; AUTOTEAM_MERGE_PATHS='${ONLY:-}'"; } > "$tmp/base/autoteam.config.sh"
 	bash "$tmp/base/merge_pr.sh" 7 >"$tmp/out" 2>&1; local rc=$? ok=ok tried=0 marked
 	grep -q '^pr merge' "$LOG" && tried=1
 	[ "$rc" = "$2" ] || ok=FAIL
@@ -90,6 +90,9 @@ setup; mkdir -p .github; echo x > .github/ci.yml;    check "a change to the gate
 setup; AUTO=all; echo k1 >> app.py;                  check "all: an ordinary change merges" 0
 setup; AUTO=all; mkdir -p auth; echo x > auth/a.py;  check "all: a sensitive one too" 0
 setup; AUTO=all; git rm -q old.py;                   check "all: so does a deletion" 0
+for f in src/tests.py src/test.js src/CartTests.cs src/a.spec.ts conftest.py; do setup; git checkout -q trunk; mkdir -p src; echo x > "$f"; git add "$f"; git commit -qm t; git push -q origin trunk; setup; AUTO=all; git rm -q "$f"; check "all: nor $f" 5; done
+setup; git checkout -q trunk; mkdir -p docs/specs; echo x > docs/specs/old.md; git add docs; git commit -qm t; git push -q origin trunk; setup; AUTO=all; git rm -q docs/specs/old.md; check "all: a page about specs is not a test" 0
+setup; AUTO=all; git rm -q test/old_test.py;         check "all: but nobody takes a test away alone" 5
 setup; AUTO=all; mkdir -p .github; echo y > .github/ci.yml; check "all: so does a change to CI" 0
 setup; AUTO=all; mkdir -p .team; echo x > .team/lane.sh; git add -f .team/lane.sh; check "all: never .team/, the brakes" 5
 setup; AUTO=all; mkdir -p .team/journal/changes; echo 9 > .team/journal/changes/x.gate; git add -f .team/journal/changes/x.gate; check "all: nor its journal, where the proofs are" 5; git checkout -q trunk; mkdir -p .team/journal/changes
@@ -97,6 +100,16 @@ setup; AUTO=all; echo x > 'a"b';                     check "all: nor a name that
 setup; AUTO=all; mkdir -p auth; echo z > auth/a.py; LABELS=human; check "all: the human label is obeyed" 5
 setup; AUTO=all; mkdir -p auth; echo w > auth/a.py; APPROVED=0; check "all: not without an approval" 3
 setup; AUTO=all; mkdir -p auth; echo v > auth/a.py; NIGHTLY=; check "all: without a night run, risky changes wait" 5
+ONLY="app.py src/cart/*"
+setup; echo p1 >> app.py;                            check "a part that is proven merges" 0
+setup; mkdir -p src/cart/x; echo p2 > src/cart/x/a;  check "with its folders" 0
+setup; echo p3 >> app.py; echo p3 > other.py;        check "one file outside it: a person" 5
+grep -q 'outside the parts proven for automatic merging: other.py' "$tmp/out" && echo "ok    it says which file" || { echo "FAIL  it says which file"; failed=1; }
+setup; AUTO=all; echo p4 > other.py;                 check "all: still a person" 5
+setup; AUTO=all; mkdir -p src/cart/auth; echo p5 > src/cart/auth/a.py; check "all: a sensitive file of a proven part merges" 0
+setup; mkdir -p docs; echo p6 > docs/p6.md;          check "a light change needs no proof" 0
+setup; AUTO=0; echo p7 >> app.py;                    check "merging off stays off" 5
+ONLY=
 setup; echo e >> app.py; CHECKS=unreadable;          check "unreadable CI does not merge" 3
 setup; echo f >> app.py; TARGET=release;             check "a PR to another branch does not merge" 3
 setup; mkdir -p src/auth; echo x > src/auth/a.py;    check "auth code goes to a person" 5

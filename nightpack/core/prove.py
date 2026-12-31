@@ -17,12 +17,15 @@ It answers these questions:
   - do they say the same thing twice about the same commit?
   - does each line named by the tests' reader ("probes") turn its test red when it breaks?
   - which tests already fail, when the checks run them through known_red.py? The owner accepts that list, or not;
+  - thorough only: do the whole checks catch a break in each part of the product ("parts" of findings.json)? Only the
+    parts where they do may ever merge without a person;
   - do the checks still see a break that sits in an earlier commit of the branch, not in the last one?
 
 Reads   .team/.bootstrap/findings.json and survey-tests.json
 Writes  .team/.bootstrap/proof.json, and the full output of every run in .team/.bootstrap/proof/
 Exit: 0 = proven · 1 = not proven, it says why · 2 = usage, or it could not try
 """
+import fnmatch
 import json
 import os
 import re
@@ -65,6 +68,9 @@ def replace(path, content):
     fresh = path + ".nightpack-new"
     write(fresh, content, "x")
     shutil.copymode(path, fresh)
+    # Always newer, by whole seconds: Python and others keep what they compiled when a file has the same second and the same size.
+    at = max(time.time(), os.stat(path).st_mtime + 2)
+    os.utime(fresh, (at, at))
     os.replace(fresh, path)
 
 
@@ -79,6 +85,12 @@ def failures(output):
         line = re.sub(r"\s*\(?\b\d+(?:\.\d+)?\s?m?s\b\)?", "", line)   # how long it took is not part of its name
         found.add(" ".join(line.split()))
     return found
+
+
+def overlap(a, b):
+    """Could one file, there today or not, match both patterns? Only the ends are compared: when in doubt, yes."""
+    (a, x), (b, y) = [(re.split(r"[*?\[]", p)[0], re.split(r"[*?\]]", p)[-1]) if re.search(r"[*?\[]", p) else (p, p) for p in (a, b)]
+    return (a.startswith(b) or b.startswith(a)) and (x.endswith(y) or y.endswith(x))
 
 
 class Prover:
@@ -332,6 +344,58 @@ class Prover:
                 self.why.append("the checks fail on a harmless branch (repaired%s.log)" % name)
         return seen
 
+    def parts(self, probes):
+        """For each part: does its own test notice each break named there, and do the whole checks stop each one, and only for that?
+        -> what may merge alone later."""
+        known = [f for f in self.git("ls-tree", "-r", "--name-only", "-z", self.commit).split("\0") if f and not steps.A_TEST.search(f)]
+        parts, found = self.findings.get("parts") or [], []
+        mine = lambda part, name: any(fnmatch.fnmatchcase(name, p) for p in part["paths"])
+        for n, part in enumerate(parts, 1):
+            files = [f for f in known if mine(part, f)]
+            here, why = [p for p in probes if p["file"] in files], ""
+            blind = [p for p in here if not p["noticed"]]
+            # A right given by one part must not cover what another one does not prove.
+            shared = [q["name"] for q in parts if q is not part and any(overlap(a, b) for a in part["paths"] for b in q["paths"])]
+            if shared:
+                why = "it shares files with %s: a file belongs to one part" % ", ".join(shared)
+            elif not here:
+                why = "no line of it was broken"
+            elif blind:
+                why = "a break in %s is not noticed: %s" % (blind[0]["file"], blind[0]["why"])
+            elif len(files) > 1 and len({p["file"] for p in here}) < 2:
+                why = "%d files besides its tests, and a break was tried in one only" % len(files)
+            for name, command in [("", self.validate)] + [("-full", c) for k, c in self.others() if k == "full"] if not why else ():
+                for i, probe in enumerate(here, 1):
+                    run = "part-%d-%d%s" % (n, i, name)
+                    tree = self.tree(run)
+                    path = os.path.join(tree, probe["file"])
+                    right = raw(path)
+                    replace(path, right.replace(probe["find"], probe["replace"]))
+                    self.commit_in(tree, "a break", probe["file"])
+                    code, _ = self.run(run, self.after(command), tree)
+                    if not self.failed(code):
+                        why = "%s is broken, its own test sees it, and the checks %s (%s.log)" % (probe["file"], "let it through" if code == 0 else "could not say so", run)
+                    shutil.rmtree(tree)   # there may be many
+                    if why:
+                        break
+                    # Red, but because of the break? Repaired, it must be green: a database that is down stops both.
+                    tree = self.tree(run + "-repaired")
+                    path = os.path.join(tree, probe["file"])
+                    replace(path, right.replace(probe["find"], probe["replace"]))
+                    self.commit_in(tree, "a break", probe["file"])
+                    replace(path, right)
+                    self.commit_in(tree, "repaired", probe["file"])
+                    code, _ = self.run(run + "-repaired", self.after(command), tree)
+                    shutil.rmtree(tree)
+                    if code:
+                        why = "the checks fail there with the break and without it (%s-repaired.log)" % run
+                        break
+                if why:
+                    break
+            found.append({"name": part["name"], "paths": part["paths"], "files": len(files), "proven": not why, "why": why})
+            self.notes.append("%s, %d files: %s" % (part["name"], len(files), why or "proven, the checks stop a break there"))
+        return found
+
     def commit_in(self, tree, message, path):
         me = ("-c", "user.name=nightpack", "-c", "user.email=nightpack@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
         self.git("add", "-f", "--", path, tree=tree)
@@ -359,7 +423,7 @@ class Prover:
     def prove(self):
         self.git("fetch", "-q", "origin", self.findings["repo"]["default_branch"])
         self.commit = self.git("rev-parse", self.base)
-        probes, earlier = [], None
+        probes, earlier, parts = [], None, []
         self.work = tempfile.mkdtemp(prefix="nightpack-proof-")
         try:
             if not self.validate.strip():
@@ -373,7 +437,21 @@ class Prover:
                     probes = self.probing()
                     noticed = [p for p in probes if p["noticed"]]
                     if noticed:
-                        earlier = self.earlier(noticed[0])
+                        for n, probe in enumerate(noticed, 1):   # a part that the checks do not test says nothing about the others
+                            before, runs, trees = len(self.why), len(self.runs), len(self.trees)
+                            earlier = self.earlier(probe)
+                            if earlier or n == len(noticed):
+                                break
+                            self.notes += self.why[before:]
+                            del self.why[before:]
+                            for path in self.trees[trees:]:
+                                shutil.rmtree(path)
+                            for run in self.runs[runs:]:
+                                log = os.path.join(self.dir, run["log"])
+                                os.replace(log, log[:-4] + "-try%d.log" % n)
+                                run.update(name="%s-try%d" % (run["name"], n), log=run["log"][:-4] + "-try%d.log" % n)
+                        if self.times > 2 and not self.why:
+                            parts = self.parts(probes)
         finally:
             for path in self.trees + [self.work]:   # only folders it made itself
                 shutil.rmtree(path, ignore_errors=True)
@@ -386,7 +464,7 @@ class Prover:
             self.notes.append("%d tests already fail, and would be accepted: known-red.json" % count)
         proof = {"made_by": "prove.py", "at": time.time_ns(), "verdict": "not proven" if self.why else "proven", "why": self.why, "notes": self.notes, "commit": self.commit, "base": self.base, "settings": self.settings,
                  "findings": steps.sha(os.path.join(self.dir, "findings.json")), "tests": steps.sha(os.path.join(self.dir, "survey-tests.json")),
-                 "known_red": {"sha": steps.sha(self.known), "count": count} if os.path.exists(self.known) else None, "slowest": slowest, "probes": probes, "earlier": earlier, "runs": self.runs}
+                 "known_red": {"sha": steps.sha(self.known), "count": count} if os.path.exists(self.known) else None, "slowest": slowest, "probes": probes, "earlier": earlier, "parts": parts, "runs": self.runs}
         with open(os.path.join(self.dir, "again.json" if self.again else "proof.json"), "w", encoding="utf-8") as fh:
             json.dump(proof, fh, indent=1)
         print("\n" + proof["verdict"])
