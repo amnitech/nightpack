@@ -53,6 +53,7 @@ ok("unless you read it and say so", (auto["progression"], auto["auto_merge"]) ==
 ok("only the label that is missing", 'add: "area/scheduler"\n' in why(example, 101) and "look" not in why(example, 101), why(example, 101))
 ok("two priorities: both stay, a person picks", "human-required" in why(example, 103) and "Not touched" in why(example, 103) and '"P' not in why(example, 103).split("add:")[1].split("\n")[0], why(example, 103))
 ok("needs evidence: it stays open, and what is missing is said", "controlled load" in why(example, 102) and "clos" not in why(example, 102), why(example, 102))
+ok("and nothing else is printed", run(example).stderr == "" and run(example, "--plan").stderr == "", run(example).stderr)
 ok("the same twice", run(example).stdout == text and plan(example) == base)
 rich = edited(lambda i, d: d["issues"].extend(dict(copy.deepcopy(i[101]), id=n, title=f"t{n}", labels=[], priority=p, depends_on=on, batch=b, files=[f"f{n}"])
               for n, p, on, b in ((201, "P0", [], ""), (202, "P2", [201], ""), (203, "P0", [202], ""), (204, "P3", [], "screen"), (205, "P1", [], "screen"), (206, "P2", [], ""), (207, "P2", [], ""))))

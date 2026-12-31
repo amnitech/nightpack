@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""intake.py — from groomed issues to a campaign plan, by the same rules each time.
+r"""intake.py — from groomed issues to a campaign plan, by the same rules each time.
 
 An agent read the issues and wrote down what it found, one record per issue. This says what follows: which are ready, what
 holds the others, which labels are missing. With --plan it writes the plan that wave.py runs. It never uses the network and
