@@ -218,8 +218,13 @@ w status; ok "the status names it"          "$(grep -c 'moved to the end, waitin
 lands 92 "Closes #4"; night green; says 1 | answers; ok "then nothing else is left: it needs you" "$(next) $(is)" " blocked 1 0"
 gh pr merge 91 --match-head-commit "$(git rev-parse b91)"; for i in 1 2; do state ".issues[\"$i\"].state = \"CLOSED\""; done
 ok "you merged it: what stood on it starts"  "$(next) $(is)" "batch 2: #3 working 1 0"
-lands 93 "Closes #3"; night green; says 3 | answers; ok "and it is read like any other wave" "$(next; is) $(jq -r '.done[-1].answers | length' .team/journal/campaign/state.json)" "rc 3
+lands 93 "Closes #3"; night green; says 3 | answers; ok "and it is read like any other wave" "$(next; is) $(jq -r '.done[-1].answers | length' .team/journal/campaign/state.json)" "
 finished 2 0 4"
+free '.waves[0].batches[1].depends_on = [] | .waves[1].batches[0].depends_on = []'; opened 96 "Closes #1, closes #2" '["human-required"]'; lands 97 "Closes #3"; next >/dev/null
+jq -r '.waves[-1].id' .team/journal/campaign/plan.json > "$tmp/x"; w drop A; night green; says 1 | answers; opened 98 "Closes #4" '["human-required"]'
+ok "the last one that waited was dropped: it goes on, and ends" "$(cat "$tmp/x") $(timeout 60 python3 .team/wave.py next > "$tmp/out" 2>&1; echo $?) $(is)" "waiting 0 blocked 1 0"
+free '.waves[1].batches[0].depends_on = []'; lands 99 "Closes #1, closes #2"; lands 100 "Closes #3"; night green; echo 'echo "ERROR: You'"'"'ve hit your usage limit. Try again later."; exit 1' > "$tmp/answer"; rm -f "$tmp/reads"
+ok "the reviewer's limit is no try"          "$(next) $(next) $(is) $(jq .review.tries .team/journal/campaign/state.json) $(why 'usage limit, until')" "  reviewing 0 0 0 1"; rm .team/journal/reviewer-until
 free '.waves[1].batches[0].depends_on = []'; lands 94 "Closes #1, closes #2"; opened 95 "Closes #3" '["human-required"]'; night green; says 2 | answers
 ok "what is merged of its wave is tested and read now" "$(next) $(is) $(jq -c '.done[0].merged | keys' .team/journal/campaign/state.json)" 'batch 1: #4 working 1 0 ["A"]'
 }

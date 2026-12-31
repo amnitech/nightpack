@@ -12,8 +12,9 @@ import zoneinfo
 
 # "You've hit your 5-hour limit · resets 6:30pm (Europe/Paris)", "... weekly limit · resets Dec 7, 4am (Europe/Paris)", older ones, and codex:
 # "You've hit your usage limit. ... or try again at Dec 3rd, 2026 12:00 AM."
-LIMIT = re.compile(r"\bhit your (?:[\w-]+ ){0,3}limit\b|usage limit (?:reached|hit|exceeded)|Claude usage limit|\"status\":\s*\"rejected\"|rate.?limit.{0,40}(?:exceeded|reached)|quota exceeded", re.I)
-STAMP = re.compile(r"\"resetsAt\":\s*(\d{10})\b|limit reached\|(\d{10})\b")
+# At the start of its line, and among the last ones: the output of a reviewer also holds what it read, which may be about limits.
+LIMIT = re.compile(r"\s*(?:(?:api )?error:?\s*)?(?:(?:you.?ve|you have) hit your (?:[\w-]+ ){0,3}limit\b|(?:claude )?(?:ai )?usage limit (?:reached|hit|exceeded)|(?:api )?rate limit (?:exceeded|reached)|quota exceeded)", re.I)
+STAMP = re.compile(r"limit reached\|(\d{10})\b")
 RESET = re.compile(r"\b(?:resets?(?: at)?|try again at) (?:([A-Z][a-z]{2}) (\d{1,2})(?:st|nd|rd|th)?(?:, (?:\d{4} )?| at ))?(\d{1,2})(?::(\d{2}))? ?([ap]m)\b(?: \(([\w/+-]+)\))?", re.I)
 MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
 
@@ -21,12 +22,12 @@ MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
 def until(line, now, default):
     """What this line says, a minute later to be sure. Never further than a week, which is the longest limit there is."""
     found = STAMP.search(line)
-    said = int(found.group(1) or found.group(2)) if found else None
+    said = int(found.group(1)) if found else None
     found = RESET.search(line)
     if said is None and found:
         month, day, hour, minute, half, zone = found.groups()
         try:
-            here = datetime.datetime.fromtimestamp(now, zoneinfo.ZoneInfo(zone) if zone else None).astimezone(zoneinfo.ZoneInfo(zone) if zone else None)
+            here = datetime.datetime.fromtimestamp(now, zoneinfo.ZoneInfo(zone) if zone else None)
             at = here.replace(hour=int(hour) % 12 + (12 if half.lower() == "pm" else 0), minute=int(minute or 0), second=0, microsecond=0)
             if month:
                 at = at.replace(month=MONTHS.index(month.lower()) + 1, day=int(day))
@@ -41,12 +42,17 @@ def until(line, now, default):
     return int(max(said, now) + 60)
 
 
+def find(lines):
+    """The line that says so, or None."""
+    return ([line for line in lines[-40:] if LIMIT.match(line)] or [None])[-1]
+
+
 def main(args):
     now, last = time.time(), None
     for path in args[1:]:
         try:
             with open(path, encoding="utf-8", errors="replace") as fh:
-                last = ([line for line in fh.readlines()[-40:] if LIMIT.search(line)] or [last])[-1]   # it is the last thing said
+                last = find(fh.readlines()) or last
         except OSError:
             pass
     if last is None:

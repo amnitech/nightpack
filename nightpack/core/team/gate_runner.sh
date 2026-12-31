@@ -226,7 +226,7 @@ gate_pass() {
 		# The same commit on the same base, twice in one wake, would be a loop: that one waits for the next wake.
 		try="$n $head $(git rev-parse "origin/$B")"
 		[ -z "$WAKE" ] || ! grep -qxF "$try" "$WAKE/judged" 2>/dev/null || continue
-		! reviewer_sleeps || [ -e "$J/approvals/$head" ] || continue
+		! reviewer_sleeps || { [ -e "$J/approvals/$head" ] && [ -e "$J/approvals/$head.read" ]; } || continue
 		# Nothing merges after a red night except its repair, and the repair moves the base: test the others after it.
 		[ ! -e "$NIGHT" ] || repairs_night "$n" || continue
 		[ -z "$WAKE" ] || echo "$try" >> "$WAKE/judged" || return 1
@@ -331,32 +331,44 @@ night_run() {
 # controls.tsv: when, commit, part, file, noticed|missed|gone|unknown. blind: the part and file of a break that went through. While it is there
 # a person merges: what let one through would let the next one. It goes when that same break is stopped again, or by hand (rm).
 control() {  # commit: do the checks still stop a break where changes merge alone?
-	local tree="$TREES-gate-night" n what one rc ready="$J/control-ready"
+	local tree="$TREES-gate-night" n what one rc bare left part k found
 	[ "${AUTOTEAM_AUTOMERGE:-0}" != 0 ] && [ -n "${AUTOTEAM_MERGE_PATHS:-}" ] || return 0
-	n="$(lines_of "$J/controls.tsv")"; rm -f "$ready"
+	n="$(lines_of "$J/controls.tsv")"
 	new_tree "$tree" "$1" >>"$LOG" || { drop_tree "$tree"; say "WARNING: no break was tried tonight"; return 0; }
-	what="$(python3 "$HERE/control.py" "$HERE/breaks.json" "$tree" "$n" "$J/blind" 2>>"$LOG")"; rc=$?
-	one="$what"; what="$(cut -f1,2 <<< "$one")"; cut -f3 <<< "$one" > "$J/bare"
-	[ -z "$(cat "$J/bare")" ] || say "WARNING: the code changed, and no break fits any more in: $(cat "$J/bare"). Nothing shows that its tests still see one. /nightpack, thorough, renews them"
-	case "$rc" in
-		0) # An install that fails says nothing about the tests: they leave a mark when they begin.
-		   checks "$tree" "$(printf ': > %q\n%s' "$ready" "$AUTOTEAM_VALIDATE_CMD")" control; rc=$?
-		   [ -e "$ready" ] || rc=125
-		   rm -f "$ready"
-		   case "$rc" in 0) rc=missed ;; 124|125|126|127|137|143) rc=unknown ;; *) rc=noticed ;; esac ;;
-		3) rc=gone ;;
-		4) drop_tree "$tree"; return 0 ;;
-		*) rc=unknown ;;
-	esac
+	what="$(python3 "$HERE/control.py" "$HERE/breaks.json" "$tree" "$n" "$J/blind" "$J/breaks-renewed" 2>>"$LOG")"; rc=$?
+	one="$what"; what="$(cut -f1,2 <<< "$one")"; bare="$(cut -f3 <<< "$one")"
+	case "$rc" in 0) stopped "$tree"; rc="$REPLY" ;; 3) rc=gone ;; 4) drop_tree "$tree"; return 0 ;; *) rc=unknown ;; esac
 	drop_tree "$tree"
 	printf '%s\t%s\t%s\t%s\n' "$(now)" "$1" "$what" "$rc" >> "$J/controls.tsv"
 	say "a break in ${what/$'\t'/, }, to see whether the checks stop it: $rc"
 	case "$rc" in
 		noticed) rm -f "$J/blind" ;;
 		missed) printf '%s\n' "$one" > "$J/blind"; say "WARNING: the checks let it through. Nothing merges alone until they stop it again" ;;
-		gone) say "WARNING: that line has changed, so nothing shows any more that the checks see a break there. A new proof would: /nightpack, thorough"
+		gone) say "WARNING: that line has changed, so it cannot be tried any more"
 		      [ ! -s "$J/blind" ] || say "WARNING: and it is the one they let through. A person merges until you have looked and removed $J/blind" ;;
 	esac
+	# The code of these parts has outgrown their breaks. The checks must stop a new one there, or the page says that nothing shows it.
+	left=""
+	while IFS= read -r part; do
+		[ -n "$part" ] || continue
+		found=0
+		for k in 0 1 2 3 4; do
+			new_tree "$tree" "$1" >>"$LOG" && one="$(python3 "$HERE/control.py" renew "$HERE/breaks.json" "$tree" "$part" "$k" 2>>"$LOG")" || break
+			stopped "$tree"; [ "$REPLY" != noticed ] || { echo "$one" >> "$J/breaks-renewed"; found=1; break; }
+		done
+		drop_tree "$tree"
+		if [ "$found" = 1 ]; then say "a new break for $part, which the checks stop: $one"
+		else left="${left:+$left, }$part"; say "WARNING: no break fits the code of $part any more, and the checks stopped none of the simple ones. /nightpack, thorough, proves it again"; fi
+	done <<< "${bare//, /$'\n'}"
+	echo "$left" > "$J/bare"
+}
+stopped() {  # tree with a break in it -> REPLY: noticed, missed or unknown
+	local rc ready="$J/control-ready"; rm -f "$ready"
+	# An install that fails says nothing about the tests: they leave a mark when they begin.
+	checks "$1" "$(printf ': > %q\n%s' "$ready" "$AUTOTEAM_VALIDATE_CMD")" control; rc=$?
+	[ -e "$ready" ] || rc=125
+	rm -f "$ready"
+	case "$rc" in 0) REPLY=missed ;; 124|125|126|127|137|143) REPLY=unknown ;; *) REPLY=noticed ;; esac
 }
 lines_of() { [ -e "$1" ] && wc -l < "$1" | tr -d ' ' || echo 0; }
 night_over() {  # commit

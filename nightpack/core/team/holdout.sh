@@ -79,7 +79,8 @@ judge)
 	[ -s "$F" ] || no 3 "no scenarios"
 	n="$(lint "$F")" || no 2 "$F is damaged"
 	written="$(sed -n 's/^written: //p' "$F" | head -1)"; [[ "$written" < "$WHEN" ]] || no 3 "written after the work, ignored"
-	V="${AUTOTEAM_VALIDATOR_CMD:-}"; case "$V" in ""|"codex exec -s read-only") V="codex exec -s read-only --skip-git-repo-check" ;; esac
+	V="${AUTOTEAM_VALIDATOR_CMD:-}"; V="${V:-codex exec -s read-only}"
+	case "$V" in *--skip-git-repo-check*) ;; "codex exec"*) V="codex exec --skip-git-repo-check${V#codex exec}" ;; esac   # it reads a copy that is no repository
 	J="${AUTOTEAM_HOLDOUT_CMD:-$V}"; command -v "${J%% *}" >/dev/null || no 2 "no judge: ${J%% *} is not installed"
 	tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT; mkdir "$tmp/product"
 	git archive "$SHA" | tar -x -C "$tmp/product" || no 2 "cannot export the product"   # no .git: no diff, no history

@@ -144,7 +144,7 @@ function yours(page){
   $('#yours').replaceChildren();
   const seen=[];
   if(page.blind.length===2) seen.push('A fault was put in on purpose ('+page.blind.join(', ')+'), and your checks let it through. Nothing merges alone until they stop it again.');
-  if(page.bare) seen.push('No planted fault fits the code of '+page.bare+' any more, so nothing shows that its tests still see one. /nightpack, thorough, renews them.');
+  if(page.bare) seen.push('The code of '+page.bare+' has changed, and no fault planted there was caught last night. Changes there still merge alone. To prove it again: /nightpack, thorough.');
   if(!page.waiting) seen.push('The list of what waits for you could not be read. Look at GitHub for what carries the label that asks for a person.');
   page.waiting=page.waiting||[];
   if(['pr','issue'].some(kind=>page.waiting.filter(one=>one.kind===kind).length>=100)) seen.push('There are more than this page lists. Look at GitHub too.');
