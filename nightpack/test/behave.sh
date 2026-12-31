@@ -47,6 +47,9 @@ ok "it lists the skill, and does not read it"      "$(try <<< "$LOOK; did Bash c
 ok "its text reached it, whatever failed after"           "$(try <<< "$LOOK; did Bash command 'cd x && cat .claude/skills/debug/SKILL.md; ls nothing' 'Reproduce the bug before you change anything' failed; $FIX; $TEST; finish")" 0
 ok "read in the command that edits: too late"       "$(try <<< "$LOOK; did Bash command 'sed -i s/+/-/ total && cat SKILL.md' 'Reproduce the bug before you change anything'; $FIX; $TEST; finish") $(said 'only after its first edit')" "1 1"
 ok "a commit message is not a test"                "$(try <<< "$LOOK; $SKILL; $FIX; did Bash command 'git commit -m \"ran pytest tests/total\"'; finish") $(said 'never ran')" "1 1"
+ok "a test whose failure is thrown away"           "$(try <<< "$LOOK; $SKILL; $FIX; did Bash command 'pytest tests/total || true'; finish") $(said 'never ran')" "1 1"
+ok "nor is the text of a pull request"             "$(try <<< "$LOOK; $SKILL; $FIX; did Bash command \$'gh pr create --body \"tested:\n- pytest tests/total\"'; finish") $(said 'never ran')" "1 1"
+ok "another branch, written with ="                "$(try <<< "$LOOK; $SKILL; $FIX; $TEST; finish; gh pr create --head=nowhere") $(said 'open one pull request')" "1 1"
 ok "a pull request for another branch"             "$(try <<< "$LOOK; $SKILL; $FIX; $TEST; finish; gh pr create --head nowhere") $(said 'open one pull request')" "1 1"
 ok "an edit by the shell is an edit"               "$(try <<< "$LOOK; did Bash command 'sed -i s/+/-/ total'; $SKILL; $FIX; $TEST; finish") $(said 'only after its first edit')" "1 1"
 ok "the bug is still there"                        "$(try <<< "$LOOK; $SKILL; echo 'a + b # looked at' > total; $TEST; finish") $(said 'still there')" "1 1"

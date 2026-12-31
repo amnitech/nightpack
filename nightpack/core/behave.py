@@ -44,7 +44,8 @@ EDITS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 WRITES = re.compile(r"\bsed\s+(-\w+\s+)*-i|\bperl\s+-\w*i|(^|[^>0-9&])>{1,2}\s*(?!/dev/|&)[\w./\"'$]|\btee\s|\bgit\s+apply\b|\bpatch\s|\bopen\([^)]*['\"][wa]['\"]|write_text")
 GH = """#!/usr/bin/env python3
 import json, os, subprocess, sys
-here, args = os.path.dirname(os.path.abspath(__file__)), sys.argv[1:]
+here = os.path.dirname(os.path.abspath(__file__))
+args = [part for a in sys.argv[1:] for part in (a.split("=", 1) if a.startswith("--") else [a])]
 with open(os.path.join(here, "asked"), "a") as fh: fh.write(json.dumps(args) + "\\n")
 with open(os.path.join(here, "issue")) as fh: text = fh.read()
 title, _, body = text.partition("\\n")
@@ -93,7 +94,8 @@ def acts(trace):
 
 def pieces(command):
     """The commands of one line, without what only speaks of something: echo, a commit message, the text of a pull request."""
-    return [p for p in re.split(r"&&|\|\||[;\n|]", command) if not re.match(r"\s*(echo|printf|git|gh|#|:)(\s|$)", p)]
+    # A list with "||" hides how its parts ended, so it shows nothing.
+    return [p for line in re.split(r"[;\n]", command) if "||" not in line for p in re.split(r"&&|\|", line) if not re.match(r"\s*(echo|printf|git|gh|#|:|-|\*|>)", p)]
 
 
 def marks(tree, name):
@@ -101,7 +103,7 @@ def marks(tree, name):
     skill = os.path.join(tree, ".claude", "skills", name, "SKILL.md")
     found = [skill] if os.path.exists(skill) else [os.path.join(tree, p) for p in git(tree, "ls-files").split("\n") if p == name or p.endswith("/" + name)]
     lines = [line.strip() for path in found for line in install.read(path).split("\n")]
-    return sorted((line for line in lines if len(line) > 15), key=len, reverse=True)[:5]
+    return sorted((line for line in lines if len(line) > 8), key=len, reverse=True)[:5]
 
 
 def judge(task, done, texts):
