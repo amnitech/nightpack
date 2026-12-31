@@ -42,6 +42,8 @@ ok "a failure deep in the report"              "$(red bash -c 'cp "$1" "$KNOWN_R
 ok "no test ran, and it says all is well"      "$(red ./suite 0) $(said 'no test ran')" "1 1"
 ok "the known one is skipped, its twin fails"  "$(red ./suite 1 a=skip a=bad b=bad c=ok d=ok)" 1
 ok "another suite has another list"            "$(python3 .team/known_red.py api -- ./suite 1 a=bad > "$tmp/out" 2>&1; echo $?)" 1
+export NIGHTPACK_KNOWN_RED_RECORD="$tmp/where"; mkdir sub; red ./suite 0 "a=ok" b=ok > /dev/null; ( cd sub; python3 ../.team/known_red.py web -- ../suite 0 a=ok b=ok )
+ok "recording: the folder and each argument"   "$(jq -c .web.command "$tmp/where" | paste -sd" " -)" '[".","./suite","0","a=ok","b=ok"] ["sub","../suite","0","a=ok","b=ok"]'
 export NIGHTPACK_KNOWN_RED_RECORD="$tmp/record"
 ok "recording: the failures are written down"  "$(red ./suite 1 a=bad b=ok) $(red ./suite 0 a=ok b=ok) $(wc -l < "$tmp/record" | tr -d ' ')" "0 0 2"
 ok "recording: two tests one cannot tell apart" "$(red ./suite 1 a=bad a=ok) $(said "tell them apart")" "1 1"
