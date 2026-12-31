@@ -87,6 +87,8 @@ elif cmd == ["issue", "create"]:
 elif cmd == ["repo", "view"]:
     answer({"nameWithOwner": "o/r", "defaultBranchRef": {"name": state.get("default", "trunk")}})
 elif cmd == ["issue", "view"]:
+    if args[2] in state.get("no_answer", []): sys.exit("HTTP 502: Bad Gateway")
+    if args[2] not in state["issues"]: sys.exit("GraphQL: Could not resolve to an issue or pull request with the number of %s." % args[2])
     issue = dict({"comments": [], "state": "OPEN", "stateReason": ""}, **state["issues"][args[2]])
     answer(dict(issue, labels=[{"name": l} for l in issue.get("labels", [])]))
 elif cmd[0] == "api":
