@@ -83,7 +83,7 @@ def main(args):
         except (OSError, ET.ParseError) as problem:
             print("known-red: the command ended with %d and left no report to read: %s" % (code, problem), file=sys.stderr)
             return code or 1
-    return judge(args[0], " ".join(args[2:]), code, ran, failed, twice)
+    return judge(args[0], args[2:], code, ran, failed, twice)
 
 
 def judge(suite, command, code, ran, failed, twice):
@@ -98,7 +98,7 @@ def judge(suite, command, code, ran, failed, twice):
         if twice:
             return no("a test that fails has the same name as another one, so a list could not tell them apart: %s" % "; ".join(twice[:5]))
         with open(os.environ[RECORD], "a", encoding="utf-8") as fh:
-            fh.write(json.dumps({suite: {"ran": ran, "failed": failed, "command": command}}) + "\n")
+            fh.write(json.dumps({suite: {"ran": ran, "failed": failed, "command": [os.path.relpath(os.getcwd(), os.path.dirname(HERE))] + command}}) + "\n")
         return 0
     try:
         with open(os.path.join(HERE, "known-red.json"), encoding="utf-8") as fh:
