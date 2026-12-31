@@ -162,7 +162,7 @@ class Campaign:
     def pull_requests(self, state):
         closes = "".join(line for line in (HERE / "closes.jq").read_text().splitlines(True) if not line.startswith("#"))
         out = run("gh", "pr", "list", "--state", state, "--base", self.base, "--limit", "500", "--json",
-                  "number,isDraft,isCrossRepository,labels,body,closingIssuesReferences,mergeCommit", "--jq",
+                  "number,isDraft,isCrossRepository,labels,url,body,closingIssuesReferences,mergeCommit", "--jq",
                   ".[] | {number, draft: .isDraft, fork: .isCrossRepository, labels: [.labels[].name | ascii_downcase], commit: (.mergeCommit.oid // \"\"), body, links: .closingIssuesReferences, closes: (%s)} | tojson" % closes)
         found = [json.loads(line) for line in out.split("\n") if line]
         for pr in found:

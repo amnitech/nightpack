@@ -237,6 +237,8 @@ ok "hidden: the judge saw no history"                 "$(grep -c '^\.git$' "$tmp
 printf 'SCENARIO S1: FAIL - pays twice\nSCENARIO S2: PASS - y\n' > "$tmp/verdict"; pr 41 src/w.txt x "$L"; run
 ok "hidden: the wrong answer, approved by everyone else" "$(got 41) $(said 41 'hidden scenario S1 of 2 fails')" "OPEN gate:changes-required,human-required 1"
 ok "hidden: the scenario itself is not given away"    "$(grep -rl 'pays twice' .team/journal | wc -l | tr -d ' ') $(said 41 'pays twice')" "0 0"
+edit 41 '.url = "https://github.com/O/r/pull/41" | .closingIssuesReferences = [{number: 100, repository: {name: "shop", owner: {login: "other"}}}, {number: 101, repository: {name: "R", owner: {login: "o"}}}]'
+ok "an issue of another repository is not read as one of ours" "$(.team/holdout.sh issues 41 | cut -s -d' ' -f2-)" 101
 edit 41 '.closingIssuesReferences = [] | .labels = ["gate:requested"]'; run
 ok "hidden: unlinking the issue does not help"        "$(got 41)" "OPEN gate:changes-required,human-required"
 pr 46 src/b3.txt x '.body = "Refunds. Fixes #100"'; run
