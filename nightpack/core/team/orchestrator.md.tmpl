@@ -72,6 +72,9 @@ gate, never call the external reviewer, never fix a `gate:` verdict, never merge
 ```bash
 git worktree remove ../{{AUTOTEAM_WORKTREE_PREFIX}}-<n>-<slug> --force 2>/dev/null || true   # the branch is pushed
 ```
+Whatever you leave to a person, an issue or a pull request, carries a comment with this line in it, exactly so:
+`**The question.** <one question they can answer without opening anything>`. Their morning page shows that sentence.
+
 Append the decision (pick → review → handed over, or why not) to `.team/journal/$(date +%F).md`.
 
 ## Hard rules

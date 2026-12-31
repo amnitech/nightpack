@@ -94,10 +94,31 @@ with tempfile.TemporaryDirectory() as root:
     effective = journal / "effective"
     start = commit("start")
     from dashboard import morning, review
-    assert morning(team) == {"state": "not-started", "campaign": None}
+    empty = {"state": "not-started", "campaign": None, "waiting": [], "blind": [""], "bare": ""}
+    assert morning(team) == empty
     (journal / "reviewed").write_text(start + "\n")
-    assert morning(team) == {"state": "not-started", "campaign": None}, "the gate has not said what it goes by"
+    assert morning(team) == empty, "the gate has not said what it goes by"
     effective.write_text("base=trunk\nnights=on\n")
+    decide = "### A decision is needed: price\n\n**The question.** Is 40.00 right?\n\n**What is wrong today.** x"
+    (journal / "waiting").write_text("\n".join(json.dumps(dict(url="https://example.org/1", title="t", **one)) for one in (
+        dict(kind="pr", number=9, said=["Look at `a`.", "### Gate: green\n\nCommit", "The gate approved `x`, but a person must merge this:\n- big", decide]),
+        dict(kind="pr", number=10, said=["### Fix: not pushed\n\nNo commit was\nadded.\n\nmore", "### Fix: a person must take this\n\nThe fixer"]),
+        dict(kind="issue", number=5, said=[]),
+        dict(kind="pr", number=11, said=["**The question.** Old?", "The gate approved `x`, but a person must merge this:\n- automatic merging is off\n- too big"]),
+        dict(kind="pr", number=12, said=["**The question.** Old?", "### Fix: not pushed\n\n**The question.** Broken?", "### Fix: a person must take this\n\nx"]))) + "\n")
+    good = (journal / "waiting").read_text()
+    for bad in ("{", "7", '{"kind": "pr", "number": 1, "title": "t", "url": "u", "said": 3}'):
+        (journal / "waiting").write_text(good + bad)
+        assert morning(team)["waiting"] is None and morning(team)["state"] == "ok", "the rest of the page stays"
+    (journal / "waiting").write_text(good.replace('["Look at `a`."', '[null, "Look at `a`."'))
+    assert [(w["number"], w["why"]) for w in morning(team)["waiting"]] == [(9, "Is 40.00 right?"), (10, "No commit was added."), (5, ""), (11, "The gate approved it, and does not merge it alone: automatic merging is off; too big"), (12, "Broken?")]
+    (journal / "waiting").chmod(0); (journal / "blind").write_text("a\tb\tc"); (journal / "blind").chmod(0)
+    if not __import__("os").access(journal / "waiting", 4):   # root reads everything
+        assert morning(team)["waiting"] is None and morning(team)["blind"][0] == "its record", "the rest of the page stays"
+    (journal / "waiting").chmod(0o600); (journal / "blind").chmod(0o600); (journal / "blind").unlink()
+    __import__("os").utime(journal / "waiting", (1, 1)); assert morning(team)["waiting"] is None, "an old list is not a list"
+    (journal / "waiting").unlink(); assert morning(team)["waiting"] is None, "nor is none"
+    (journal / "waiting").write_text(""); assert morning(team)["waiting"] == []
     one = commit("Lower the limit (#7)")
     git("checkout", "-q", "-b", "side"); git("commit", "-q", "--allow-empty", "-m", "a step"); git("checkout", "-q", "-")
     git("merge", "-q", "--no-ff", "-m", "Merge pull request #8 from o/side", "side"); two = git("rev-parse", "HEAD")
@@ -141,6 +162,6 @@ with tempfile.TemporaryDirectory() as root:
     git("commit", "-q", "--allow-empty", "--allow-empty-message", "-m", ""); git("update-ref", "refs/remotes/origin/trunk", "HEAD")
     assert [i["subject"] for i in morning(team)["items"]] == [""], "a commit without a message"
     (journal / "reviewed").write_text("--all")
-    assert morning(team) == {"state": "not-started", "campaign": None}
+    assert morning(team)["state"] == "not-started" and "items" not in morning(team)
 print("DASHBOARD PASS")
 PY

@@ -376,6 +376,7 @@ config "$nc" "$today" "$paths" 'AUTOTEAM_PREPARE_CMD="grep -q three app.txt"'; b
 ok "$T0 an install that fails says nothing of the tests" "$(ctl | cut -d' ' -f1-4) $(ls $J | grep -c blind)" "the app app.txt unknown 1"
 config "$nc" "$today" "$paths" 'AUTOTEAM_VALIDATE_CMD="bash scripts/check.sh && grep -q three app.txt"'; back 90000; run
 ok "$T0 the same one again, whatever the list says now, and stopped: merges go on" "$(ctl) $(ls $J | grep -c blind)" "the app app.txt noticed 0"
+ok "$T0 a part whose breaks no longer fit is named, another one is tried" "$(cat $J/bare)" old
 jq '[.[0]]' .team/breaks.json > "$tmp/b" && cat "$tmp/b" > .team/breaks.json; config "$nc" "$today" "$paths"
 back 90000; run; ok "$T0 a line that is not there any more is said" "$(ctl) $(grep -c 'that line has changed' "$tmp/out")" "old app.txt gone 1"
 rm .team/breaks.json $J/controls.tsv; git rm -q --cached .team/breaks.json; config "$nc" "$today"
@@ -468,6 +469,8 @@ ok "$T0 from the facts, and none is made up"          "$(grep -c -e '^Second cha
 run; ok "$T0 once"                                    "$(lines "$tmp/pages")" 0
 sed -i '/is missing/d' "$tmp/page"; pr 97 src/m3.txt x; run; run; run; run
 ok "$T0 an incomplete text is not kept, three tries at most" "$(ls "$J/changes/$(tip)".* | sed 's/.*[.]//' | sort | paste -sd' ' -) $(cat "$J/changes/$(tip).tries") $(lines "$tmp/pages")" "gate lane log out tries xxx 0"
+jq '.issues["500"] = {title: "Send mail", state: "OPEN", labels: ["human-required"], comments: [{body: "a stranger", viewerDidAuthor: false}, {body: "Not without you.", viewerDidAuthor: true}]}' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; pr 99 src/m9.txt x '.labels = ["human-required"]'; run
+ok "$T0 what waits for the owner is listed, with our words only" "$(jq -r '"\(.kind) \(.number) \(.said | join("/"))"' $J/waiting | paste -sd'|')" "pr 99 |issue 500 Not without you."
 ok "$T0 and its worktree is gone"                     "$(git worktree list | wc -l | tr -d ' ')" 1
 }
 alone() {

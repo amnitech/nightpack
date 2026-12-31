@@ -67,7 +67,7 @@ fi
 WAKE="${GATE_WAKE:-}"; unset GATE_FROM_BASE GATE_WAKE   # what the project's tests run must not see them
 
 case "${1:-}" in
-	""|--step) ensure_labels; morning_start || { say "cannot start the morning page, nothing done"; exit 1; }; ( gate_pass ); ( fix_pass ); ( packet_pass ); ( morning_pass ) ;;   # subshells: leaving one always frees its lock
+	""|--step) ensure_labels; morning_start || { say "cannot start the morning page, nothing done"; exit 1; }; ( gate_pass ); ( fix_pass ); ( packet_pass ); ( waiting_pass ); ( morning_pass ) ;;   # subshells: leaving one always frees its lock
 	--once) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "usage: gate_runner.sh --once <pr>" >&2; exit 2; }
 	        ensure_labels; morning_start || { say "cannot start the morning page, nothing done"; exit 1; }
 	        exec 8>"$TEAM/.gate.lock"; flock -n 8 || { say "a gate is already running, try again later"; exit 1; }
@@ -329,7 +329,8 @@ control() {  # commit: do the checks still stop a break where changes merge alon
 	n="$(lines_of "$J/controls.tsv")"; rm -f "$ready"
 	new_tree "$tree" "$1" >>"$LOG" || { drop_tree "$tree"; say "WARNING: no break was tried tonight"; return 0; }
 	what="$(python3 "$HERE/control.py" "$HERE/breaks.json" "$tree" "$n" "$J/blind" 2>>"$LOG")"; rc=$?
-	one="$what"; what="$(cut -f1,2 <<< "$one")"
+	one="$what"; what="$(cut -f1,2 <<< "$one")"; cut -f3 <<< "$one" > "$J/bare"
+	[ -z "$(cat "$J/bare")" ] || say "WARNING: the code changed, and no break fits any more in: $(cat "$J/bare"). Nothing shows that its tests still see one. /nightpack, thorough, renews them"
 	case "$rc" in
 		0) # An install that fails says nothing about the tests: they leave a mark when they begin.
 		   checks "$tree" "$(printf ': > %q\n%s' "$ready" "$AUTOTEAM_VALIDATE_CMD")" control; rc=$?
@@ -721,6 +722,16 @@ $1"; }
 }
 
 # ── The page a person reads before deciding on a risky change ───────────────────────────────────
+waiting_pass() {  # what waits for the owner, for the morning page: every open issue and pull request that carries $HUMAN
+	[ "${AUTOTEAM_MORNING:-0}" = 1 ] || return 0
+	local kind out; out="$(mktemp "$J/.waiting.XXXXXX")" || return 0
+	for kind in pr issue; do
+		# Words from outside never stand for ours: only comments of this account are kept. The page says when 100 are not all of them.
+		gh "$kind" list --state open --label "$HUMAN" --limit 100 --json number,title,url,comments \
+			--jq ".[] | {kind: \"$kind\", number, title, url, said: [.comments[]? | select(.viewerDidAuthor == true) | .body // empty | .[:4000]][-8:]} | tojson" >> "$out" || { rm -f "$out"; say "WARNING: could not list what waits for a person"; return 0; }
+	done
+	mv "$out" "$J/waiting"
+}
 packet_pass() {
 	[ "${AUTOTEAM_PACKET:-1}" = 1 ] && [ ! -e "$TEAM/PAUSE" ] || return 0
 	exec 7>"$TEAM/.fix.lock"; flock -n 7 || return 0        # one agent at a time: a fixer, or this

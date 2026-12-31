@@ -86,6 +86,42 @@ def campaign(team):
               if n >= len(state["done"]) - 3 or any(a["answer"] != "MET" for a in w["answers"])][::-1])
 
 
+def why(said):
+    """The question of the last comment that has something to say, or the reasons it gives."""
+    for text in reversed([t for t in said if t and t.strip()]):
+        if re.match(r"### (Gate:|Fix: a person must)", text):
+            continue   # it points to another one
+        asked = re.search(r"^\*\*The question\.\*\*\s*(.+)$", text, re.M)
+        if asked:
+            return asked.group(1)
+        if text.startswith("The gate approved "):
+            return "The gate approved it, and does not merge it alone: " + "; ".join(re.findall(r"^- (.+)$", text, re.M)[:5])
+        return " ".join(next((p for p in re.split(r"\n\s*\n", text.strip()) if not re.match(r"(#+ |---|<)", p)), "").split())
+    return ""
+
+
+def waiting(journal, gate):
+    """What only the owner can settle, each with one sentence that says why. None: no list to go by, and the rest of the page stays."""
+    try:
+        if (journal / "waiting").stat().st_mtime < gate - 3600:   # GitHub has not answered for an hour of gate passes
+            return None
+        text, out = tail(journal / "waiting", 1 << 23), []
+        for one in map(json.loads, filter(None, text.split("\n"))):
+            said = why(one["said"])
+            out.append(dict(kind=one["kind"], number=int(one["number"]), title=str(one["title"])[:300], url=str(one["url"]), why=said[:600] + ("…" if len(said) > 600 else "")))
+        return out
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def fault(journal):
+    """The planted break that the checks let through, and the parts where none fits any more."""
+    try:
+        return dict(blind=tail(journal / "blind", 65536).split("\t")[:2], bare=tail(journal / "bare", 4096).strip())
+    except (OSError, ValueError):
+        return dict(blind=["its record", "it cannot be read"], bare="")
+
+
 def morning(team):
     """What was merged since the owner last read, split at the last commit that passed a night."""
     journal = team / "journal"
@@ -94,9 +130,11 @@ def morning(team):
         raise ValueError("Linked journal directory")
     since = tail(journal / "reviewed", 128).strip()
     gate = journal / "effective"   # what the gate goes by, written at each of its passes
+    ran = gate.stat().st_mtime if gate.exists() else 0
+    mine = dict(campaign=campaign(team), waiting=waiting(journal, ran) if ran else [], **fault(journal))
     known = dict(line.split("=", 1) for line in tail(gate, 1024).split("\n") if "=" in line)
     if not re.fullmatch(r"[0-9a-f]{40,64}", since) or not known.get("base"):
-        return dict(state="not-started", campaign=campaign(team))
+        return dict(state="not-started", **mine)
     base = "refs/remotes/origin/" + known["base"]
     nights = []
     for line in tail(journal / "nights.tsv").split("\n")[:-1]:
@@ -128,7 +166,7 @@ def morning(team):
             undo="git revert %s%s" % ("-m 1 " if " " in parents else "", sha)))   # whole: a tag may be named like a short one
     nightly = known.get("nights") == "on"
     through = (good if good in order else None) if nightly else (order[0] if order else None)
-    return dict(state="ok", campaign=campaign(team), through=through, nights=nightly, night=nights[-1] if nights else None,
+    return dict(state="ok", **mine, through=through, nights=nightly, night=nights[-1] if nights else None,
                 held=(journal / "night-red").exists(), gate=int(gate.stat().st_mtime), now=int(time.time()), items=items)
 
 
