@@ -25,7 +25,8 @@ folder you were given: the other readers work at the same time.
 - **code**: start from what is built and started, not from the folder names. Follow the money, the data and the way a
   merged change reaches users.
 - **tests**: read what a suite does, not its name. A command counts when you know what it needs to run here. Look for tests
-  that are skipped, retried, or allowed to fail. Evaluations of an AI's answers are not tests: score and tolerance.
+  that are skipped, retried, or allowed to fail. If a check plays only the tests linked to a change, name those it can never
+  link: the ones that read the repo as text. Evaluations of an AI's answers are not tests: score and tolerance.
   Also `"probes"`: lines that a named test must notice when they break, one per important part, three at least if you can.
   Thorough setup (`intent.json`): two per part, in different files when it has several.
   A break that no test sees is worth as much: put it there too, with the command that should have seen it. The part then waits, and the
