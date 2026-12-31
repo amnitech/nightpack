@@ -138,7 +138,7 @@ To have the loop work through a list you chose, instead of whatever carries the 
 2. Read it. This is where you decide: afterwards it runs without asking.
 3. `.team/wave.py start plan.json`. Add `--leave-open` if what waits for you should not hold the rest: a pull
    request that needs you goes to a last wave with what depends on it, a point that two corrections could not settle stays listed as not
-   met, and the next wave starts. It needs `AUTOTEAM_AUTOMERGE`, `AUTOTEAM_NIGHTLY_CMD` and `AUTOTEAM_MORNING`.
+   met, and the next wave starts. Never when the changes of a wave are not known to work together: that waits for you. It needs `AUTOTEAM_AUTOMERGE`, `AUTOTEAM_NIGHTLY_CMD` and `AUTOTEAM_MORNING`.
 
 The morning page says where it is. `.team/wave.py status` too. If it stopped: `retry` once you have removed the obstacle,
 `accept` to go on as it is, `stop` to end it. `.team/PAUSE` stops it like everything else.
