@@ -42,6 +42,8 @@ path) echo "$F" ;;
 write)
 	[ ! -s "$F" ] || { echo "holdout #$N: already written"; exit 0; }
 	started="$(gh pr list --state all --search "$N in:body" --limit 100 --json url,body,closingIssuesReferences --jq "[.[] | $CLOSES[] | select(. == $N)] | length")" || no 2 "cannot reach GitHub"
+	# The issue the gate opened for a red night: its proof is the night's tests, which the gate runs before it merges. Nobody can read whether they pass.
+	[ "$(cut -s -d' ' -f2 "$HERE/journal/night-red" 2>/dev/null)" != "$N" ] || no 3 "it repairs the night run: the night's tests judge it"
 	[ "$started" = 0 ] || no 3 "a pull request already exists; scenarios written now would describe it"
 	issue="$(gh issue view "$N" --json title,body,comments --jq '.title + "\n\n" + .body + "\n\n" + ([.comments[].body] | join("\n\n---\n\n"))')" && [ -n "$issue" ] || no 2 "cannot read the issue"
 	mkdir -p "$DIR" && chmod 700 "$DIR" || no 2 "cannot create $DIR"
