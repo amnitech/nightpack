@@ -139,6 +139,11 @@ git add j.sh; git commit -qm tests; git push -q origin main; prove
 ok "a test that was red before: listed, and the others still count" "$? $(jq -c '.web' "$B/known-red.json") $(jq -r .known_red.count "$B/proof.json") $(said '^earlier  *exit 1')" '0 {"failed":{"m > old":1},"ran":3} 1 1'
 cp "$B/known-red.json" "$tmp/list"; echo '{}' > "$B/known-red.json"; prove --again; ok "a list that somebody changed" "$?" 1; cp "$tmp/list" "$B/known-red.json"
 prove --again; ok "again, against the same list" "$? $(said '^known-1')" "0 0"
+check() { PYTHONPATH="$KIT/core" python3 -c 'import json, steps, sys; d = json.load(open(".team/.bootstrap/proof.json")); '"$1"'
+try: print(steps.Setup(".").check_proof(d)[-1])
+except steps.Refused as why: sys.exit(str(why))' > "$tmp/out" 2>&1; echo $?; }
+ok "the list is part of the proof" "$(check pass) $(cat "$tmp/out")" "0 known-red.json"; ok "a count that is not the list's" "$(check 'd["known_red"]["count"] = 0') $(said 'does not count')" "1 1"
+edit findings 'd["validate_full_cmd"] = "python3 .team/known_red.py web -- bash j.sh again"'; prove; ok "one name for two commands" "$? $(said 'have the same name')" "1 1"
 edit findings 'd["prepare_cmd"] = "git clean -fdxq"; d["validate_full_cmd"] = d["validate_cmd"] + " && python3 .team/known_red.py web -- bash j.sh"'; prove
 ok "a setup that cleans, and two suites of one name" "$? $(said 'have the same name')" "1 1"
 make shared 'bash t.sh'; cp add.sh "$tmp/store"; edit findings "d['prepare_cmd'] = 'ln -f $tmp/store add.sh'"; prove; ok "a file shared with the owner is not written into" "$(cmp add.sh "$tmp/store" && echo same)" "same"

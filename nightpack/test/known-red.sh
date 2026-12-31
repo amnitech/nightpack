@@ -37,10 +37,15 @@ ok "the same test name in two suites"          "$(red bash -c 'cp "$1" "$KNOWN_R
 ok "stopped by a signal"                       "$(red bash -c './suite 1 a=bad b=bad c=ok d=ok; kill -9 $$')" 137
 ok "out of time"                               "$(red bash -c './suite 1 a=bad b=bad c=ok d=ok; exit 124')" 124
 ok "a command that is not there"               "$(red ./nothing-here)" 127
+echo '<testsuites><testsuite><testcase classname="m" name="a"><failure/></testcase><testcase/><testcase/><testcase/></testsuite><testsuites><testsuite><testcase name="deep"><failure/></testcase></testsuite></testsuites></testsuites>' > "$tmp/deep.xml"
+ok "a failure deep in the report"              "$(red bash -c 'cp "$1" "$KNOWN_RED_REPORT"; exit 1' x "$tmp/deep.xml") $(said '^- deep')" "1 1"
+ok "no test ran, and it says all is well"      "$(red ./suite 0) $(said 'no test ran')" "1 1"
+ok "the known one is skipped, its twin fails"  "$(red ./suite 1 a=skip a=bad b=bad c=ok d=ok)" 1
 ok "another suite has another list"            "$(python3 .team/known_red.py api -- ./suite 1 a=bad > "$tmp/out" 2>&1; echo $?)" 1
 export NIGHTPACK_KNOWN_RED_RECORD="$tmp/record"
 ok "recording: the failures are written down"  "$(red ./suite 1 a=bad b=ok) $(red ./suite 0 a=ok b=ok) $(wc -l < "$tmp/record" | tr -d ' ')" "0 0 2"
 ok "recording: two tests one cannot tell apart" "$(red ./suite 1 a=bad a=ok) $(said "tell them apart")" "1 1"
+ok "recording: nothing ran"                    "$(red ./suite 0)" 1
 ok "recording: a broken run is still broken"   "$(red false)" 1
 ok "what failed in one of the runs is in the list" "$(PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$KIT/core/team" python3 -c 'import known_red, json, sys; print(json.dumps(known_red.join(map(json.loads, open(sys.argv[1])))))' "$tmp/record")" '{"web": {"ran": 2, "failed": {"m > a": 1}}}'
 exit "$fails"

@@ -166,7 +166,7 @@ class Prover:
 
     def record(self):
         """Which tests fail before any change? What failed in one of several runs is in the list."""
-        records = []
+        records, given = [], {}
         for name, command in [("", self.validate)] + [("-" + name, command) for name, command in self.others()]:
             for n in range(1, self.times + 1 if self.wraps(command) else 1):
                 run = "known%s-%d" % (name, n)
@@ -176,7 +176,7 @@ class Prover:
                 names = [suite for record in seen for suite in record]
                 if code:
                     self.why.append("something else than a known test fails on %s as it is (%s.log)" % (self.base, run))
-                elif len(names) != len(set(names)):
+                elif len(names) != len(set(names)) or any(given.setdefault(suite, seen_["command"]) != seen_["command"] for record in seen for suite, seen_ in record.items()):
                     self.why.append("two test commands have the same name in known_red.py, so each would hide the other's failures: %s" % ", ".join(sorted(names)))
                 if self.why:
                     break

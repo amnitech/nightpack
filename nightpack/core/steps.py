@@ -277,6 +277,9 @@ class Setup:
         if data.get("known_red"):
             if sha(self.file("known-red")) != data["known_red"]["sha"]:
                 raise Refused("known-red.json is not the list that this proof made: run prove.py again")
+            with open(self.file("known-red"), encoding="utf-8") as fh:
+                if data["known_red"].get("count") != sum(len(suite["failed"]) for suite in json.load(fh).values()):
+                    raise Refused("the proof does not count the known failures as its own list does: run prove.py again")
             beside.append("known-red.json")
         return beside
 
