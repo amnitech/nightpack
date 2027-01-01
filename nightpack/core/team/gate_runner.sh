@@ -84,7 +84,7 @@ limited() {  # output files of a run that failed -> 0 if the plan's usage limit 
 }
 say() { echo "$(date -u +%FT%TZ) $*"; }
 prs() {  # label -> "number<TAB>,labels,<TAB>head" of its open pull requests, oldest first
-	gh pr list --state open --limit 1000 --json number,isDraft,labels,headRefOid \
+	gh pr list --state open --limit 1000000 --json number,isDraft,labels,headRefOid \
 		--jq 'sort_by(.number)[] | select(.isDraft | not) | [.number, "," + ([.labels[].name] | join(",")) + ",", .headRefOid] | @tsv' \
 		| awk -F'\t' -v l=",$1," 'index(tolower($2), tolower(l))'   # not --label: GitHub answers that from an index some seconds late, and one that goes back to the queue would wait for the next wake
 }
@@ -175,7 +175,7 @@ status() {
 	local n labels head seen=0
 	while IFS=$'\t' read -r n labels head; do
 		seen=1; printf '#%-5s %-42s %s\n' "$n" "$(tr ',' '\n' <<< "$labels" | grep -E "^gate:|^($HUMAN|$HOLD)\$" | paste -sd' ' -)" "$(last "$n" 3) $(last "$n" 4)"
-	done < <(gh pr list --state open --limit 1000 --json number,labels,headRefOid --jq 'sort_by(.number)[] | [.number, "," + ([.labels[].name] | join(",")) + ",", .headRefOid] | @tsv')
+	done < <(gh pr list --state open --limit 1000000 --json number,labels,headRefOid --jq 'sort_by(.number)[] | [.number, "," + ([.labels[].name] | join(",")) + ",", .headRefOid] | @tsv')
 	[ "$seen" = 1 ] || echo "no open pull request"
 	[ ! -s "$J/nights.tsv" ] || echo "last night run: $(night 3), at $(night 2 | cut -c1-12), $(date -u -d "@$(night 1)" '+%F %H:%M UTC' 2>/dev/null)"
 	[ ! -e "$NIGHT" ] || if [ "$(night 3)" = running ]; then echo "a night run is going on, or was stopped halfway: nothing is merged or deployed until it answers"
@@ -543,7 +543,7 @@ Repair the cause. A test that is removed, skipped or loosened is not a repair.
 Merged since the last night that passed:
 ${list:-unknown, no night has passed yet}"
 	title="The night run fails on $B"   # already opened, and stopped before writing its number down?
-	issue="$(gh issue list --state open --label "$AUTOTEAM_BACKLOG_LABEL" --limit 200 --json number,title --jq '.[] | "\(.number) \(.title)"')" || { say "cannot list issues"; return 0; }
+	issue="$(gh issue list --state open --label "$AUTOTEAM_BACKLOG_LABEL" --limit 1000000 --json number,title --jq '.[] | "\(.number) \(.title)"')" || { say "cannot list issues"; return 0; }
 	issue="$(T="$title" awk '{n = $1; sub(/^[0-9]+ /, ""); if ($0 == ENVIRON["T"]) {print n; exit}}' <<< "$issue")"
 	[ -n "$issue" ] || issue="$(sed "s/@/@$(printf '\342\200\213')/g" <<< "$text" | gh issue create --title "$title" --body-file - --label "$AUTOTEAM_BACKLOG_LABEL" --label P0)"; issue="${issue##*/}"
 	[[ "$issue" =~ ^[0-9]+$ ]] && echo "$1 $issue" > "$NIGHT" || say "WARNING: could not open an issue for the red night, trying again at the next pass"

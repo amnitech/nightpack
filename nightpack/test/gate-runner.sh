@@ -36,7 +36,7 @@ S
 cat > "$tmp/bin/claude" <<'S'
 #!/usr/bin/env bash
 case "$*" in *"hidden acceptance scenarios"*) echo x >> "$T/writes"; cat "$T/scenarios"; exit 0 ;; *--restricted*) cat > "$T/asked"; echo x >> "$T/pages"; cat "$T/page"; exit 0 ;; esac
-echo x >> "$T/fixes"; grep -E "refused so far|earlier: " <<< "$2" > "$T/fix-told"; cat "$T/fixer" > "$T/fixer.run"; bash "$T/fixer.run"
+echo x >> "$T/fixes"; printf '%s\n' "$2" > "$T/orders"; grep -E "refused so far|earlier: " <<< "$2" > "$T/fix-told"; cat "$T/fixer" > "$T/fixer.run"; bash "$T/fixer.run"
 S
 chmod +x "$tmp/bin/"*
 config() {  # extra lines override the defaults
@@ -212,6 +212,7 @@ over() { .team/pr_overlap.sh "$@" > "$tmp/out" 2>&1; echo $?; }
 ok "overlap: a file someone is changing"              "$(over src/u.txt) $(grep -c '^#33' "$tmp/out")" "1 1"
 ok "overlap: a folder"                                "$(over src/auth/) $(grep -c '^#34' "$tmp/out")" "1 1"
 ok "overlap: files nobody is on"                      "$(over src/zzz.txt src/au)" 0
+pr 37 'src/a\b.txt' x; ok "overlap: a backslash in the name" "$(over 'src/a\b.txt')" 1; close 37
 ok "overlap: a branch is not its own overlap"         "$(over --head b33)" 0
 ok "overlap: an unknown branch is not a yes"          "$(over --head nope)" 2
 ok "overlap: GitHub down is not a yes"                "$(GH_DOWN=1 over src/u.txt)" 2
@@ -228,6 +229,7 @@ export AUTOTEAM_HOLDOUT_DIR="$tmp/secret"
 jq '.issues = {"100": {title: "Refund", body: "Refund twice must not pay twice"}, "101": {title: "Better", body: "Make it better"}}' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"
 hold() { .team/holdout.sh "$@" > "$tmp/out" 2>&1; echo $?; }
 printf 'Sure:\n## S1 — once\n- given: a paid order\n- when: refunded twice\n- then: paid back once\n- fails if: an error is shown but money moves\n## S2 — told\n- given: a\n- when: b\n- then: c\n- fails if:\n' > "$tmp/scenarios"
+jq '.prs["7"] = {state: "OPEN", labels: [], baseRefName: "trunk", headRefName: "trunk", elsewhere: "a/fork", body: "Closes #100"}' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"   # it means its own #100
 ok "hidden: a half-written scenario is refused"       "$(hold write 100) $([ -e "$(.team/holdout.sh path 100)" ]; echo $?)" "2 1"
 sed -i 's/^- fails if:$/- fails if: d/' "$tmp/scenarios"
 mkdir -p .team/journal; echo "abc 100" > .team/journal/night-red; ok "hidden: none for the repair of a red night, its tests judge it" "$(hold write 100) $([ -e "$(.team/holdout.sh path 100)" ]; echo $?)" "3 1"; rm .team/journal/night-red
@@ -288,6 +290,21 @@ issues '{"63": {labels: ["team-auto"]}, "64": {labels: ["team-auto"]}}'; edit 50
 pr 71 src/w2.txt x '.labels = ["gate:requested"]'; pr 72 src/w3.txt x '.labels = ["gate:changes-required"]'
 ok "wake: two are being checked: room for one"        "$(wakes) $(tail -4 .team/journal/cron-orchestrator.log | grep -c FULL)" "1 0"
 pr 73 src/w4.txt x '.labels = ["gate:unavailable"]'
+cp "$GH_STATE" "$tmp/few"; state() { jq "$1" "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; }
+# A backlog longer than any list: the urgent one is the oldest. gh gives 30 when nobody says how many, the newest.
+issues '([range(300; 1500) | {key: tostring, value: {labels: ["team-auto"]}}] | from_entries) + {"65": {labels: ["team-auto", "p0"]}, "66": {labels: ["team-auto", "P2"]}}'
+edit 73 '.labels = []';
+ok "wake: 1202 wait: all are seen, the urgent first, then the oldest" "$(wakes) $(grep -o 'WAITING: 65 66 300 301 ' "$tmp/out") $(grep -o 'WAITING: .*' "$tmp/out" | wc -w)" "1 WAITING: 65 66 300 301  1203"
+ok "wake: and the agent is given them all"            "$(grep -c '^65 66 300 .* 1499$' "$tmp/orders") $(wc -l < .team/journal/waiting-issues | tr -d ' ')" "1 1202"
+# On another branch than the default, what closes an issue may be long merged.
+rm .team/journal/landed.json
+issues '{"67": {labels: ["team-auto"]}, "68": {labels: ["team-auto"]}, "69": {labels: ["team-auto"]}}'
+state '.prs += ([range(2000; 3200) | {key: tostring, value: {state: "MERGED", labels: [], baseRefName: "trunk", headRefName: "x", updatedAt: "2026-02-01T00:00:00Z"}}] | from_entries) | .prs["2000"].updatedAt = "2026-01-01T00:00:00Z" | .prs["2000"].body = "Closes #67"'
+state '.throttled = true'; ok "wake: GitHub stops in the middle of the pages: nothing starts, nothing is kept" "$(wakes) $(ls .team/journal/landed.json 2>/dev/null | wc -l) $(jq -r '.issues["67"].state' "$GH_STATE")" "0 0 null"
+state '.throttled = false'; ok "wake: merged 1200 pull requests ago: closed, not redone" "$(wakes) $(jq -r '.issues["67"].state' "$GH_STATE") $(grep -o 'WAITING: .*' "$tmp/out")" "1 CLOSED WAITING: 68 69"
+: > "$GH_LOG"; state '.prs["2001"] += {updatedAt: "2026-02-02T00:00:00Z", body: "Closes #68"}'; ok "wake: and the next time, only what changed is asked" "$(wakes) $(jq -r '.issues["68"].state' "$GH_STATE") $(python3 .team/wave.py landed | paste -sd' ')" "1 CLOSED 67 68"
+state '.prs["2001"] += {updatedAt: "2026-02-03T00:00:00Z", body: "Not #69, nor another"}'; ok "wake: a description that was corrected counts as corrected" "$(python3 .team/wave.py landed | paste -sd' ')" 67
+cp "$tmp/few" "$GH_STATE"; rm .team/journal/landed.json
 ok "wake: K are being checked: nobody is woken"       "$(wakes) $(grep -c 'FULL: 3 pull' "$tmp/out")" "0 1"
 ok "wake: one named by hand starts all the same"      "$(wakes 63)" 1
 echo "x 64" > .team/journal/night-red; ok "wake: so does the repair of a red night" "$(wakes)" 1; rm .team/journal/night-red

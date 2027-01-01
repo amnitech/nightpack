@@ -88,16 +88,16 @@ if [ -z "$FORCE_ISSUE" ] && [ "$CAMPAIGN" = 0 ]; then
 	export L_HUMAN="$AUTOTEAM_HUMAN_LABEL" L_PAUSE="$AUTOTEAM_PAUSE_LABEL"   # read by jq, whatever characters they hold
 	GONE='any(.labels[].name | ascii_downcase; . == (env.L_HUMAN | ascii_downcase) or . == (env.L_PAUSE | ascii_downcase))'
 	CLOSES="$(grep -v '^#' "$REPO/.team/closes.jq")"; B="${AUTOTEAM_BASE_BRANCH:-main}"
-	WANTED="$(gh issue list --label "$AUTOTEAM_BACKLOG_LABEL" --state open --limit 200 --json number,labels,stateReason \
-			--jq ".[] | select($GONE | not) | \"\\(.number) \\(.stateReason // \"\")\"")" \
-		&& TAKEN="$(gh pr list --state open --limit 200 --json labels,url,body,closingIssuesReferences \
+	WANTED="$(gh issue list --label "$AUTOTEAM_BACKLOG_LABEL" --state open --limit 1000000 --json number,labels,stateReason \
+			--jq "sort_by(([.labels[].name | ascii_upcase | select(test(\"^P[0-3]\$\"))] | min) // \"P9\", .number)[] | select($GONE | not) | \"\\(.number) \\(.stateReason // \"\")\"")" \
+		&& TAKEN="$(gh pr list --state open --limit 1000000 --json labels,url,body,closingIssuesReferences \
 			--jq ".[] | select($GONE or any(.labels[].name; startswith(\"gate:\"))) | $CLOSES[]")" \
 		&& DEFAULT="$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name)" \
 		|| { echo "$(ts) SKIP: cannot read the issues and pull requests from GitHub" >> "$LOG"; exit 1; }
 	# GitHub closes an issue only when its pull request reaches the default branch. On another base it
 	# would stay open and be done again, so close it here, unless someone reopened it.
 	if [ -n "$WANTED" ] && [ "$DEFAULT" != "$B" ]; then
-		DONE="$(gh pr list --state merged --base "$B" --limit 200 --json url,body,closingIssuesReferences --jq ".[] | $CLOSES[]")" || exit 1
+		DONE="$(python3 "$REPO/.team/wave.py" landed 2>>"$LOG")" || { echo "$(ts) SKIP: cannot read from GitHub what is merged" >> "$LOG"; exit 1; }
 		while read -r n why; do
 			[ "$why" != REOPENED ] && grep -qx "$n" <<< "$DONE" || continue
 			gh issue close "$n" --comment "Its pull request is merged into \`$B\`." >/dev/null && echo "$(ts) CLOSED #$n: merged into $B" >> "$LOG"
@@ -110,7 +110,7 @@ if [ -z "$FORCE_ISSUE" ] && [ "$CAMPAIGN" = 0 ]; then
 		echo "$(ts) IDLE: no issue labelled $AUTOTEAM_BACKLOG_LABEL is waiting" >> "$LOG"
 		"$REPO/.team/deploy.sh" 2>&1 | sed "s/^/$(ts) /" >> "$LOG"; exit 0
 	fi
-	echo "$(ts) WAITING: $WAITING" >> "$LOG"
+	echo "$(ts) WAITING: $WAITING" >> "$LOG"; tr ' ' '\n' <<< "$WAITING" > "$REPO/.team/journal/waiting-issues"
 	# The gate checks one at a time. More work than it can check only makes each of them wait longer, and grow old.
 	read -r ROOM K QUEUE < <(python3 "$REPO/.team/wave.py" room 2>>"$LOG")
 	[ -n "${QUEUE:-}" ] || { echo "$(ts) SKIP: cannot read what is being checked from GitHub" >> "$LOG"; exit 1; }
@@ -146,6 +146,9 @@ PROMPT_FILE=$(mktemp)
 		else
 			echo "PICK up to $ROOM highest-priority, non-conflicting (disjoint file sets) $AUTOTEAM_BACKLOG_LABEL issues. A pull request left"
 			echo "behind that you finish counts as one of them."
+			echo "Waiting, the most urgent first, then the oldest, without those that a person holds or a pull request closes:"
+			echo "$(cut -d' ' -f1-2000 <<< "$WAITING")$([ "$(wc -w <<< "$WAITING")" -le 2000 ] || echo " ... all of them, one per line: .team/journal/waiting-issues")"
+			echo "One that cannot be done now does not end the search: go on down this list until you have enough."
 			[ "$ROOM" = "$K" ] || echo "It is $ROOM, whatever K is above: the rest is still being checked."
 		fi
 		[ -z "${REPAIR:-}" ] || echo "THE NIGHT RUN IS RED: issue #$REPAIR asks for its repair. Do that one and no other, and finish nothing else that was left behind."

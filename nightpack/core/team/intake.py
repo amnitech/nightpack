@@ -13,9 +13,12 @@ The file: {"schema_version": 1, "synthetic": false, "repository": "owner/name", 
 "campaign": "<name>", "repo_labels": [every label the repo has], "stop_labels": [AUTOTEAM_HUMAN_LABEL and AUTOTEAM_PAUSE_LABEL of
 .team/autoteam.config.sh], "queue_label": AUTOTEAM_BACKLOG_LABEL, "open_pull_requests": <below>, "issues": [records]}
 "complete": every issue you were asked for is in it. "open_pull_requests" is what this prints:
-  gh pr list --state open --limit 500 --json number,files,closingIssuesReferences \
-    --jq '[.[] | {number, files: [.files[].path], closes: [.closingIssuesReferences[]
+  gh pr list --state open --limit 1000000 --json number,files,changedFiles,closingIssuesReferences \
+    --jq '[.[] | if .changedFiles > (.files | length) then error("#\(.number) changes more files than are listed") else . end
+          | {number, files: [.files[].path], closes: [.closingIssuesReferences[]
           | select("\(.repository.owner.login)/\(.repository.name)" == "<owner/name>") | .number]}]'
+If it stops at a large pull request: leave changedFiles out, and for that one write all that this prints:
+  git fetch -q origin "pull/<number>/head" && git -c core.quotePath=false diff --name-only --no-renames "origin/<base branch>...FETCH_HEAD"
 A record, every field present:
   id, title        of the issue. The title goes into the plan: correct it if it is wrong, and no name or address in it
   revision         when it was last changed, as a number: date -d <updatedAt> +%s. If it differs later, groom it again

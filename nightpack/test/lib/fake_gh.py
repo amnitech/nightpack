@@ -39,7 +39,7 @@ def view(n):
     pr = dict(state["prs"][n], number=int(n))
     if pr["state"] == "OPEN":
         pr["headRefOid"] = git("rev-parse", "refs/heads/" + pr["headRefName"])
-        changed = git("diff", "--name-only", "refs/heads/%s...refs/heads/%s" % (pr["baseRefName"], pr["headRefName"])).split("\n")
+        changed = git("diff", "-z", "--name-only", "refs/heads/%s...refs/heads/%s" % (pr["baseRefName"], pr["headRefName"])).strip("\0").split("\0")
         pr["files"] = [{"path": f} for f in changed[:100]]
         pr["changedFiles"] = len(changed)
     pr.setdefault("title", "change " + n); pr.setdefault("body", ""); pr.setdefault("closingIssuesReferences", [])
@@ -64,7 +64,35 @@ def save():
     json.dump(state, open(STATE, "w"))
 
 
+def newest(found):
+    """Like gh: the newest ones, 30 if nobody says how many."""
+    return sorted(sorted(found, key=lambda it: it["number"])[-int(opt("--limit", 30)):], key=lambda it: list(all_of).index(str(it["number"])))
+
+
+def graphql():
+    """Pages of 100, and what changes meanwhile jumps to the front."""
+    given = dict(a.split("=", 1) for a in args if "=" in a and a.split("=", 1)[0] in ("query", "after", "n", "base"))
+    query, after = given["query"], given.get("after")
+    nodes = lambda refs: {"nodes": [dict({"repository": {"name": "r", "owner": {"login": "o"}}}, **r) for r in refs]}
+    def pull(n):
+        pr = view(n); pr["closingIssuesReferences"] = nodes(pr["closingIssuesReferences"]); pr["repository"] = {"nameWithOwner": pr.get("elsewhere", "o/r")}; pr.setdefault("updatedAt", "2099-01-01T00:00:00Z"); return pr
+    if "timelineItems" in query:
+        said = [pull(n) for n, p in state["prs"].items() if "#" + given["n"] in p.get("body", "") or int(given["n"]) in [i["number"] for i in p.get("closingIssuesReferences", [])]]
+        answer({"data": {"repository": {"nameWithOwner": "o/r", "issue": {"timelineItems": {"nodes": [{"source": {}}] + [{"source": pr} for pr in said]}}}}})
+    if after and state.get("meanwhile"):   # [pull request, when]
+        n, t = state.pop("meanwhile"); state["prs"][n]["updatedAt"] = t; save()
+    if after and state.get("throttled"): sys.exit("gh: API rate limit exceeded")
+    kind, when = ("pullRequests", "updatedAt") if "pullRequests(" in query else ("issues", "createdAt")
+    if kind == "issues": found = [dict({"createdAt": "2099-01-01T00:00:00Z", "body": ""}, **i, number=int(n)) for n, i in state["issues"].items()]
+    else: found = [pr for pr in map(pull, state["prs"]) if pr["state"] == "MERGED" and pr["baseRefName"] == given["base"]] if state.get("stale", 0) <= 0 else []
+    found.sort(key=lambda it: (it[when], it["number"]), reverse=True)
+    if after: found = [it for it in found if [it[when], it["number"]] < json.loads(after)]
+    page = found[:100]
+    answer({"data": {"repository": {kind: {"pageInfo": {"hasNextPage": len(found) > 100, "endCursor": page and json.dumps([page[-1][when], page[-1]["number"]])}, "nodes": page}}}})
+
+
 cmd = args[:2]
+all_of = state.get("prs" if cmd[0] == "pr" else "issues", {})
 if os.environ.get("GH_DOWN"):
     sys.exit(1)
 if cmd == ["pr", "list"]:
@@ -73,7 +101,7 @@ if cmd == ["pr", "list"]:
     # "stale": for so many lists still, what is merged is listed as open.
     stale = state.get("stale", 0); held = "OPEN" if stale > 0 else "MERGED"
     if stale > 0: state["stale"] = stale - 1; save()
-    answer([view(n) for n, p in state["prs"].items() if opt("--state", "open").upper() in (p["state"] if p["state"] != "MERGED" else held, "ALL") and (label is None or label in p["labels"] and not p.get("unindexed") or label in p.get("late", []))])
+    answer(newest([view(n) for n, p in state["prs"].items() if opt("--state", "open").upper() in (p["state"] if p["state"] != "MERGED" else held, "ALL") and (label is None or label in p["labels"] and not p.get("unindexed") or label in p.get("late", []))]))
 elif cmd == ["pr", "view"]:
     answer(view(args[2]))
 elif cmd == ["pr", "edit"]:
@@ -98,7 +126,7 @@ elif cmd == ["pr", "merge"]:
     for i in view(args[2])["closingIssuesReferences"]: state["issues"][str(i["number"])]["state"] = "CLOSED"
     save()
 elif cmd == ["issue", "list"]:
-    answer([{"number": int(n), "url": "https://example.org/issues/" + n, "comments": said(i), "title": i.get("title", ""), "body": i.get("body", ""), "labels": [{"name": l} for l in i.get("labels", [])], "stateReason": i.get("stateReason", "")} for n, i in state.get("issues", {}).items() if (opt("--label") is None or opt("--label") in i.get("labels", [])) and (opt("--state") == "all" or i.get("state") != "CLOSED")])
+    answer(newest([{"number": int(n), "url": "https://example.org/issues/" + n, "comments": said(i), "title": i.get("title", ""), "body": i.get("body", ""), "labels": [{"name": l} for l in i.get("labels", [])], "stateReason": i.get("stateReason", "")} for n, i in state.get("issues", {}).items() if (opt("--label") is None or opt("--label") in i.get("labels", [])) and (opt("--state") == "all" or i.get("state") != "CLOSED")]))
 elif cmd in (["issue", "close"], ["issue", "reopen"]):
     state["issues"][args[2]]["state"] = "CLOSED" if args[1] == "close" else "OPEN"; save()
 elif cmd == ["issue", "edit"]:
@@ -115,6 +143,8 @@ elif cmd == ["issue", "view"]:
     if args[2] not in state["issues"]: sys.exit("GraphQL: Could not resolve to an issue or pull request with the number of %s." % args[2])
     issue = dict({"comments": [], "state": "OPEN", "stateReason": ""}, **state["issues"][args[2]])
     answer(dict(issue, labels=[{"name": l} for l in issue.get("labels", [])]))
+elif cmd == ["api", "graphql"]:
+    graphql()
 elif cmd[0] == "api" and args[1].startswith("repos/{owner}/{repo}") and "/issues/" not in args[1]:
     if "/rules/" in args[1]:   # the last thing asked before a push: "at_push" is what somebody does just then
         if state.get("at_push2"):   # not at the first question, which only asks if it could be pushed
