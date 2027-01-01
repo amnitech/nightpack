@@ -124,19 +124,20 @@ trap 'rm -f "$NOTE"' EXIT
 drop_branch() {  # Not gh's --delete-branch: it also deletes the branch, and moves the checkout, on this machine.
 	git push -q --force-with-lease="refs/heads/$HEAD_NAME:$SHA" origin ":refs/heads/$HEAD_NAME" 2>/dev/null 6>&- 8>&- || true   # your hooks run here: they must not keep our locks
 }
-if [ "$(git rev-parse -q --verify "$RESULT^1") $(git rev-parse -q --verify "$RESULT^2")" = "$ON $SHA" ] && open_to_push; then
-	# GitHub checks these when it merges. Nobody does for a push, and the lock above may have taken a while.
-	now="$(gh pr view "$PR" --json headRefOid,baseRefName,state,isDraft,labels --jq '[.headRefOid, .baseRefName, .state, (.isDraft | tostring), "," + ([.labels[].name] | join(",")) + ","] | join(" ")')" || cannot "gh pr view failed"
-	[ ! -e "$TEAM/PAUSE" ] || stop 6 "paused"
-	now="$(low "$now")"; case "$now" in *",$HOLD,"*|*",$(low "$HUMAN"),"*) cannot "PR #$PR was labelled meanwhile" ;; "$(low "$SHA $BRANCH OPEN false") "*) ;; *) cannot "PR #$PR changed meanwhile, or is a draft" ;; esac
+push=0; [ "$(git rev-parse -q --verify "$RESULT^1") $(git rev-parse -q --verify "$RESULT^2")" != "$ON $SHA" ] || ! open_to_push || push=1
+# The locks and the questions above may have taken a while: does all this still hold?
+now="$(gh pr view "$PR" --json headRefOid,baseRefName,state,isDraft,labels --jq '[.headRefOid, .baseRefName, .state, (.isDraft | tostring), "," + ([.labels[].name] | join(",")) + ","] | join(" ")')" || cannot "gh pr view failed"
+[ ! -e "$TEAM/PAUSE" ] || stop 6 "paused"
+[[ "$now" == "$SHA $BRANCH OPEN false "* ]] || cannot "PR #$PR changed meanwhile, or is a draft"
+case "$(low "$now")" in *",$HOLD,"*|*",$(low "$HUMAN"),"*) cannot "PR #$PR was labelled meanwhile" ;; esac
+if [ "$push" = 1 ]; then
 	# The proof, for the morning page. Under the name of a commit that is nowhere yet: it says nothing unless that one lands, and a crash cannot lose it.
 	PROOF="$TEAM/journal/changes/$RESULT.gate"; mv "$NOTE" "$PROOF" || cannot "could not record the merge"
 	# Only on the very base it was tested on. No hook of this machine: they guard what a person types, and GitHub's own merge never ran them either.
 	git -c core.hooksPath=/dev/null push -q --force-with-lease="refs/heads/$BRANCH:$ON" origin "$RESULT:refs/heads/$BRANCH" 6>&- 8>&-; rc=$?
 	# The answer may get lost, the push not: what the base holds decides.
-	if git fetch -q origin "$BRANCH" 6>&- 8>&-; then git merge-base --is-ancestor "$RESULT" "$BASE"; rc=$?
-	else [ "$rc" = 0 ] || cannot "the push failed, and the base cannot be read"; fi
-	if [ "$rc" = 0 ]; then
+	git fetch -q origin "$BRANCH" 6>&- 8>&- || cannot "the push ended with $rc, and the base cannot be read"
+	if git merge-base --is-ancestor "$RESULT" "$BASE"; then
 		# GitHub needs a moment to see it. Without the branch it would call it closed, not merged.
 		for _ in 1 2 3 4 5 6; do
 			now="$(gh pr view "$PR" --json state --jq .state)"; [ "$now" != MERGED ] || break

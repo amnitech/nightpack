@@ -404,7 +404,7 @@ pr 323 src/l23.txt x; git checkout -q b323; echo more >> src/l23.txt; git commit
 at_push "git -C $ORIGIN update-ref refs/heads/b323 refs/heads/later"; was="$(now_)"; run
 ok "$T0 a commit pushed in the last second: nothing lands" "$(now_) $(ls .team/journal/changes/$(cat .team/journal/tested/$(git -C "$ORIGIN" rev-parse b323^).merged).gate 2>/dev/null | wc -l | tr -d ' ')" "$was 0"
 run; run; ok "$T0 and both are judged, then merged"     "$(got 323) $(git -C "$ORIGIN" show trunk:src/l23.txt | paste -sd' ' -)" "MERGED gate:green x more"
-n=330; for now in '.labels += ["paused"]' '.labels += ["Human-required"]' '.isDraft = true' '.state = "CLOSED"' '.baseRefName = "other"'; do
+n=330; for now in '.labels += ["paused"]' '.labels += ["Human-required"]' '.isDraft = true' '.state = "CLOSED"' '.baseRefName = "other"' '.baseRefName = "Trunk"'; do
 	n=$((n + 1)); pr $n src/l$n.txt x; was="$(now_)"; at_push "jq '.prs[\"$n\"] |= ($now)' $GH_STATE > $tmp/s2 && mv $tmp/s2 $GH_STATE"; run
 	ok "$T0 in the last second, $now: nothing lands"       "$(now_) $(git ls-remote origin b$n | wc -l | tr -d ' ')" "$was 1"; close $n
 done

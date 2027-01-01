@@ -16,6 +16,7 @@ cat > "$tmp/bin/gh" <<'GH'
 echo "$*" >> "$LOG"
 case "$*" in
 	*statusCheckRollup*) [ "$CHECKS" != unreadable ] && jq -r "${@: -1}" <<< "{\"statusCheckRollup\": [$CHECKS]}" ;;
+	*isDraft*) echo "$SHA $TARGET OPEN false ,${LATER:-$LABELS}," ;;
 	*headRefOid*) echo "$SHA $TARGET OPEN work ,$LABELS," ;;
 	"pr view"*"--json state"*) [ "$(grep -c -- '--json state' "$LOG")" -lt 2 ] || STATE_AFTER="${STATE_LATER:-$STATE_AFTER}"; echo "$STATE_AFTER $MERGED_AS" ;;
 	"pr merge"*) exit "$MERGE_RC" ;;
@@ -84,6 +85,7 @@ setup; echo j6 >> app.py; MERGE_RC=1 STATE_AFTER=OPEN STATE_LATER=MERGED; check 
 setup; echo j7 >> app.py; printf '#!/bin/sh\nsleep 4 &\n' > .git/hooks/pre-push; chmod +x .git/hooks/pre-push; check "a push hook that stays in the background" 0
 flock -n .team/.deploy.lock true && echo "ok    it does not keep the lock" || { echo "FAIL  it keeps the lock"; failed=1; }; rm .git/hooks/pre-push
 setup; echo j5 >> app.py; exec 5>.team/.deploy.lock; flock 5; check "not while a deploy is running" 3; exec 5>&-
+setup; echo d9 >> app.py; export LATER=Human;       check "labelled while it waited for the lock: nothing merges" 3; unset LATER
 setup; echo d8 >> app.py; LABELS=Human;             check "whatever its case" 5
 setup; echo d7 >> app.py; LABELS=paused;             check "so is the pause label" 6
 setup; mkdir -p .github; echo x > .github/ci.yml;    check "a change to the gate goes to a person" 5
