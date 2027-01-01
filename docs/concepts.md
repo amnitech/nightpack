@@ -59,6 +59,10 @@ This is also why the verdict has a strict shape. The first version of this kit l
 anywhere in the reviewer's output, and the question it had asked contained those words. A refusal could
 be read as an approval.
 
+The merge itself is made before the tests, and it is that commit that lands. It is pushed without force: if somebody pushed
+to the base meanwhile, git refuses it and the change is tested again. A branch with protection rules, or a repo that only
+squashes, keeps its own way: GitHub makes the merge, and the gate checks afterwards that the result is what it tested.
+
 *Where: `gate_runner.sh`, `merge_pr.sh`.*
 
 ## 3. How much checking depends on the risk

@@ -443,7 +443,7 @@ gate_one() {  # pr
 }
 
 judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
-	local pr="$1" sha="$2" review="$3" out rc tree="$TREES-gate-$1" base_sha tree_sha t0 cmd merged own="" read f HOLDOUT="" earlier answer asked="$J/gates/$1.asked.md" gate_files order
+	local pr="$1" sha="$2" review="$3" out rc tree="$TREES-gate-$1" base_sha tree_sha t0 cmd merged own="" read f HOLDOUT="" earlier answer asked="$J/gates/$1.asked.md" gate_files order title who mail
 	result=unavailable note=""; t0="$(now)"
 	git fetch -q origin "$B" "pull/$pr/head" || { note="git fetch failed"; return; }
 	base_sha="$(git rev-parse "origin/$B")"
@@ -458,7 +458,13 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 		[ -n "$out" ] || { note="git merge failed"; return; }
 		result=red note="it conflicts with \`$B\` in: $out"; return
 	fi
-	merged="$(git -C "$tree" rev-parse HEAD)"; tree_sha="$(git -C "$tree" rev-parse "HEAD^{tree}")"
+	tree_sha="$(git -C "$tree" rev-parse "HEAD^{tree}")"
+	# The commit that will land, if nothing moves: the base first, so that the history of the base reads one line per change.
+	title="$(gh pr view "$pr" --json title --jq .title)" && [ -n "$title" ] || { note="cannot read its title"; return; }
+	who="$(git log -1 --format=%an "$sha")"; mail="$(git log -1 --format=%ae "$sha")"
+	# Made by whoever git says works here, or by the author where nobody is named.
+	merged="$(git -c user.useConfigOnly=true var GIT_COMMITTER_IDENT >/dev/null 2>&1 || export GIT_COMMITTER_NAME="$who" GIT_COMMITTER_EMAIL="$mail"
+		GIT_AUTHOR_NAME="$who" GIT_AUTHOR_EMAIL="$mail" git commit-tree "$tree_sha" -p "$base_sha" -p "$sha" -m "$title (#$pr)")" && git -C "$tree" checkout -q --detach "$merged" >>"$LOG" 2>&1 || { note="could not make the merge commit"; return; }
 	timed merge "$t0" 0
 	# The lane is that of the result, not of the branch: git can carry an edit into a file the base has renamed.
 	out="$("$HERE/lane.sh" "$base_sha" "$merged" 2>>"$LOG")"; rc=$?

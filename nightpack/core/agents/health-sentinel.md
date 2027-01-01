@@ -38,8 +38,8 @@ NOT write product code or merge. You observe, raise signal, and protect the defa
   clear, so the orchestrator can pick it up. Update an existing issue instead of duplicating.
 - **Post-merge regression** (health degraded or a new error signature appeared right after a merge to
   the default branch): this is the kill-switch path —
-  1. Identify the merge commit (`git log --oneline -10 <default-branch>`).
-  2. Open a revert PR: `git revert --no-edit <sha>` on a branch → `gh pr create` titled
+  1. Identify the merge commit (`git log --first-parent --oneline -10 <default-branch>`).
+  2. Open a revert PR: `git revert --no-edit <sha>` (with `-m 1` if `<sha>` is a merge) on a branch → `gh pr create` titled
      `revert: <subject> (health-sentinel regression)`, body with the evidence.
   3. Trip the kill-switch: `touch .team/PAUSE` and append the reason to `.team/journal/$(date +%F).md`.
   4. Do NOT merge the revert yourself — leave it for human/orchestrator review.
