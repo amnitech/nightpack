@@ -23,6 +23,7 @@
 #        gate_runner.sh --step       one step only: at most one gate, and one agent
 #        gate_runner.sh --once <pr>  gate this pull request now, whatever its labels
 #        gate_runner.sh --status     what every pull request is waiting for
+#        knowledge.py report         the sentences of knowledge/ that the code has made false
 #        gate_runner.sh --times      where the gate's time goes, stage by stage
 #
 # Everything it did for PR 7 is in .team/journal/gates/7.tsv, with one log per round beside it.
@@ -67,7 +68,7 @@ fi
 WAKE="${GATE_WAKE:-}"; unset GATE_FROM_BASE GATE_WAKE CAR BEHIND   # what the project's tests run must not see them
 
 case "${1:-}" in
-	""|--step) ensure_labels; morning_start || { say "cannot start the morning page, nothing done"; exit 1; }; ( gate_pass ); ( fix_pass ); ( packet_pass ); ( waiting_pass ); ( morning_pass ) ;;   # subshells: leaving one always frees its lock
+	""|--step) ensure_labels; morning_start || { say "cannot start the morning page, nothing done"; exit 1; }; ( gate_pass ); ( fix_pass ); ( packet_pass ); ( waiting_pass ); ( morning_pass ); [ -e "${WAKE:-/nonexistent}/did" ] || ( knowledge_pass ) ;;   # subshells: leaving one always frees its lock
 	--once) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "usage: gate_runner.sh --once <pr>" >&2; exit 2; }
 	        ensure_labels; morning_start || { say "cannot start the morning page, nothing done"; exit 1; }
 	        exec 8>"$TEAM/.gate.lock"; flock -n 8 || { say "a gate is already running, try again later"; exit 1; }
@@ -1048,6 +1049,19 @@ morning_pass() {
 		f="$J/changes/$c"
 		[ ! -e "$f.md" ] && [ "$(cat "$f.tries" 2>/dev/null)" != xxx ] || continue
 		change_one "$c" "$f"; break
+	done
+}
+# ── What the code has made false in knowledge/ ──────────────────────────────────────────────────
+knowledge_pass() {  # one question to the reviewer: about what was merged, or about one page. Only when nothing else moved
+	[ ! -e "$TEAM/PAUSE" ] && git cat-file -e "origin/$B:scripts/knowledge/kb.py" 2>/dev/null || return 0
+	exec 6>"$TEAM/.knowledge.lock"; flock -n 6 || return 0
+	! reviewer_sleeps || return 0
+	export AUTOTEAM_REPO AUTOTEAM_BASE_BRANCH AUTOTEAM_VALIDATOR_CMD AUTOTEAM_REVIEW_TIMEOUT AUTOTEAM_COOLDOWN_SECONDS
+	local what rc out
+	for what in changes pages; do
+		out="$(python3 "$HERE/knowledge.py" "$what" 2>&1 6>&-)"; rc=$?
+		[ -z "$out" ] || say "$out"
+		[ "$rc" = 3 ] || return   # one question at each wake: nothing waits for the next one
 	done
 }
 change_one() {  # commit, file without its extension

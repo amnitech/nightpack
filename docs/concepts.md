@@ -177,12 +177,17 @@ about, and that changes everything:
 - **before handing over**, `kb.py touched` prints the paragraphs, from all pages, that cite a name or a file the change touches:
   its author corrects what it has just made false;
 - **at the gate**, a page that points to a file that no longer exists is refused;
-- **over time**, `kb.py drift` lists the pages older than their code, and an agent sorts the outdated from the false.
+- **after the merge**, the external reviewer is shown those paragraphs and what was merged, and names the sentences that are false now;
+- **over time**, each page is read against the code about once a month, a few a day.
+
+What these last two find is a list on the morning page, with what is true now. It refuses no change and edits no page. A finding
+counts only if a script finds the sentence in the page and its proof in the code. It leaves the list when the page is corrected,
+when the code is as it says again, or when you say `python3 .team/knowledge.py dismiss <id>`. Age proves nothing: `kb.py drift` lists the pages older than their code, and in a busy repo that is nearly all of them.
 
 What does not belong there: anything the code or the git history already says. A bundle that repeats the
 code goes stale and stops being read.
 
-*Where: `knowledge/CONTRIBUTING.md` in your repo, `/knowledge`, `/knowledge-capture`.*
+*Where: `.team/knowledge.py report`, `knowledge/CONTRIBUTING.md` in your repo, `/knowledge`, `/knowledge-capture`.*
 
 ## 9. It must be easy to stop
 
