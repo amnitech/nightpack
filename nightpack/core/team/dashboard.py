@@ -114,6 +114,17 @@ def waiting(journal, gate):
         return None
 
 
+def knowledge(journal):
+    """The sentences of knowledge/ that the code has made false. None: nothing is looked for here."""
+    try:
+        if not (journal / "knowledge" / "changes.json").exists():
+            return None
+        mine = json.loads(tail(journal / "knowledge" / "morning.json", 1 << 20) or '{"open": 0, "corrected": 0, "list": []}')
+        return dict(open=int(mine["open"]), corrected=int(mine["corrected"]), list=[{k: str(one[k]) for k in ("id", "page", "sentence", "now")} for one in mine["list"]])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return dict(open=0, corrected=0, list=[], unread=True)
+
+
 def fault(journal):
     """The planted break that the checks let through, and the parts where none fits any more."""
     try:
@@ -131,7 +142,7 @@ def morning(team):
     since = tail(journal / "reviewed", 128).strip()
     gate = journal / "effective"   # what the gate goes by, written at each of its passes
     ran = gate.stat().st_mtime if gate.exists() else 0
-    mine = dict(campaign=campaign(team), waiting=waiting(journal, ran) if ran else [], **fault(journal))
+    mine = dict(campaign=campaign(team), waiting=waiting(journal, ran) if ran else [], knowledge=knowledge(journal), **fault(journal))
     known = dict(line.split("=", 1) for line in tail(gate, 1024).split("\n") if "=" in line)
     if not re.fullmatch(r"[0-9a-f]{40,64}", since) or not known.get("base"):
         return dict(state="not-started", **mine)

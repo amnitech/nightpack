@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # gate-runner.sh — does a pull request get the verdict it deserves, and only that one?
 # Hermetic: a scratch repo, a fake `gh` with real state, stub reviewer and stub fixer. Needs jq.
-# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times | race | night | morning | alone | queue | order | land | train | solo | broken]   (default: all, in parallel)
+# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times | race | night | morning | alone | queue | order | land | train | solo | broken | lore]   (default: all, in parallel)
 set -uo pipefail
-GROUPS_="verdicts limits waits config packet hidden wake times race night morning alone queue order land train solo broken"
+GROUPS_="verdicts limits waits config packet hidden wake times race night morning alone queue order land train solo broken lore"
 if [ $# = 0 ]; then
 	out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT; rc=0
 	for g in $GROUPS_; do bash "$0" "$g" > "$out/$g" 2>&1 & eval "pid_$g=$!"; done
@@ -656,6 +656,82 @@ cut -d' ' -f1 $J/night-red > "$tmp/n"; cat "$tmp/n" > $J/night-red; run
 ok "$T0 opened, but its number was lost: found again, not opened twice" "$(cut -d' ' -f2 $J/night-red) $(jq -r .next "$GH_STATE")" "902 903"
 git pull -q --ff-only origin trunk; config; run; ok "$T0 turned off: the hold goes with it" "$(held)" free
 }
+lore() {
+T0='knowledge:'; K=.team/journal/knowledge
+cat > "$tmp/bin/teller" <<'S'
+#!/usr/bin/env bash
+echo x >> "$T/tells"; cat > "$T/told-it"; echo "$1" > "$T/asked-it"; pwd > "$T/where"; ls > "$T/there"
+case "$1" in *"Changes have just been merged"*) cat "$T/say" ;; *) cat "$T/say-page" ;; esac; exit "$(cat "$T/tell-rc" 2>/dev/null || echo 0)"
+S
+chmod +x "$tmp/bin/teller"; echo DONE > "$tmp/say"; echo DONE > "$tmp/say-page"
+told() { lines "$tmp/tells"; rm -f "$tmp/tells"; }
+found() { jq -r '[.[] | .state] | group_by(.) | map("\(.[0]) \(length)") | join(", ")' $K/found.json 2>/dev/null; }
+lands() {  # file, text, message: on the base, by anybody
+	git fetch -q; git checkout -q -B l origin/trunk; mkdir -p "$(dirname "$1")"; printf '%s\n' "$2" > "$1"; git add -f "$1"; git commit -qm "$3"; git push -q origin l:trunk; git checkout -q trunk; git merge -q --ff-only l; }
+page() { lands "knowledge/$1.md" "$(printf -- '---\ntype: Reference\ntitle: %s\ndescription: d\n---\n\n%s' "$1" "$2")" "page $1"; }
+know() { : > "$tmp/all"; for _ in 1 2 3; do bash .team/gate_runner.sh > "$tmp/out" 2>&1; cat "$tmp/out" >> "$tmp/all"; grep -q 'read' "$tmp/out" || break; done; cp "$tmp/all" "$tmp/out"; }
+config "AUTOTEAM_VALIDATOR_CMD=\"$tmp/bin/teller\""
+lands src/pay.py 'LIMIT_DAYS = 30' pay; know; ok "$T0 a repo without it asks nothing" "$(told) $(ls -d $K 2>/dev/null)" "0 "
+page days 'You can refund for 30 days (`LIMIT_DAYS`).
+
+Nothing else.'; page other 'See `other_name`.'; lands scripts/knowledge/kb.py "$(cat "$KIT/core/knowledge/scripts/kb.py")" tool
+echo '{"page": "knowledge/other.md", "sentence": "See `other_name`.", "gone": "other_name", "now": "It is gone."}
+DONE' > "$tmp/say-page"; know
+ok "$T0 the first day starts from here, and the pages are read" "$(told) $(jq .merges $K/changes.json) $(jq '.pages | length' $K/pages.json) $(found)" "2 null 2 open 1"
+ok "$T0 in a copy of the product, not in the repo"    "$(grep -c "$tmp/repo" "$tmp/where") $(grep -c '^src$' "$tmp/there")" "0 1"
+know; ok "$T0 nothing new: nothing is asked"          "$(told)" 0
+yes='{"page": "knowledge/days.md", "sentence": "You can refund for 30 days (`LIMIT_DAYS`).", "line": "LIMIT_DAYS = 60", "now": "60 days."}'
+{ echo "$yes"; echo DONE; } > "$tmp/say"; lands src/pay.py 'LIMIT_DAYS = 60' sixty; lands src/x.py 'a = 1' x; know
+ok "$T0 two merges, one question"                     "$(told) $(jq -c '[.merges, .asked]' $K/changes.json) $(found)" "1 [2,1] open 2"
+ok "$T0 with the paragraph and the change, not the page" "$(grep -c 'refund for 30' "$tmp/told-it") $(grep -c 'LIMIT_DAYS = 60' "$tmp/told-it") $(grep -c 'Nothing else' "$tmp/told-it")" "1 1 0"
+python3 .team/knowledge.py report > "$tmp/out"; id="$(jq -r '.[] | select(.by == "change") | .id' $K/found.json)"
+ok "$T0 to read"                                      "$(grep -c "^$id  knowledge/days.md" "$tmp/out") $(grep -c '^2 to correct, 0 corrected' "$tmp/out")" "1 1"
+lands src/y.py 'a = 1' nothing; know; ok "$T0 a change that nobody writes about costs nothing" "$(told) $(jq .merges $K/changes.json)" "0 3"
+limit() { jq ".count = $1" $K/pages.json > "$tmp/s" && cp "$tmp/s" $K/pages.json; }; limit 99   # no page today
+bad() { echo "$2" > "$tmp/say"; lands src/pay.py "LIMIT_DAYS = 9$1  # $1" "$1"; know; ok "$T0 $3" "$(told) $(found)" "1 open 2"; }
+bad 1 '{"page": "knowledge/days.md", "sentence": "You can refund for ever.", "line": "LIMIT_DAYS = 91  # 1", "now": "No."}
+DONE' "a sentence that no page says does not count"
+bad 2 '{"page": "knowledge/days.md", "sentence": "You can refund for 30 days (`LIMIT_DAYS`).", "line": "LIMIT_DAYS = 5", "now": "5."}
+DONE' "nor a line that nobody changed"
+bad 3 '{"page": "/etc/passwd", "sentence": "root", "line": "LIMIT_DAYS = 93  # 3", "now": "5."}
+{"page": 7}
+{not json
+DONE' "nor what is not an answer"
+bad 4 "$yes
+DONE" "nor the same sentence again"
+echo half > "$tmp/say"; lands src/pay.py 'LIMIT_DAYS = 70' seventy; before="$(jq -r .seen $K/changes.json)"; know
+ok "$T0 no whole answer: asked again"                 "$(told) $([ "$before" = "$(jq -r .seen $K/changes.json)" ]; echo $?)" "1 0"
+know; know; ok "$T0 three times, then left out, and counted" "$(told) $(jq .unread $K/changes.json)" "2 1"; know; ok "$T0 and it goes on" "$(told)" 0
+echo "You've hit your usage limit. Try again in 3 hours." > "$tmp/say"; echo 1 > "$tmp/tell-rc"; lands src/pay.py 'LIMIT_DAYS = 71' limit; know; know
+ok "$T0 its plan is used up: no failed try, and everybody waits" "$(told) $(jq -c .tries $K/changes.json) $([ "$(cat .team/journal/reviewer-until)" -gt "$(date +%s)" ]; echo $?)" "1 {} 0"
+rm .team/journal/reviewer-until "$tmp/tell-rc"; echo DONE > "$tmp/say"; know; told > /dev/null
+( flock 6; lands src/pay.py 'LIMIT_DAYS = 72' busy; pr 480 src/k1.txt x; config; know; ok "$T0 while it asks, the gate goes on" "$(told) $(got 480)" "0 MERGED gate:green"; exit "$failed" ) 6> .team/.knowledge.lock || failed=1
+config "AUTOTEAM_VALIDATOR_CMD=\"$tmp/bin/teller\""; know; told > /dev/null
+ok "$T0 its proof has changed since: still on the list" "$(found) $(jq -c '[.[] | .doubt // false]' $K/found.json)" "open 2 [false,true]"
+echo DONE > "$tmp/say-page"; limit 0; lands src/pay.py 'LIMIT_DAYS = 30' back; know; told > /dev/null; ok "$T0 the change is undone: the page is read again, off the list" "$(found) $(grep -c 'refund for 30' "$tmp/told-it")" "open 1, withdrawn 1 1"; limit 99
+{ echo "$yes"; echo DONE; } > "$tmp/say"; lands src/pay.py 'LIMIT_DAYS = 60' again; know; told > /dev/null; ok "$T0 and made again: back on it" "$(found)" "open 2"
+page days 'You can refund for 72 days (`LIMIT_DAYS`).'; know; ok "$T0 the page is corrected: off the list" "$(found) $(jq -c '[.open, .corrected]' $K/morning.json)" "corrected 1, open 1 [1,1]"; echo DONE > "$tmp/say"; lands src/pay.py 'LIMIT_DAYS = 72' right; know; told > /dev/null
+python3 .team/knowledge.py dismiss "$(jq -r '.[] | select(.state == "open") | .id' $K/found.json)"; ok "$T0 or you say that it is not wrong" "$(found) $(python3 .team/knowledge.py dismiss nope 2>/dev/null; echo $?)" "corrected 1, dismissed 1 2"
+lands src/late.py 'old_name = 1' late; know; told > /dev/null
+echo '{"page": "knowledge/days.md", "sentence": "You can refund for 72 days (`LIMIT_DAYS`).", "line": "LIMIT_DAYS = 80", "now": "80."}
+DONE' > "$tmp/say"; for n in 80 1 2 3 4 5 6 7 8 9 72; do lands src/pay.py "LIMIT_DAYS = $n" "$n"; done; bash .team/gate_runner.sh > "$tmp/out" 2>&1; told > /dev/null
+ok "$T0 eleven merges: ten, then the last"            "$(git rev-list --count "$(jq -r .seen $K/changes.json)..origin/trunk")" 1; echo DONE > "$tmp/say"; limit 99; know; told > /dev/null
+# A page that comes back: proof that does not hold.
+again() { jq '.pages = {} | .count = 0' $K/pages.json > "$tmp/s"; cp "$tmp/s" $K/pages.json; echo "$1" > "$tmp/say-page"; know; told > /dev/null; ok "$T0 $2" "$(found)" "corrected 1, dismissed 1${3:-}"; }
+again '{"page": "knowledge/days.md", "sentence": "You can refund for 72 days (`LIMIT_DAYS`).", "gone": "LIMIT_DAYS", "now": "Gone."}
+DONE' "said to be gone, and it is there: does not count"
+again '{"page": "knowledge/days.md", "sentence": "You can refund for 72 days (`LIMIT_DAYS`).", "file": "src/pay.py", "line": "LIMIT_DAYS = 1", "now": "1."}
+DONE' "nor a line that the file does not hold"
+again '{"page": "knowledge/days.md", "sentence": "You can refund for 72 days (`LIMIT_DAYS`).", "file": "src/pay.py", "line": "LIMIT_DAYS = 7", "now": "7."}
+DONE' "nor half of one"
+again '{"page": "knowledge/days.md", "sentence": "You can refund for 72 days (`LIMIT_DAYS`).", "file": "src/../knowledge/days.md", "line": "type: Reference", "now": "1."}
+DONE' "nor a page as proof against itself"
+again '{"page": "knowledge/days.md", "sentence": "You can refund for 72 days (`LIMIT_DAYS`).", "file": "src/pay.py", "line": "LIMIT_DAYS = 72", "now": "1."}
+DONE' "one that holds does" ", open 1"
+touch .team/PAUSE; lands src/pay.py 'LIMIT_DAYS = 73' paused; know; ok "$T0 paused: nothing is asked" "$(told)" 0; rm .team/PAUSE
+git fetch -q; git checkout -q -B l origin/trunk~1; git commit -q --allow-empty -m rewritten; git push -q -f origin l:trunk; git checkout -q trunk; know; ok "$T0 a history that was rewritten: from here on" "$(jq -r .seen $K/changes.json)" "$(git -C "$ORIGIN" rev-parse trunk)"
+ok "$T0 no file of ours is left behind"               "$(git status --porcelain | grep -c knowledge)" 0
+}
 morning() {
 T0='morning:'
 cat > "$tmp/page" <<'P'
@@ -849,5 +925,5 @@ config 'AUTOTEAM_VALIDATE_CMD="bash scripts/check.sh # new rule"'; pr 163 src/y3
 ok "each uses the rules on the base when its turn comes" "$(got 162) $(grep -c 'new rule' .team/journal/gates/163-1.log)" "MERGED gate:green 1"
 ok "nothing left behind"                                "$(git worktree list | wc -l | tr -d ' ') $(ls "$tmp" | grep -c '^tmp\.')" "1 0"
 }
-case "$1" in verdicts|limits|waits|packet|hidden|wake|times|race|night|morning|alone|queue|order|land|train|solo|broken) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
+case "$1" in verdicts|limits|waits|packet|hidden|wake|times|race|night|morning|alone|queue|order|land|train|solo|broken|lore) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
 exit "$failed"

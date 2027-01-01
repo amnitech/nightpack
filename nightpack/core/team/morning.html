@@ -41,6 +41,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #22
 <div id="yours"></div>
 <div id="campaign"></div>
 <div id="changes"></div>
+<div id="knowledge"></div>
 <div id="done" hidden><button id="read">I have read this</button><p id="note"></p></div>
 </main>
 <script>
@@ -161,6 +162,21 @@ function yours(page){
   box.append(ul);
   $('#yours').append(box);
 }
+function knowledge(k){
+  $('#knowledge').replaceChildren();
+  if(!k||!k.open&&!k.unread) return;
+  const box=node('section','');
+  if(k.unread) box.append(node('h2','Knowledge'),node('p','The list of what is written wrong in knowledge/ could not be read.'));
+  else{
+    const ul=node('ul',''), more=node('details','');
+    for(const one of k.list){
+      const li=node('li',''); li.append(node('b',one.page),rich('p','It says: '+one.sentence),rich('p','Now: '+one.now),node('small',one.id)); ul.append(li);
+    }
+    more.append(node('summary','Show '+(k.open>k.list.length?'the last '+k.list.length:k.open===1?'it':'them')),ul,node('p','Not worth correcting, or not wrong: python3 .team/knowledge.py dismiss and its number.'));
+    box.append(node('h2',count(k.open,'sentence','sentences')+' in knowledge/ no longer true'),node('p','Nothing waits for this. The code has changed, and the page has not.'+(k.corrected?' '+count(k.corrected,'other was','others were')+' corrected since the first day.':'')),more);
+  }
+  $('#knowledge').append(box);
+}
 let through=null;
 async function load(){
   try{
@@ -168,7 +184,7 @@ async function load(){
     if(!response.ok) throw Error();
     const page=await response.json();
     $('#changes').replaceChildren(); $('#done').hidden=true;
-    yours(page); campaign(page.campaign);
+    yours(page); campaign(page.campaign); knowledge(page.knowledge);
     if(page.state!=='ok') return verdict('','The morning page is not started','Set AUTOTEAM_MORNING to 1. The first day starts at the next pass of the gate.');
     const passed=page.nights?page.items.filter(i=>i.passed):[];
     const waiting=page.nights?page.items.filter(i=>!i.passed):page.items;

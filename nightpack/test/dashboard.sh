@@ -94,7 +94,7 @@ with tempfile.TemporaryDirectory() as root:
     effective = journal / "effective"
     start = commit("start")
     from dashboard import morning, review
-    empty = {"state": "not-started", "campaign": None, "waiting": [], "blind": [""], "bare": ""}
+    empty = {"state": "not-started", "campaign": None, "waiting": [], "knowledge": None, "blind": [""], "bare": ""}
     assert morning(team) == empty
     (journal / "reviewed").write_text(start + "\n")
     assert morning(team) == empty, "the gate has not said what it goes by"
@@ -119,6 +119,11 @@ with tempfile.TemporaryDirectory() as root:
     __import__("os").utime(journal / "waiting", (1, 1)); assert morning(team)["waiting"] is None, "an old list is not a list"
     (journal / "waiting").unlink(); assert morning(team)["waiting"] is None, "nor is none"
     (journal / "waiting").write_text(""); assert morning(team)["waiting"] == []
+    assert morning(team)["knowledge"] is None, "nothing is looked for here"
+    lore = journal / "knowledge"; lore.mkdir(); (lore / "changes.json").write_text("{}"); assert morning(team)["knowledge"]["open"] == 0
+    (lore / "morning.json").write_text(json.dumps(dict(open=1, corrected=2, list=[dict(id="ab12", page="knowledge/a.md", sentence="It is 30 days.", now="60.")])))
+    assert [morning(team)["knowledge"][k] for k in ("open", "corrected")] == [1, 2] and morning(team)["knowledge"]["list"][0]["now"] == "60."
+    (lore / "morning.json").write_text("{"); assert morning(team)["knowledge"]["unread"] and morning(team)["state"] == "ok", "the rest of the page stays"
     one = commit("Lower the limit (#7)")
     git("checkout", "-q", "-b", "side"); git("commit", "-q", "--allow-empty", "-m", "a step"); git("checkout", "-q", "-")
     git("merge", "-q", "--no-ff", "-m", "Merge pull request #8 from o/side", "side"); two = git("rev-parse", "HEAD")
