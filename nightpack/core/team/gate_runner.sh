@@ -64,7 +64,7 @@ if [ "${GATE_FROM_BASE:-}" != "$HERE" ]; then
 	[ $# != 0 ] || [ ! -e "$J/campaign/wake" ] || "$TEAM/run_orchestrator.sh" --campaign >/dev/null 2>&1
 	exit "$rc"
 fi
-WAKE="${GATE_WAKE:-}"; unset GATE_FROM_BASE GATE_WAKE   # what the project's tests run must not see them
+WAKE="${GATE_WAKE:-}"; unset GATE_FROM_BASE GATE_WAKE CAR BEHIND   # what the project's tests run must not see them
 
 case "${1:-}" in
 	""|--step) ensure_labels; morning_start || { say "cannot start the morning page, nothing done"; exit 1; }; ( gate_pass ); ( fix_pass ); ( packet_pass ); ( waiting_pass ); ( morning_pass ) ;;   # subshells: leaving one always frees its lock
@@ -84,9 +84,9 @@ limited() {  # output files of a run that failed -> 0 if the plan's usage limit 
 }
 say() { echo "$(date -u +%FT%TZ) $*"; }
 prs() {  # label -> "number<TAB>,labels,<TAB>head" of its open pull requests, oldest first
-	gh pr list --state open --label "$1" --limit 100 --json number,isDraft,labels,headRefOid \
+	gh pr list --state open --limit 1000 --json number,isDraft,labels,headRefOid \
 		--jq 'sort_by(.number)[] | select(.isDraft | not) | [.number, "," + ([.labels[].name] | join(",")) + ",", .headRefOid] | @tsv' \
-		| awk -F'\t' -v l=",$1," 'index(tolower($2), tolower(l))'   # GitHub finds them with an index that can be late; the labels it returns are not
+		| awk -F'\t' -v l=",$1," 'index(tolower($2), tolower(l))'   # not --label: GitHub answers that from an index some seconds late, and one that goes back to the queue would wait for the next wake
 }
 low() { tr "[:upper:]" "[:lower:]" <<< "$1"; }   # GitHub label names ignore case
 has() { case "$(low "$1")" in *",$(low "$2"),"*) return 0 ;; *) return 1 ;; esac; }   # ,labels, label
@@ -114,7 +114,7 @@ queue() {  # the open requests, the next one to judge first: number<TAB>,labels,
 	mv "$J/queue.new" "$J/queue"
 }
 timed() {  # stage, when it started, its exit code [, when it ended]. Reads the round from gate_one and judge. Never changes a verdict.
-	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$2" "$pr" "$round" "$sha" "${base_sha:--}" "${tree_sha:--}" "$1" $(( ${4:-$(now)} - $2 )) "$3" "${LANE:--}" \
+	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$2" "$pr" "$round" "$sha" "${base_sha:--}" "${tree_sha:--}" "$1" $(( ${4:-$(now)} - $2 )) "$3" "${LANE:--}" "${CPU:--}" "${MB:--}" \
 		>> "$J/stages.tsv" || say "WARNING: could not write $J/stages.tsv"
 }
 first_check() {  # -> "review" or "tests", then why. Both must pass. The one that refuses more changes per minute spent goes first, so a refusal costs less
@@ -175,7 +175,7 @@ status() {
 	local n labels head seen=0
 	while IFS=$'\t' read -r n labels head; do
 		seen=1; printf '#%-5s %-42s %s\n' "$n" "$(tr ',' '\n' <<< "$labels" | grep -E "^gate:|^($HUMAN|$HOLD)\$" | paste -sd' ' -)" "$(last "$n" 3) $(last "$n" 4)"
-	done < <(gh pr list --state open --limit 100 --json number,labels,headRefOid --jq 'sort_by(.number)[] | [.number, "," + ([.labels[].name] | join(",")) + ",", .headRefOid] | @tsv')
+	done < <(gh pr list --state open --limit 1000 --json number,labels,headRefOid --jq 'sort_by(.number)[] | [.number, "," + ([.labels[].name] | join(",")) + ",", .headRefOid] | @tsv')
 	[ "$seen" = 1 ] || echo "no open pull request"
 	[ ! -s "$J/nights.tsv" ] || echo "last night run: $(night 3), at $(night 2 | cut -c1-12), $(date -u -d "@$(night 1)" '+%F %H:%M UTC' 2>/dev/null)"
 	[ ! -e "$NIGHT" ] || if [ "$(night 3)" = running ]; then echo "a night run is going on, or was stopped halfway: nothing is merged or deployed until it answers"
@@ -196,16 +196,23 @@ times() {
 	awk -F'\t' '{k = $2 FS $4} $7 == "tests" {all += $8; if ((k in green) && green[k] != $5) again += $8; base[k] = $5}
 		$7 == "round" && $9 == "green" {green[k] = base[k]}
 		END {if (all) printf "tests repeated only because the base moved: %d%%\n", 100 * again / all}' "$J/stages.tsv"
+	# What testing several at once has cost for nothing: the one before did not land.
+	awk -F'\t' '$7 == "round" {all += $8} $7 == "round" && $9 == "dropped" {lost += $8; n++}
+		END {if (n) printf "judged on top of one that did not land: %d times, %d%% of the time\n", n, all ? 100 * lost / all : 0}' "$J/stages.tsv"
+	echo "side by side: $(git fetch -q origin "$B" 2>/dev/null; n="$(together)"; if [ "$n" -gt 1 ]; then room="$(at_once)"; echo "up to $(( room < n ? room : n )) now"; elif [ "$n" = 1 ]; then echo "one at a time: two copies of the checks did not pass together (.team/journal/gates/pair-1.log, pair-2.log)"; else echo "one at a time: not tried yet, two changes have to wait together first"; fi)"
 }
 
 # ── One pass of the gate: finish what is started, then take the oldest request ──────────────────
 gate_pass() {
 	exec 8>"$TEAM/.gate.lock"
 	flock -n 8 || return 0          # a gate is running; its pass will take the next one
-	local n labels head list due try
+	local n labels head list due try ready=() most
 	# We hold the lock, so nobody is running these: a previous pass was killed.
 	list="$(prs gate:running)" || { say "cannot list pull requests"; return 1; }
-	while IFS=$'\t' read -r n labels head; do [ -n "$n" ] && conclude "$n" "$head" unavailable "the machine stopped in the middle of the gate" ""; done <<< "$list"
+	while IFS=$'\t' read -r n labels head; do
+		[ -n "$n" ] || continue
+		if [ -e "$J/riding/$n" ]; then gate_drop "$n" "the machine stopped"; else conclude "$n" "$head" unavailable "the machine stopped in the middle of the gate" ""; fi
+	done <<< "$list"
 
 	prove_base
 	night_pass || return 1   # no brake, no merge
@@ -244,11 +251,133 @@ gate_pass() {
 		! reviewer_sleeps || { [ -e "$J/approvals/$head" ] && [ -e "$J/approvals/$head.read" ]; } || continue
 		# Nothing merges after a red night except its repair, and the repair moves the base: test the others after it.
 		[ ! -e "$NIGHT" ] || repairs_night "$n" || continue
-		[ -z "$WAKE" ] || echo "$try" >> "$WAKE/judged" || return 1
-		# Its turn is used: if it asks again, it asks behind the others.
-		grep -v "^$n " "$J/queue" > "$J/queue.new"; mv "$J/queue.new" "$J/queue"
-		did; gate_one "$n"; break
+		ready+=("$n"); [ "${#ready[@]}" -lt 3 ] || break
 	done <<< "$list"
+	[ "${#ready[@]}" -gt 0 ] || return 0
+	n="${ready[0]}"
+	if [ -n "$WAKE" ]; then awk -F'\t' -v n="$n" -v b="$(git rev-parse "origin/$B")" '$1 == n {print n, $3, b}' <<< "$list" >> "$WAKE/judged" || return 1; fi
+	turn_used "$n"; did
+	most=1; [ "${#ready[@]}" -lt 2 ] || most="$(at_once)"; [ "$most" = 1 ] || most="$(try_together "$most")"
+	if [ "$most" -gt 1 ]; then train "${ready[@]:0:$most}"; return; fi
+	gate_one "$n"; [ "$(cat "$J/train" 2>/dev/null)" != 0 ] || [ "$(last "$n" 3)" = unavailable ] || echo 1 > "$J/train"
+}
+turn_used() { grep -v "^$1 " "$J/queue" > "$J/queue.new"; mv "$J/queue.new" "$J/queue"; }   # if it asks again, it asks behind the others
+
+# ── Several at once: each is tested on top of the one before, as if that one had landed ─────────
+# What lands is the very commit that was tested. So when the first lands, the base IS what the second was tested on, and its
+# verdict holds as it is. When the first does not, the second was tested on something that does not exist: its work is thrown
+# away, nothing is held against it, and it is next. They publish and merge in their order, one at a time.
+at_once() {  # -> how many checks this machine can run side by side now. Not a setting: what a run has cost, against what is free
+	local last cores busy total free disk cg at most used
+	[ ! -e "$NIGHT" ] && [[ "${AUTOTEAM_AUTOMERGE:-0}" =~ ^(1|all)$ ]] && [ ! -s "$J/blind" ] && "$HERE/merge_pr.sh" --as-tested || { echo 1; return; }
+	last="$(cat "$J/train" 2>/dev/null)"; [[ "$last" =~ ^[0-3]$ ]] || last=1   # one more than what last went well
+	cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null)"
+	# How many are busy this very second: nothing of ours runs now. The load average would still count the last tests.
+	busy="$( { head -1 /proc/stat; sleep 1; head -1 /proc/stat; } 2>/dev/null | awk '{for (i = 2; i <= 9; i++) all[NR] += $i; idle[NR] = $5 + $6} END {d = all[2] - all[1]; if (d > 0) print 1 - (idle[2] - idle[1]) / d}')"
+	read -r total free < <(awk '/^MemTotal/ {t = $2} /^MemAvailable/ {a = $2} END {print int(t / 1024), int(a / 1024)}' /proc/meminfo 2>/dev/null)
+	# A container, or a service with limits, has less than the machine.
+	cg="$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)"
+	while :; do
+		at="/sys/fs/cgroup${cg%/}"
+		cores="$(awk -v c="${cores:-1}" '$1 ~ /^[0-9]+$/ && $1 / $2 < c {c = $1 / $2} END {print c}' "$at/cpu.max" 2>/dev/null || echo "${cores:-1}")"
+		if [[ "$(cat "$at/memory.max" 2>/dev/null)" =~ ^[0-9]+$ ]]; then
+			most=$(( $(cat "$at/memory.max") / 1048576 )); used=$(( $(cat "$at/memory.current") / 1048576 ))
+			[ "$most" -ge "${total:-0}" ] || total="$most"; [ $((most - used)) -ge "${free:-0}" ] || free=$((most - used))
+		fi
+		[ -n "${cg%/}" ] || break; cg="${cg%/*}"
+	done
+	disk="$(df -P "$(dirname "$TREES")" 2>/dev/null | awk 'NR == 2 {sub("%", "", $5); print 100 - $5}')"
+	# A quarter of the machine is for the rest. The dearest of the last ten runs counts. Nothing measured, or nothing to read: one.
+	awk -F'\t' '$7 == "tests" && $11 ~ /^[0-9]+$/ && $12 ~ /^[0-9]+$/' "$J/stages.tsv" 2>/dev/null | tail -10 | awk -F'\t' -v last="$last" \
+		-v busy="${busy:-1}" -v cores="${cores:-1}" -v total="${total:-0}" -v free="${free:-0}" -v disk="${disk:-0}" '
+		{c = $11 / ($8 > 0 ? $8 : 1); if (c > cpu) cpu = c; if ($12 > mb) mb = $12}
+		END {
+			n = last + 1; if (n > 3) n = 3
+			if (!NR || disk < 10) n = 1
+			if (cpu < 0.5) cpu = 0.5; mb *= 1.25; if (mb < 100) mb = 100
+			a = int(cores * (0.75 - busy) / cpu); b = int((free - total / 4) / mb)
+			if (a < n) n = a; if (b < n) n = b
+			print n < 1 ? 1 : n}'
+}
+# Tests that share a port or a database fail each other, and a change would be blamed for it. So first, as many copies as would run
+# are tried together, on the base as it is: before the first time, each week, and when the checks change.
+# Kept in .team/journal/pair: what was run, when, how many passed together, how many were tried.
+pair_key() {  # the commands, and the files of the repo that they name
+	local w; { printf '%s\n' "${AUTOTEAM_PREPARE_CMD:-}" "$AUTOTEAM_VALIDATE_CMD"
+		for w in $(tr -c '[:alnum:]._/-' ' ' <<< "${AUTOTEAM_PREPARE_CMD:-} $AUTOTEAM_VALIDATE_CMD") package.json; do git rev-parse -q --verify "origin/$B:${w#./}"; done; } | cksum | tr ' ' -; }
+together() {  # -> how many copies have been seen to pass together
+	local key at well tried; read -r key at well tried 2>/dev/null < "$J/pair"
+	if [ -n "${tried:-}" ] && [ "$key" = "$(pair_key)" ] && [ $(( $(now) - at )) -lt 604800 ]; then echo "$well"; else echo 0; fi
+}
+try_together() {  # how many -> how many of them may run
+	local key at well tried i n pr=pair round=0 sha base_sha tree_sha LANE="" pids rc=1; n="$(together)"
+	read -r key at well tried 2>/dev/null < "$J/pair"
+	if [ "$n" != 0 ] && { [ "$n" -ge "$1" ] || { [ "$tried" -ge "$1" ] && [ $(( $(now) - at )) -lt 86400 ]; }; }; then echo $(( n < $1 ? n : $1 )); return; fi
+	sha="$(git rev-parse "origin/$B")"; base_sha="$sha"; tree_sha="$(git rev-parse "$sha^{tree}")"
+	for ((n = $1; n > 1 && rc; n--)); do
+		say "can $n copies of the checks run together? Trying on $B" >&2
+		rc=0 pids=()
+		for ((i = 1; i <= n; i++)); do new_tree "$TREES-gate-pair$i" "$sha" >/dev/null || rc=1; done
+		for ((i = 1; i <= n; i++)); do ( LOG="$J/gates/pair-$i.log"; : > "$LOG"; checks "$TREES-gate-pair$i" "$AUTOTEAM_VALIDATE_CMD" pair ) >&2 & pids[i]=$!; done
+		for ((i = 1; i <= n; i++)); do wait "${pids[i]}" || rc=1; drop_tree "$TREES-gate-pair$i"; done
+		[ "$rc" = 1 ] || break
+	done
+	echo "$(pair_key) $(now) $n $1" > "$J/pair" || n=1
+	say "$([ "$n" = 1 ] && echo "they disturb each other, so changes are judged one at a time: see .team/journal/gates/pair-1.log and pair-2.log. Often a port or a database they share" || echo "$n can")" >&2
+	echo "$n"
+}
+kin() { ps -A -o pid=,ppid= | awk -v tops="$*" 'BEGIN {split(tops, l, " "); for (i in l) top[l[i]] = 1} {up[$1] = $2} END {for (p in up) {q = p; while (q in up && !(q in top) && q > 1) q = up[q]; if (q in top) print p}}'; }   # these processes, and all they started
+stop_car() {  # pid. Asked to stop, so that git can put its locks away. What they start meanwhile is found too; what will not stop in ten seconds is killed
+	local all="$1" _; for _ in $(seq 20); do
+		all="$(kin $all)"; [ -n "$all" ] || break
+		kill $all 2>/dev/null; sleep 0.5
+	done
+	[ -z "$all" ] || kill -9 $(kin $all) 2>/dev/null; wait "$1" 2>/dev/null; return 0
+}
+car() {  # pr, its files, those of the one before. Runs beside the others; the lock stays held as long as one of them lives
+	CAR="$2" BEHIND="${3:-}"; gate_one "$1"
+	if [ -s "$CAR.lands" ] && [ "$(git rev-parse "origin/$B")" = "$(cat "$CAR.lands")" ]; then echo landed > "$CAR.new"; else echo no > "$CAR.new"; fi
+	mv "$CAR.new" "$CAR.end"
+}
+train() {  # prs
+	local dir i=0 k n pids=() prs=() before="" well=1; dir="$(mktemp -d)" || return 1
+	for n in "$@"; do
+		# A change whose CI still runs cannot merge in its turn: it waits to be first.
+		[ -z "$before" ] || ! ci_runs "$n" || continue
+		i=$((i + 1)); prs[i]="$n"; [ "$i" = 1 ] || say "#$n is tested on top of #${prs[i-1]}"
+		( car "$n" "$dir/$i" "$before" ) & pids[i]=$!; echo "$!" > "$dir/$i.pid"; before="$dir/$i"
+		# The next one needs the commit that this one would land as, and to know that it would.
+		until [ -e "$before.lands" ] || grep -qsx no "$dir"/*.end || ! kill -0 "${pids[i]}" 2>/dev/null; do sleep 0.2; done
+		[ -s "$before.lands" ] && ! grep -qsx no "$dir"/*.end || break
+	done
+	for ((k = 1; k <= i; k++)); do
+		wait "${pids[k]}"; [ ! -e "$dir/$k.unwell" ] || well=0
+		[ "$(cat "$dir/$k.end" 2>/dev/null)" != landed ] || continue
+		# One that broke off by itself is in the same case. The first is not: the next pass finds it, like any gate that was cut.
+		for ((n = k; n <= i; n++)); do
+			[ "$n" = "$k" ] || stop_car "${pids[n]}"
+			[ -e "$dir/$n.end" ] || [ "$n" = 1 ] || gate_drop "${prs[n]}" "#${prs[k]} did not land"
+		done
+		break
+	done
+	# One that could not finish beside others: the next goes alone, and if that one can, two again.
+	if [ "$well" = 0 ]; then echo 0 > "$J/train"; elif [ "$i" -gt 1 ]; then echo "$i" > "$J/train"; fi
+	rm -rf "$dir"
+}
+# While its verdict hangs on another one, what a pull request had is kept in .team/journal/riding/<pr>: a crash must not charge it either.
+ride() {  # pr sha log began round
+	rm -rf "$J/riding/$1"; mkdir -p "$J/riding/$1" && printf '%s\n' "${@:2}" > "$J/riding/$1/took" || return 1
+	cp -p "$J/tested/$2" "$J/tested/$2".* "$J/riding/$1/" 2>/dev/null; return 0
+}
+gate_drop() {  # pr, why. As if it had never been taken: its place, its attempts and what it had proved stay as they were. Its log and its review stay too, they are about the change alone
+	local pr="$1" sha log began round
+	say "#$pr judged again, nothing held against it: $2"
+	drop_tree "$TREES-gate-$pr"
+	if { read -r sha; read -r log; read -r began; read -r round; } 2>/dev/null < "$J/riding/$pr/took"; then
+		timed round "$began" dropped; rm -f "$J/tested/$sha" "$J/tested/$sha".*
+		cp -p "$J/riding/$pr/$sha" "$J/riding/$pr/$sha".* "$J/tested/" 2>/dev/null
+	fi
+	set_state "$pr" gate:requested && rm -rf "$J/riding/$pr"
 }
 
 # ── A pull request was merged on a base that had just moved: is the result any good? ────────────
@@ -430,12 +559,22 @@ gate_one() {  # pr
 	if [ "$fork" != false ]; then conclude "$pr" "$sha" human "it comes from a fork, and gating it would run its code on the gate's machine" ""; return; fi
 	if [ "$base" != "$B" ]; then conclude "$pr" "$sha" human "it targets \`$base\`, and this gate only judges \`$B\`" ""; return; fi
 	began="$(now)"; asked="$(asked_at "$pr")"
-	set_state "$pr" gate:running || return 1
-	round=$(( $(round_of "$pr") + 1 ))
+	round=$(( $(round_of "$pr") + 1 )); LOG="$J/gates/$pr-$round.log"
+	if [ -n "${BEHIND:-}" ]; then ride "$pr" "$sha" "$LOG" "$began" "$round" || { say "WARNING: cannot write to $J"; return 1; }; fi   # before the label: a crash in between must not charge it
+	set_state "$pr" gate:running || { [ -z "${BEHIND:-}" ] || rm -rf "$J/riding/$pr"; return 1; }
 	[[ ! "$asked" =~ ^[0-9]+$ ]] || [ "$asked" -gt "$began" ] || timed wait "$asked" 0 "$began"
-	LOG="$J/gates/$pr-$round.log"; : > "$LOG"; review="$J/gates/$pr-$round.review.md"
+	: > "$LOG"; review="$J/gates/$pr-$round.review.md"
 	say "#$pr gate starts at ${sha:0:12} (round $round)"
 	judge "$pr" "$sha" "$review"
+	[ -z "${CAR:-}" ] || [ "$result" != unavailable ] || : > "$CAR.unwell"
+	if [ -n "${BEHIND:-}" ]; then   # its verdict is only worth something once the one before has landed
+		until [ -e "$BEHIND.end" ] || ! kill -0 "$(cat "$BEHIND.pid")" 2>/dev/null; do sleep 0.5; done
+		if [ "$(cat "$BEHIND.end" 2>/dev/null)" != landed ]; then result=dropped note="the one before did not land"
+		elif [ "$result" = unavailable ]; then result=dropped note="it could not finish beside another ($note)"; fi
+		if [ "$result" = dropped ]; then gate_drop "$pr" "$note"; return; fi
+		if [ -e "$CAR.person" ] && ! to_person "$pr"; then gate_drop "$pr" "a person must decide, and it cannot be labelled $HUMAN"; return; fi
+		rm -rf "$J/riding/$pr"; turn_used "$pr"; did
+	fi
 	drop_tree "$TREES-gate-$pr" || say "WARNING: could not remove $TREES-gate-$pr"
 	timed round "$began" "$result"
 	if [ "$result" = restart ]; then say "#$pr .team/ has just changed on $B: judged again by the new rules"; rm -f "$LOG"; set_state "$pr" gate:requested; return; fi
@@ -445,8 +584,8 @@ gate_one() {  # pr
 judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 	local pr="$1" sha="$2" review="$3" out rc tree="$TREES-gate-$1" base_sha tree_sha t0 cmd merged own="" read f HOLDOUT="" earlier answer asked="$J/gates/$1.asked.md" gate_files order title who mail
 	result=unavailable note=""; t0="$(now)"
-	git fetch -q origin "$B" "pull/$pr/head" || { note="git fetch failed"; return; }
-	base_sha="$(git rev-parse "origin/$B")"
+	git fetch -q origin "$B" "pull/$pr/head" || { sleep 2; git fetch -q origin "$B" "pull/$pr/head"; } || { note="git fetch failed"; return; }   # twice: another may be fetching
+	base_sha="$(git rev-parse "origin/$B")"; [ -z "${BEHIND:-}" ] || base_sha="$(cat "$BEHIND.lands")"
 	# These scripts are a copy of .team/, made when this pass started. The owner may have changed the rules since.
 	[ "$(git rev-parse "$base_sha:.team")" = "$GATE_TEAM" ] || { result=restart; return; }
 
@@ -471,11 +610,15 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 	LANE="$(sed -n 's/^LANE=//p' <<< "$out")"; LANE_WHY="$(sed -n 's/^WHY=//p' <<< "$out" | paste -sd';' -)"
 	[ "$rc" = 0 ] || { note="$LANE_WHY"; return; }
 	! grep -qx ALONE=1 <<< "$out" || own="$("$HERE/lane.sh" --gate-files "$base_sha" "$merged" 2>>"$LOG")" || { note="lane.sh failed"; return; }
+	gate_files="$("$HERE/lane.sh" --gate-files "$base_sha" "$merged" 2>>"$LOG")" || { note="lane.sh failed"; return; }
+	[ -z "${BEHIND:-}" ] || [ -z "$gate_files" ] || { result=dropped note="it changes what judges it, so it goes alone"; return; }
 	cmd="$AUTOTEAM_VALIDATE_CMD"
 	[ "$LANE" != 0 ] || cmd="${AUTOTEAM_VALIDATE_LIGHT_CMD:-$cmd}"
 	[ "$LANE" != 2 ] || cmd="${AUTOTEAM_VALIDATE_FULL_CMD:-$cmd}"
+	# Only the usual checks were seen to run beside each other.
+	[ -z "${BEHIND:-}" ] || [ "$cmd" = "$AUTOTEAM_VALIDATE_CMD" ] || { result=dropped note="it has checks of its own, so it goes alone"; return; }
+	lands
 	# A change to the gate, or to its own checks, is tested first: a person, or the reviewer, gets it only once it passes.
-	gate_files="$("$HERE/lane.sh" --gate-files "$base_sha" "$merged" 2>>"$LOG")" || { note="lane.sh failed"; return; }
 	# So is one whose next refusal goes to a person: they should know that it passes the checks.
 	order="$(first_check)"; [ "$LANE" != 0 ] && [ -z "$gate_files" ] && [ "$(count "$pr" "" red)" -lt "$FIX_ROUNDS" ] || order=tests
 	echo "Goes first: $order" >> "$LOG"
@@ -504,13 +647,20 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 	result=green note="tested on top of \`$B\` at ${base_sha:0:12}$HOLDOUT"
 }
 
+lands() {  # reads judge's variables: may another be tested on top of this one? Only if a yes would make it land at once
+	[ -n "${CAR:-}" ] || return 0
+	if [ -z "$gate_files" ] && [ "$cmd" = "$AUTOTEAM_VALIDATE_CMD" ] && { [ "$LANE" = 0 ] || [ "$LANE" = 1 ] || grep -qx ALONE=1 <<< "$out"; } && ! ci_runs "$pr" \
+		&& ! has "$(gh pr view "$pr" --json labels --jq '"," + ([.labels[].name] | join(",")) + ","')" "$HUMAN"; then echo "$merged" > "$CAR.l"; else : > "$CAR.l"; fi
+	mv "$CAR.l" "$CAR.lands"
+}
 # The two halves of judge. They share its variables. Not 0: it has set result and note, and the round is over.
 judge_tests() {
 	checks "$tree" "$cmd" tests; rc=$?
 	case "$rc" in
 		0) ;;
 		124|137) note="the checks did not finish in ${AUTOTEAM_GATE_TIMEOUT:-3600}s"; return 1 ;;
-		*) # Is it this change, or was the base branch already broken?
+		*) # Is it this change, or was the base branch already broken? The one before says: if it lands, its own run was the same checks on that base.
+			if [ -n "${BEHIND:-}" ]; then result=red note="the checks fail: \`$cmd\`"; return 1; fi
 			if [ ! -e "$J/gates/.base-ok-$base_sha-$LANE" ]; then
 				say "#$pr checks failed ($rc), trying $B alone"; echo "=== $B alone, for comparison" >> "$LOG"
 				new_tree "$TREES-gate-base" "$base_sha" >>"$LOG" || { note="could not create a worktree for $B"; return 1; }
@@ -542,7 +692,7 @@ judge_tests() {
 	fi
 	if [ -f "$tree/scripts/knowledge/kb_gate.sh" ]; then
 		t0="$(now)"
-		kb_check "$tree" "origin/$B"; rc=$?
+		kb_check "$tree" "$base_sha"; rc=$?
 		timed knowledge "$t0" "$rc"
 		case "$rc" in
 			0) ;;
@@ -572,7 +722,7 @@ judge_review() {
 		answer="${earlier%.review.md}.fix.log"   # what the fixer of that report said, if this commit is its work
 		[ -n "$earlier" ] && [ -s "$answer" ] && [ "$(cut -d' ' -f2 "${answer%.fix.log}.fixed" 2>/dev/null)" = "$sha" ] || answer=""
 		t0="$(now)"
-		( cd "$tree" && timeout -k 60 "${AUTOTEAM_REVIEW_TIMEOUT:-1800}" "$HERE/codex_review.sh" --base "origin/$B" --result "$merged" --out "$review" --asked "$asked" ${earlier:+--earlier "$earlier"} ${answer:+--answer "$answer"} ) 2>>"$LOG" >/dev/null 8>&-; rc=$?   # its words have their own file: in this one they could pass for ours
+		( cd "$tree" && timeout -k 60 "${AUTOTEAM_REVIEW_TIMEOUT:-1800}" "$HERE/codex_review.sh" --base "$base_sha" --result "$merged" --out "$review" --asked "$asked" ${earlier:+--earlier "$earlier"} ${answer:+--answer "$answer"} ) 2>>"$LOG" >/dev/null 8>&-; rc=$?   # its words have their own file: in this one they could pass for ours
 		tree_sha="$(git rev-parse "$sha^{tree}")" timed review "$t0" "$rc"
 		[ "$rc" != 0 ] || { cp "$asked" "$J/approvals/$sha.asked" && echo "$read" > "$J/approvals/$sha.read"; } || { note="cannot write to $J"; return 1; }
 		case "$rc" in
@@ -594,8 +744,8 @@ asked() {  # pr: the issues it says it closes, as their authors wrote them. Noth
 	local info when issues i out; info="$("$HERE/holdout.sh" issues "$1")" && [ -n "$info" ] || return 1
 	read -r when issues <<< "$info"
 	for i in $issues; do
-		if out="$(gh issue view "$i" --json number,title,body --jq '"# Issue \(.number): \(.title)\n\n\(.body)\n"' 2>"$J/gates/.asked.err")"; then printf '%s\n\n' "$out"
-		elif grep -qi "could not resolve to an issue" "$J/gates/.asked.err"; then printf '# Issue %s: there is no such issue\n\n' "$i"   # a typo must not block for ever
+		if out="$(gh issue view "$i" --json number,title,body --jq '"# Issue \(.number): \(.title)\n\n\(.body)\n"' 2>"$J/gates/$1.asked.err")"; then printf '%s\n\n' "$out"
+		elif grep -qi "could not resolve to an issue" "$J/gates/$1.asked.err"; then printf '# Issue %s: there is no such issue\n\n' "$i"   # a typo must not block for ever
 		else return 1; fi
 	done
 }
@@ -619,6 +769,7 @@ holdout() {  # pr sha merged-commit -> 0 to go on; else sets result and note. It
 			1) result=red note="it does not do what #$i asks: hidden scenario $out fails. Read the issue again, not only the diff"; return 1 ;;
 			3) ;;   # none for this issue
 			4) HOLDOUT="$HOLDOUT, but the hidden scenario $out of #$i could not be settled, so a person decides"
+			   if [ -n "${BEHIND:-}" ]; then : > "$CAR.person"; continue; fi   # said if the one before lands: this was judged on top of it
 			   to_person "$1" || { note="a person must decide, and the pull request cannot be labelled $HUMAN"; return 1; } ;;
 			*) note="the hidden scenarios of #$i could not be judged"; return 1 ;;
 		esac
@@ -627,12 +778,19 @@ holdout() {  # pr sha merged-commit -> 0 to go on; else sets result and note. It
 }
 
 checks() {  # directory, command, stage name -> its exit code
-	local rc t1; echo "=== $1: $2" >> "$LOG"; t1="$(now)"
+	local rc t1 CPU="" MB="" cost; echo "=== $1: $2" >> "$LOG"; t1="$(now)"
+	cost="$(mktemp -d)" || cost=/nonexistent; local owner="$BASHPID"   # a measure that cannot be taken changes no verdict
+	# What it costs, to know how many this machine can hold. Memory shared between processes counts for each: too much, never too little.
+	( while sleep 2 && kill -0 "$owner"; do ps -A -o pid=,ppid=,rss= | awk -v me="$(cat "$cost/pid" 2>/dev/null || echo none)" '{up[$1] = $2; kb[$1] = $3}
+		END {for (p in up) {q = p; while (q in up && q != me && q > 1) q = up[q]; if (q == me) s += kb[p]} print int(s / 1024)}' >> "$cost/mb"; done ) >/dev/null 2>&1 8>&- & local watch=$!
 	# The project's tests have no use for these tokens. (They still run as your user.)
 	# Nothing of ours may run between the two commands, not even a clock: the second can see what the first left behind.
 	# Not "&&": bash would then ignore a "set -e" of the first, and test after an install that failed. A "case" leaves PIPESTATUS as it is.
-	( cd "$1" && env -u GH_TOKEN -u GITHUB_TOKEN -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u CLAUDECODE \
-		timeout -k 60 "${AUTOTEAM_GATE_TIMEOUT:-3600}" bash -c "$(printf '{ %s\n}\ncase $? in 0) ;; *) exit $? ;; esac\n{ %s\n}' "${AUTOTEAM_PREPARE_CMD:-:}" "$2")" ) >>"$LOG" 2>&1 </dev/null 8>&-; rc=$?
+	( echo "$BASHPID" 2>/dev/null > "$cost/pid"; cd "$1" && env -u GH_TOKEN -u GITHUB_TOKEN -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u CLAUDECODE \
+		timeout -k 60 "${AUTOTEAM_GATE_TIMEOUT:-3600}" bash -c "$(printf '{ %s\n}\ncase $? in 0) ;; *) exit $? ;; esac\n{ %s\n}' "${AUTOTEAM_PREPARE_CMD:-:}" "$2")"; rc=$?; times 2>/dev/null > "$cost/cpu"; exit "$rc" ) >>"$LOG" 2>&1 </dev/null 8>&-; rc=$?
+	kill "$watch" 2>/dev/null; wait "$watch" 2>/dev/null
+	CPU="$(sed -n 2p "$cost/cpu" 2>/dev/null | awk '{for (i = 1; i <= 2; i++) {split($i, t, /[ms]/); s += t[1] * 60 + t[2]}; printf "%d", s + 0.99}')"
+	MB="$(sort -n "$cost/mb" 2>/dev/null | tail -1)"; rm -rf "$cost"
 	timed "$3" "$t1" "$rc"
 	return "$rc"
 }

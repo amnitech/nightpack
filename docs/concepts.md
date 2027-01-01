@@ -63,6 +63,19 @@ The merge itself is made before the tests, and it is that commit that lands. It 
 to the base meanwhile, git refuses it and the change is tested again. A branch with protection rules, or a repo that only
 squashes, keeps its own way: GitHub makes the merge, and the gate checks afterwards that the result is what it tested.
 
+### Several at once, and still one after the other
+
+When many changes wait, testing them one at a time is the limit. Testing several against the same base is no way out: once
+the first has merged, the others were tested on something that no longer exists. So the second is tested on top of the first, as
+if that one had already landed, and the third on top of the second. They merge in that order. As what lands is the very commit
+that was tested, the second needs no new test. If the first is refused, the work on the others is thrown away, nothing is held
+against them, and they are judged again without it.
+
+Three at most, and how many is not a setting: what a run of your checks has cost in processor and memory, against what is free at
+that moment, with a quarter of the machine left alone. A change that waits for a person, that touches the gate or its own checks, or needs other checks than the usual ones, or
+that repairs a red night is never in such a row with another behind it. And before the first time, then once a week or when the commands change, the gate runs as many copies of your
+checks together on the base branch. Tests that share a port or a database fail each other: then it stays with one at a time, and the log says so.
+
 *Where: `gate_runner.sh`, `merge_pr.sh`.*
 
 ## 3. How much checking depends on the risk
