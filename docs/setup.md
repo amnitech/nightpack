@@ -72,7 +72,7 @@ call one:
 | | When |
 |---|---|
 | Orchestrator, a doer and three reviewers per issue | each hour, if an issue is waiting |
-| External reviewer | once per commit that passes the tests; never for a light change |
+| External reviewer | once per commit, again only if what it closes or what it changes reads otherwise by then; never for a light change |
 | Fixer | after a refusal, `AUTOTEAM_FIX_ROUNDS` times at most |
 | Decision page | once per risky commit; `AUTOTEAM_PACKET="0"` turns it off |
 | Hidden scenarios | twice per issue; off by default |
