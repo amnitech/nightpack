@@ -107,15 +107,29 @@ queue() {  # the open requests, the next one to judge first: number<TAB>,labels,
 		echo "$n $t" >> "$J/queue.new"
 		# Approved, and only its base moved: the tests alone, then it merges. Later it would only have to be tested again.
 		# Not while CI runs, for a day at most: by the time it may merge, the base can have moved again.
-		first=1; [ ! -e "$J/approvals/$head" ] || first=0
+		first=1; [ ! -e "$J/approvals/$head" ] || [ ! -e "$J/tested/$head" ] || first=0
 		[ "$first" = 1 ] || [ $(( $(now) - t )) -ge 86400 ] || ! ci_runs "$n" || continue
 		printf '%s\t%s\t%s\t%s\t%s\n' "$first" "$t" "$n" "$labels" "$head"
 	done <<< "$list" | sort -t$'\t' -k1,1n -k2,2n -k3,3n | cut -f3-
 	mv "$J/queue.new" "$J/queue"
 }
 timed() {  # stage, when it started, its exit code [, when it ended]. Reads the round from gate_one and judge. Never changes a verdict.
-	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$2" "$pr" "$round" "$sha" "${base_sha:--}" "${tree_sha:--}" "$1" $(( ${4:-$(now)} - $2 )) "$3" \
+	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$2" "$pr" "$round" "$sha" "${base_sha:--}" "${tree_sha:--}" "$1" $(( ${4:-$(now)} - $2 )) "$3" "${LANE:--}" \
 		>> "$J/stages.tsv" || say "WARNING: could not write $J/stages.tsv"
+}
+first_check() {  # -> "review" or "tests", then why. Both must pass. The one that refuses more changes per minute spent goes first, so a refusal costs less
+	# What each said of the last 50 commits it judged. Not counted: no verdict, a broken base, a light change or one of an unknown lane, a commit judged before.
+	local rows; rows="$(cat "$J/stages.tsv" 2>/dev/null)"
+	awk -F'\t' '
+		NR == FNR {if ($7 == "round") end[$2, $3] = $9; next}
+		($7 == "tests" || $7 == "review") && $10 ~ /^[12]$/ && !(($7, $4) in seen) && ($9 == 0 || end[$2, $3] == "red") {
+			seen[$7, $4] = 1; n[$7]++; no[$7, n[$7]] = $9 != 0; took[$7, n[$7]] = $8}
+		function sum(k,  i) {r[k] = t[k] = 0; for (i = n[k] > 50 ? n[k] - 49 : 1; i <= n[k]; i++) {r[k] += no[k, i]; t[k] += took[k, i]}}
+		END {
+			if (n["tests"] < 20 || n["review"] < 20) {print "review until each has judged 20 commits"; exit}
+			sum("tests"); sum("review")
+			printf "%s refused by the tests: %d in %d min, by the review: %d in %d min\n", (r["tests"] * t["review"] > r["review"] * t["tests"]) ? "tests" : "review", r["tests"], t["tests"] / 60, r["review"], t["review"] / 60
+		}' <(printf '%s\n' "$rows") <(printf '%s\n' "$rows")
 }
 asked_at() {  # pr -> since when it carries gate:requested, or nothing. Not updatedAt: any comment moves that one.
 	local out
@@ -174,6 +188,7 @@ status() {
 times() {
 	[ -s "$J/stages.tsv" ] || { echo "nothing measured yet"; return; }
 	printf '%-11s %6s %9s %9s %9s\n' stage runs median "90%" "total"
+	set -- $(first_check); echo "goes first: the $1 (${*:2})"
 	sort -t$'\t' -k7,7 -k8,8n "$J/stages.tsv" | awk -F'\t' '
 		function show() { if (n) printf "%-11s %6d %8ds %8ds %8ds\n", stage, n, v[int((n + 1) / 2)], v[int(n * 0.9 + 0.999)], sum }
 		$7 != stage {show(); stage = $7; n = sum = 0} {v[++n] = $8; sum += $8} END {show()}'
@@ -428,7 +443,7 @@ gate_one() {  # pr
 }
 
 judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
-	local pr="$1" sha="$2" review="$3" out rc tree="$TREES-gate-$1" base_sha tree_sha t0 cmd merged own="" read f HOLDOUT="" earlier answer asked="$J/gates/$1.asked.md"
+	local pr="$1" sha="$2" review="$3" out rc tree="$TREES-gate-$1" base_sha tree_sha t0 cmd merged own="" read f HOLDOUT="" earlier answer asked="$J/gates/$1.asked.md" gate_files order
 	result=unavailable note=""; t0="$(now)"
 	git fetch -q origin "$B" "pull/$pr/head" || { note="git fetch failed"; return; }
 	base_sha="$(git rev-parse "origin/$B")"
@@ -453,87 +468,16 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 	cmd="$AUTOTEAM_VALIDATE_CMD"
 	[ "$LANE" != 0 ] || cmd="${AUTOTEAM_VALIDATE_LIGHT_CMD:-$cmd}"
 	[ "$LANE" != 2 ] || cmd="${AUTOTEAM_VALIDATE_FULL_CMD:-$cmd}"
-	checks "$tree" "$cmd" tests; rc=$?
-	case "$rc" in
-		0) ;;
-		124|137) note="the checks did not finish in ${AUTOTEAM_GATE_TIMEOUT:-3600}s"; return ;;
-		*) # Is it this change, or was the base branch already broken?
-			if [ ! -e "$J/gates/.base-ok-$base_sha-$LANE" ]; then
-				say "#$pr checks failed ($rc), trying $B alone"; echo "=== $B alone, for comparison" >> "$LOG"
-				new_tree "$TREES-gate-base" "$base_sha" >>"$LOG" || { note="could not create a worktree for $B"; return; }
-				tree_sha="$(git rev-parse "$base_sha^{tree}")" checks "$TREES-gate-base" "$cmd" base-tests; rc=$?
-				drop_tree "$TREES-gate-base"
-				case "$rc" in
-					0) : > "$J/gates/.base-ok-$base_sha-$LANE"; rc=red ;;
-					124|137) note="the checks fail, but on \`$B\` alone they did not finish in ${AUTOTEAM_GATE_TIMEOUT:-3600}s, so nothing says whose fault it is"; return ;;
-					*) rc=base ;;
-				esac
-			else rc=red; fi
-			if [ "$rc" = red ]; then result=red note="the checks fail: \`$cmd\`"
-			else result=base-red note="\`$B\` itself fails the same checks, at $base_sha"; fi
-			return ;;
-	esac
-	if [ -n "$own" ]; then   # it changes its own checks, and no person will look first: the checks of the base must pass too
-		new_tree "$tree" "$merged" >>"$LOG" || { note="could not create a worktree"; return; }
-		while IFS= read -r f; do
-			if git cat-file -e "$base_sha:$f" 2>/dev/null; then git -C "$tree" checkout -q "$base_sha" -- "$f"; else rm -rf "${tree:?}/$f"; fi || { note="could not restore $f"; return; }
-		done <<< "$own"
-		checks "$tree" "$cmd" old-checks; rc=$?
-		[ "$rc" != 0 ] || [ ! -f "$tree/scripts/knowledge/kb_gate.sh" ] || { kb_check "$tree" "$base_sha"; rc=$?; }
-		new_tree "$tree" "$merged" >>"$LOG" || { note="could not create a worktree"; return; }
-		case "$rc" in
-			0) ;;
-			124|137) note="the checks of \`$B\` did not finish on it"; return ;;
-			*) result=red note="it changes its own checks, and the ones on \`$B\` fail on it: \`$cmd\`"; return ;;
-		esac
-	fi
-	if [ -f "$tree/scripts/knowledge/kb_gate.sh" ]; then
-		t0="$(now)"
-		kb_check "$tree" "origin/$B"; rc=$?
-		timed knowledge "$t0" "$rc"
-		case "$rc" in
-			0) ;;
-			124|137) note="the knowledge check did not finish"; return ;;
-			*) result=red note="the knowledge bundle does not validate: \`bash scripts/knowledge/kb_gate.sh origin/$B\`"; return ;;
-		esac
-	fi
-
-	if [ "$LANE" = 0 ]; then : > "$asked"; else
-		asked "$pr" > "$asked" || { note="cannot read the issues it closes"; return; }
-		# One argument of a command holds 128 KB, and an earlier report and an answer may take 52 of them. Cutting the text would hide a criterion, and merging would still close the issue.
-		[ "$(wc -c < "$asked")" -le 60000 ] || { note="the issues it closes are too long for the reviewer to read whole: close fewer of them, or shorten them"; return; }
-	fi
-	# What the reviewer reads: the change as it lands on this base, wherever a rename there has carried it.
-	read="$(git diff --no-ext-diff --no-textconv --text "$base_sha" "$merged" | git patch-id --stable | cut -d' ' -f1) $(paste -sd' ' - <<< "$own")$(sha256sum < "$asked" | cut -c1-16)"
-	if [ "$LANE" = 0 ]; then
-		echo "light lane" > "$J/approvals/$sha"
-	elif [ -e "$J/tested/$sha" ] && [ -e "$J/approvals/$sha" ] && ! grep -qx "light lane" "$J/approvals/$sha" \
-		&& [ "$read" = "$(cat "$J/approvals/$sha.read" 2>/dev/null)" ]; then   # the same change, and the same question asked about it
-		echo "=== already approved at this commit, only the base moved" >> "$LOG"
-	else
-		! reviewer_sleeps || { result=reviewer-limit note="the reviewer's plan reached its usage limit, until $(date -u -d "@$(cat "$J/reviewer-until")" '+%F %H:%M UTC')"; return; }   # approved, but the change reads otherwise on the new base
-		git -C "$tree" checkout -q -f --detach "$sha" >>"$LOG" 2>&1 || { note="git checkout failed"; return; }
-		rm -f "$J/tested/$sha.holdout"   # another question may have other hidden scenarios
-		earlier="$(last_review "$pr")"   # one that passed too: what it called minor stays minor
-		answer="${earlier%.review.md}.fix.log"   # what the fixer of that report said, if this commit is its work
-		[ -n "$earlier" ] && [ -s "$answer" ] && [ "$(cut -d' ' -f2 "${answer%.fix.log}.fixed" 2>/dev/null)" = "$sha" ] || answer=""
-		t0="$(now)"
-		( cd "$tree" && timeout -k 60 "${AUTOTEAM_REVIEW_TIMEOUT:-1800}" "$HERE/codex_review.sh" --base "origin/$B" --result "$merged" --out "$review" --asked "$asked" ${earlier:+--earlier "$earlier"} ${answer:+--answer "$answer"} ) >>"$LOG" 2>&1 8>&-; rc=$?
-		tree_sha="$(git rev-parse "$sha^{tree}")" timed review "$t0" "$rc"
-		[ "$rc" != 0 ] || { cp "$asked" "$J/approvals/$sha.asked" && echo "$read" > "$J/approvals/$sha.read"; } || { note="cannot write to $J"; return; }
-		case "$rc" in
-			0) ;;
-			1) result=red note="the external reviewer asks for changes"; return ;;
-			5) result=gate-edit note="its checks pass, but it changes the gate itself, and a gate cannot clear its own changes"; return ;;
-			124|137) note="the external reviewer did not answer in time"; return ;;
-			127) note="no external reviewer is installed"; return ;;
-			*) # Its plan has a limit too. Nothing is wrong with the change, so this is no failed try, and no tests are run again before it can answer.
-			   if until_="$(python3 "$HERE/limit.py" "${AUTOTEAM_COOLDOWN_SECONDS:-18000}" "$review" "$review.log")"; then
-				echo "$until_" > "$J/reviewer-until"; result=reviewer-limit note="the reviewer's plan reached its usage limit, until $(date -u -d "@$until_" '+%F %H:%M UTC')"; return
-			   fi
-			   note="the external reviewer gave no verdict (exit $rc)"; return ;;
-		esac
-	fi
+	# A change to the gate, or to its own checks, is tested first: a person, or the reviewer, gets it only once it passes.
+	gate_files="$("$HERE/lane.sh" --gate-files "$base_sha" "$merged" 2>>"$LOG")" || { note="lane.sh failed"; return; }
+	# So is one whose next refusal goes to a person: they should know that it passes the checks.
+	order="$(first_check)"; [ "$LANE" != 0 ] && [ -z "$gate_files" ] && [ "$(count "$pr" "" red)" -lt "$FIX_ROUNDS" ] || order=tests
+	echo "Goes first: $order" >> "$LOG"
+	if [ "${order%% *}" = review ]; then
+		judge_review || { note="$note. The checks did not run yet"; return; }
+		new_tree "$tree" "$merged" >>"$LOG" || { note="could not create a worktree"; return; }   # the reviewer had the branch alone in it
+		judge_tests || return
+	else judge_tests && judge_review || return; fi
 	if [ "${AUTOTEAM_HOLDOUT:-0}" = 1 ] && [ "$LANE" != 0 ]; then
 		t0="$(now)"; [ ! -e "$J/tested/$sha.holdout" ] || t0=""   # judged before: nothing runs, nothing to time
 		holdout "$pr" "$sha" "$merged"; rc=$?
@@ -552,6 +496,92 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 	fi
 	echo "$merged" > "$J/tested/$sha.merged" && echo "$base_sha" > "$J/tested/$sha" || { note="cannot write to $J"; return; }
 	result=green note="tested on top of \`$B\` at ${base_sha:0:12}$HOLDOUT"
+}
+
+# The two halves of judge. They share its variables. Not 0: it has set result and note, and the round is over.
+judge_tests() {
+	checks "$tree" "$cmd" tests; rc=$?
+	case "$rc" in
+		0) ;;
+		124|137) note="the checks did not finish in ${AUTOTEAM_GATE_TIMEOUT:-3600}s"; return 1 ;;
+		*) # Is it this change, or was the base branch already broken?
+			if [ ! -e "$J/gates/.base-ok-$base_sha-$LANE" ]; then
+				say "#$pr checks failed ($rc), trying $B alone"; echo "=== $B alone, for comparison" >> "$LOG"
+				new_tree "$TREES-gate-base" "$base_sha" >>"$LOG" || { note="could not create a worktree for $B"; return 1; }
+				tree_sha="$(git rev-parse "$base_sha^{tree}")" checks "$TREES-gate-base" "$cmd" base-tests; rc=$?
+				drop_tree "$TREES-gate-base"
+				case "$rc" in
+					0) : > "$J/gates/.base-ok-$base_sha-$LANE"; rc=red ;;
+					124|137) note="the checks fail, but on \`$B\` alone they did not finish in ${AUTOTEAM_GATE_TIMEOUT:-3600}s, so nothing says whose fault it is"; return 1 ;;
+					*) rc=base ;;
+				esac
+			else rc=red; fi
+			if [ "$rc" = red ]; then result=red note="the checks fail: \`$cmd\`"
+			else result=base-red note="\`$B\` itself fails the same checks, at $base_sha"; fi
+			return 1 ;;
+	esac
+	if [ -n "$own" ]; then   # it changes its own checks, and no person will look first: the checks of the base must pass too
+		new_tree "$tree" "$merged" >>"$LOG" || { note="could not create a worktree"; return 1; }
+		while IFS= read -r f; do
+			if git cat-file -e "$base_sha:$f" 2>/dev/null; then git -C "$tree" checkout -q "$base_sha" -- "$f"; else rm -rf "${tree:?}/$f"; fi || { note="could not restore $f"; return 1; }
+		done <<< "$own"
+		checks "$tree" "$cmd" old-checks; rc=$?
+		[ "$rc" != 0 ] || [ ! -f "$tree/scripts/knowledge/kb_gate.sh" ] || { kb_check "$tree" "$base_sha"; rc=$?; }
+		new_tree "$tree" "$merged" >>"$LOG" || { note="could not create a worktree"; return 1; }
+		case "$rc" in
+			0) ;;
+			124|137) note="the checks of \`$B\` did not finish on it"; return 1 ;;
+			*) result=red note="it changes its own checks, and the ones on \`$B\` fail on it: \`$cmd\`"; return 1 ;;
+		esac
+	fi
+	if [ -f "$tree/scripts/knowledge/kb_gate.sh" ]; then
+		t0="$(now)"
+		kb_check "$tree" "origin/$B"; rc=$?
+		timed knowledge "$t0" "$rc"
+		case "$rc" in
+			0) ;;
+			124|137) note="the knowledge check did not finish"; return 1 ;;
+			*) result=red note="the knowledge bundle does not validate: \`bash scripts/knowledge/kb_gate.sh origin/$B\`"; return 1 ;;
+		esac
+	fi
+}
+judge_review() {
+	if [ "$LANE" = 0 ]; then : > "$asked"; else
+		asked "$pr" > "$asked" || { note="cannot read the issues it closes"; return 1; }
+		# One argument of a command holds 128 KB, and an earlier report and an answer may take 52 of them. Cutting the text would hide a criterion, and merging would still close the issue.
+		[ "$(wc -c < "$asked")" -le 60000 ] || { note="the issues it closes are too long for the reviewer to read whole: close fewer of them, or shorten them"; return 1; }
+	fi
+	# What the reviewer reads: the change as it lands on this base, wherever a rename there has carried it.
+	read="$(git diff --no-ext-diff --no-textconv --text "$base_sha" "$merged" | git patch-id --stable | cut -d' ' -f1) $(paste -sd' ' - <<< "$own")$(sha256sum < "$asked" | cut -c1-16)"
+	if [ "$LANE" = 0 ]; then
+		echo "light lane" > "$J/approvals/$sha"
+	elif [ -e "$J/approvals/$sha" ] && ! grep -qx "light lane" "$J/approvals/$sha" \
+		&& [ "$read" = "$(cat "$J/approvals/$sha.read" 2>/dev/null)" ]; then   # the same change, and the same question asked about it
+		echo "=== already approved at this commit, and it still reads the same" >> "$LOG"
+	else
+		! reviewer_sleeps || { result=reviewer-limit note="the reviewer's plan reached its usage limit, until $(date -u -d "@$(cat "$J/reviewer-until")" '+%F %H:%M UTC')"; return 1; }   # approved, but the change reads otherwise on the new base
+		git -C "$tree" checkout -q -f --detach "$sha" >>"$LOG" 2>&1 || { note="git checkout failed"; return 1; }
+		rm -f "$J/tested/$sha" "$J/tested/$sha.holdout"   # another question: what was tested with the last one proves nothing here, and it may have other hidden scenarios
+		earlier="$(last_review "$pr")"   # one that passed too: what it called minor stays minor
+		answer="${earlier%.review.md}.fix.log"   # what the fixer of that report said, if this commit is its work
+		[ -n "$earlier" ] && [ -s "$answer" ] && [ "$(cut -d' ' -f2 "${answer%.fix.log}.fixed" 2>/dev/null)" = "$sha" ] || answer=""
+		t0="$(now)"
+		( cd "$tree" && timeout -k 60 "${AUTOTEAM_REVIEW_TIMEOUT:-1800}" "$HERE/codex_review.sh" --base "origin/$B" --result "$merged" --out "$review" --asked "$asked" ${earlier:+--earlier "$earlier"} ${answer:+--answer "$answer"} ) 2>>"$LOG" >/dev/null 8>&-; rc=$?   # its words have their own file: in this one they could pass for ours
+		tree_sha="$(git rev-parse "$sha^{tree}")" timed review "$t0" "$rc"
+		[ "$rc" != 0 ] || { cp "$asked" "$J/approvals/$sha.asked" && echo "$read" > "$J/approvals/$sha.read"; } || { note="cannot write to $J"; return 1; }
+		case "$rc" in
+			0) ;;
+			1) result=red note="the external reviewer asks for changes"; return 1 ;;
+			5) result=gate-edit note="its checks pass, but it changes the gate itself, and a gate cannot clear its own changes"; return 1 ;;
+			124|137) note="the external reviewer did not answer in time"; return 1 ;;
+			127) note="no external reviewer is installed"; return 1 ;;
+			*) # Its plan has a limit too. Nothing is wrong with the change, so this is no failed try, and no tests are run again before it can answer.
+			   if until_="$(python3 "$HERE/limit.py" "${AUTOTEAM_COOLDOWN_SECONDS:-18000}" "$review" "$review.log")"; then
+				echo "$until_" > "$J/reviewer-until"; result=reviewer-limit note="the reviewer's plan reached its usage limit, until $(date -u -d "@$until_" '+%F %H:%M UTC')"; return 1
+			   fi
+			   note="the external reviewer gave no verdict (exit $rc)"; return 1 ;;
+		esac
+	fi
 }
 
 asked() {  # pr: the issues it says it closes, as their authors wrote them. Nothing is left out in silence
@@ -625,7 +655,7 @@ Lane $LANE: $LANE_WHY."
 			set_state "$pr" gate:unavailable
 			[ "$(count "$pr" "$sha" base-red)" -le 1 ] || return ;;
 		reviewer-limit)
-			head="Gate: waiting for the reviewer"; next="This says nothing about the change: it passed the project's checks. Next: it is judged again then."
+			head="Gate: waiting for the reviewer"; next="This says nothing about the change. Next: it is judged again then."
 			set_state "$pr" gate:unavailable
 			[ "$(count "$pr" "$sha" reviewer-limit)" -le 1 ] || return ;;
 		*)
@@ -811,7 +841,7 @@ packet_one() {  # pr sha
 material() {  # pr or "", issue or "", log, range -> what somebody who has to describe a change is given
 	local pr="$1" issue="$2" log="$3"
 	# The first such line only: after it, the log is what the project's own tests print.
-	printf '\n## What the script ran\n'; grep -sm1 '^=== ' "$log" | sed 's/^=== [^:]*: //; s/$/ — passed, on the result of the merge/' | grep . || echo "Unknown: nothing shows that the gate tested this commit as it was merged."
+	printf '\n## What the script ran\n'; grep -sm1 -F "=== $TREES-gate-$pr: " "$log" | sed 's/^=== [^:]*: //; s/$/ — passed, on the result of the merge/' | grep . || echo "Unknown: nothing shows that the gate tested this commit as it was merged."
 	printf '\n## What the external reviewer wrote\n'
 	if [ -s "${log%.log}.review.md" ]; then cut_at 20000 < "${log%.log}.review.md"; else echo "Nothing to show: it did not read this change, or it had approved this commit in an earlier round."; fi
 	printf '\n## The pull request\n'; [ -z "$pr" ] || gh pr view "$pr" --json title,body --jq '.title + "\n\n" + (.body // "")' | cut_at 8000

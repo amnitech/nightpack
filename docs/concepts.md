@@ -69,8 +69,12 @@ gets a lane, from its diff, by rules:
 | Lane | What | Checks | Who merges |
 |---|---|---|---|
 | Light | small, and only in folders you named as harmless | your tests | the script |
-| Ordinary | the rest | your tests, then the external reviewer | the script |
+| Ordinary | the rest | your tests and the external reviewer | the script |
 | Risk | auth, money, secrets, migrations, a deletion, a large diff, the gate itself | the same, or heavier tests | **you** |
+
+Both must say yes to the same commit before it merges. The gate starts with the one that refuses more changes for each minute
+it takes, as its own last 50 judgements show: a refusal then comes early, and the slower check is not spent on a change that
+has to be corrected anyway. `gate_runner.sh --times` says which one goes first, and why.
 
 Two things are deliberate. No folder is light until you say so. And "the script merges" only
 applies once you have turned automatic merging on: until then, every lane ends with you.

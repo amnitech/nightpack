@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # gate-runner.sh — does a pull request get the verdict it deserves, and only that one?
 # Hermetic: a scratch repo, a fake `gh` with real state, stub reviewer and stub fixer. Needs jq.
-# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times | race | night | morning | alone | queue]   (default: all, in parallel)
+# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times | race | night | morning | alone | queue | order]   (default: all, in parallel)
 set -uo pipefail
-GROUPS_="verdicts limits waits config packet hidden wake times race night morning alone queue"
+GROUPS_="verdicts limits waits config packet hidden wake times race night morning alone queue order"
 if [ $# = 0 ]; then
 	out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT; rc=0
 	for g in $GROUPS_; do bash "$0" "$g" > "$out/$g" 2>&1 & eval "pid_$g=$!"; done
@@ -83,7 +83,7 @@ pr 2 docs/b.md text; run
 ok "docs only: no second model, still tested"         "$(got 2) $(lines "$tmp/reviews")" "MERGED gate:green 0"
 pr 3 src/x.txt BUG; echo true > "$tmp/fixer"; run
 ok "failing tests: red, a fixer is sent, it pushes nothing: a person" "$(got 3) $(lines "$tmp/fixes")" "OPEN gate:changes-required,human-required 1"
-ok "no reviewer was paid for a red test"              "$(lines "$tmp/reviews")" 0
+ok "nothing known yet: the reviewer read it first"    "$(lines "$tmp/reviews")" 1
 run; ok "and nobody touches it again"                 "$(got 3) $(lines "$tmp/fixes")" "OPEN gate:changes-required,human-required 0"
 close 3
 
@@ -303,7 +303,7 @@ field() { awk -F'\t' -v p="$1" -v s="$2" -v f="$3" '$2 == p && $7 == s {print $f
 ok "times: nothing yet"                               "$(bash .team/gate_runner.sh --times)" "nothing measured yet"
 base="$(git -C "$ORIGIN" rev-parse trunk)"; long="$(date -u -d '-100 minutes' +%FT%TZ)"; short="$(date -u -d '-10 minutes' +%FT%TZ)"
 pr 70 src/t1.txt x ".statusCheckRollup = [{context: \"ci\", state: \"PENDING\"}] | .events = [[\"gate:requested\", \"$long\"], [\"gate:running\", \"$long\"], [\"Gate:requested\", \"$short\"], [\"other\", \"$long\"]]"; run
-ok "times: every stage once, with how it ended"       "$(stages 70)" "wait:0 merge:0 tests:0 review:0 round:green"
+ok "times: every stage once, with how it ended"       "$(stages 70)" "wait:0 merge:0 review:0 tests:0 round:green"
 w="$(field 70 wait 8)"; ok "times: waiting counts from the last request" "$([ "$w" -ge 599 ] && [ "$w" -lt 700 ]; echo $?)" 0
 ok "times: which base, and which exact files were tested" "$(field 70 tests 5) $(field 70 tests 6)" "$base $(git -C "$ORIGIN" rev-parse "$(git -C "$ORIGIN" merge-tree --write-tree trunk b70)")"
 git fetch -q; git merge -q --ff-only origin/trunk; git commit -q --allow-empty -m elsewhere; git push -q origin trunk; edit 70 '.statusCheckRollup = [] | .no_events = true'; run
@@ -323,6 +323,53 @@ printf '1\t80\t1\ts\tA\tt\ttests\t10\t124\n1\t80\t1\ts\t-\t-\tround\t10\tunavail
 ok "times: a retry after a timeout is not the base's fault" "$(bash .team/gate_runner.sh --times | grep -c 'moved: 0%')" 1
 close 72; config; rm .team/journal/stages.tsv; mkdir .team/journal/stages.tsv; pr 73 src/t4.txt x; run
 ok "times: a clock that cannot write changes no verdict" "$(got 73)" "MERGED gate:green"
+}
+past() {  # commits, refused by the tests, their seconds, refused by the reviewer, its seconds [, lane [, how a round refused by the tests ended]]
+	awk -v n="$1" -v tr="$2" -v ts="$3" -v rr="$4" -v rs="$5" -v lane="${6:-1}" -v end="${7:-red}" 'BEGIN {OFS = "\t"
+		for (i = 1; i <= n; i++) {t = i <= tr; r = i > n - rr
+			print 1, 900 + 100 * lane + i, 1, "h" lane i, "A", "t", "tests", ts, t + 0, lane
+			if (!t) print 1, 900 + 100 * lane + i, 1, "h" lane i, "A", "t", "review", rs, r + 0, lane
+			print 1, 900 + 100 * lane + i, 1, "h" lane i, "-", "-", "round", 9, t ? end : r ? "red" : "green", lane}}'
+}
+order() {
+T0='order:'; H=.team/journal/stages.tsv; mkdir -p .team/journal; echo true > "$tmp/fixer"
+stages() { awk -F'\t' -v p="$1" '$2 == p {print $7 ":" $9}' $H | paste -sd' ' -; }
+first() { bash .team/gate_runner.sh --times | sed -n 's/^goes first: the \([a-z]*\) .*/\1/p'; }
+pr 201 src/o1.txt SMELL; run
+ok "$T0 refused by the reviewer: no test was run"      "$(stages 201) $(said 201 'The checks did not run yet')" "merge:0 review:1 round:red 1"
+close 201
+pr 202 src/o2.txt BUG; run
+ok "$T0 a yes of the reviewer does not merge a red test" "$(got 202) $(stages 202)" "OPEN gate:changes-required,human-required merge:0 review:0 tests:1 base-tests:0 round:red"
+close 202
+
+config 'AUTOTEAM_VALIDATE_CMD="sleep 9"' 'AUTOTEAM_GATE_TIMEOUT=1'; pr 203 src/o3.txt x; run
+ok "$T0 approved, but the tests did not finish: not merged" "$(got 203) $(lines "$tmp/reviews")" "OPEN gate:unavailable 1"
+config; pr 204 src/o4.txt x; echo "204 $(( $(date +%s) - 50 ))" > .team/journal/queue; edit 203 '.labels = ["gate:requested"]'; drain
+ok "$T0 a yes that was never tested does not pass before the others" "$(git -C "$ORIGIN" log --reverse --format=%s trunk | sed -nE 's/^change (20[34]) .*/\1/p' | paste -sd' ' -)" "204 203"
+ok "$T0 and the yes is not paid for twice"             "$(stages 203 | grep -o review | wc -l | tr -d ' ') $(got 203)" "1 MERGED gate:green"
+
+config "AUTOTEAM_VALIDATE_CMD='[ ! -e $tmp/broken ]'"; pr 207 src/o7.txt x '.statusCheckRollup = [{context: "ci", state: "PENDING"}]'; run; sha="$(git -C "$ORIGIN" rev-parse b207)"; was="$(got 207) $(ls .team/journal/tested/$sha)"
+echo other > .team/journal/approvals/$sha.read; touch "$tmp/broken"; edit 207 '.labels = ["gate:requested"] | .statusCheckRollup = []'; run
+ok "$T0 asked something else, then red: the old test result is gone" "$was / $(lines "$tmp/reviews") $(ls .team/journal/tested/$sha 2>/dev/null | wc -l | tr -d ' ') $(bash .team/merge_pr.sh 207 $sha 2>&1 | grep -c '^MERGED')" "OPEN gate:green .team/journal/tested/$sha / 1 0 0"
+close 207; rm "$tmp/broken"; config AUTOTEAM_FIX_ROUNDS=0; pr 208 src/o8.txt SMELL; run
+ok "$T0 its next refusal goes to a person: tested first" "$(got 208) $(stages 208)" "OPEN gate:changes-required,human-required merge:0 tests:0 review:1 round:red"
+close 208; config
+past 19 9 60 0 60 > $H;                              ok "$T0 too little is known: the review" "$(first)" review
+past 40 10 60 2 60 > $H;                             ok "$T0 the tests refuse more: the tests" "$(first)" tests
+past 40 10 600 2 60 > $H;                            ok "$T0 they refuse more, but take ten times longer: the review" "$(first)" review
+{ past 40 2 60 10 60; past 40 30 60 0 60 0; } > $H; ok "$T0 light changes do not count"  "$(first)" review
+{ past 40 2 60 10 60; past 40 30 60 0 60 2 base-red; } > $H; ok "$T0 a broken base does not count" "$(first)" review
+{ past 40 2 60 10 60; past 40 30 60 0 60 2 | cut -f1-9; } > $H; ok "$T0 nor what was measured before lanes were noted" "$(first)" review
+{ past 40 2 60 10 60; past 40 30 60 0 60 2 unavailable; } > $H; ok "$T0 tests with no verdict do not count" "$(first)" review
+{ past 60 2 60 30 60; past 60 20 30 0 60 2; } > $H; ok "$T0 what it was long ago does not count" "$(first)" tests
+{ past 40 2 60 10 60; for _ in 1 2 3 4 5 6 7 8 9; do past 2 2 60 0 60 2; done; } > $H; ok "$T0 one commit judged nine times counts once" "$(first)" review
+
+past 40 10 60 2 60 > $H; pr 205 src/o5.txt BUG; run
+ok "$T0 no reviewer is paid for a red test"            "$(stages 205) $(lines "$tmp/reviews")" "merge:0 tests:1 base-tests:0 round:red 0"
+close 205
+past 40 2 60 10 60 > $H; pr 206 .team/note.md x; run
+ok "$T0 a change to the gate is tested before a person gets it" "$(got 206) $(stages 206)" "OPEN human-required merge:0 tests:0 review:5 round:gate-edit"
+close 206
 }
 race() {
 T0='race:'
@@ -654,5 +701,5 @@ config 'AUTOTEAM_VALIDATE_CMD="bash scripts/check.sh # new rule"'; pr 163 src/y3
 ok "each uses the rules on the base when its turn comes" "$(got 162) $(grep -c 'new rule' .team/journal/gates/163-1.log)" "MERGED gate:green 1"
 ok "nothing left behind"                                "$(git worktree list | wc -l | tr -d ' ') $(ls "$tmp" | grep -c '^tmp\.')" "1 0"
 }
-case "$1" in verdicts|limits|waits|packet|hidden|wake|times|race|night|morning|alone|queue) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
+case "$1" in verdicts|limits|waits|packet|hidden|wake|times|race|night|morning|alone|queue|order) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
 exit "$failed"
