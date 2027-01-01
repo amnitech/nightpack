@@ -120,9 +120,10 @@ def knowledge(journal):
         if not (journal / "knowledge" / "changes.json").exists():
             return None
         mine = json.loads(tail(journal / "knowledge" / "morning.json", 1 << 20) or '{"open": 0, "corrected": 0, "list": []}')
-        return dict(open=int(mine["open"]), corrected=int(mine["corrected"]), list=[{k: str(one[k]) for k in ("id", "page", "sentence", "now")} for one in mine["list"]])
+        return dict(open=int(mine["open"]), corrected=int(mine["corrected"]), hand=int(mine.get("hand", 0)),
+                    list=[{k: str(one.get(k, "")) for k in ("id", "page", "sentence", "now", "where")} for one in mine["list"]])
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return dict(open=0, corrected=0, list=[], unread=True)
+        return dict(open=0, corrected=0, hand=0, list=[], unread=True)
 
 
 def fault(journal):

@@ -170,10 +170,10 @@ function knowledge(k){
   else{
     const ul=node('ul',''), more=node('details','');
     for(const one of k.list){
-      const li=node('li',''); li.append(node('b',one.page),rich('p','It says: '+one.sentence),rich('p','Now: '+one.now),node('small',one.id)); ul.append(li);
+      const li=node('li',''); li.append(node('b',one.page),rich('p','It says: '+one.sentence),rich('p','Now: '+one.now),node('small',one.id+(one.where?': '+one.where:''))); ul.append(li);
     }
     more.append(node('summary','Show '+(k.open>k.list.length?'the last '+k.list.length:k.open===1?'it':'them')),ul,node('p','Not worth correcting, or not wrong: python3 .team/knowledge.py dismiss and its number.'));
-    box.append(node('h2',count(k.open,'sentence','sentences')+' in knowledge/ no longer true'),node('p','Nothing waits for this. The code has changed, and the page has not.'+(k.corrected?' '+count(k.corrected,'other was','others were')+' corrected since the first day.':'')),more);
+    box.append(node('h2',count(k.open,'sentence','sentences')+' in knowledge/ no longer true'),node('p','The code has changed, and the page has not. Each is checked a second time, then one pull request a day corrects them.'+(k.hand?' '+count(k.hand,'has','have')+' to be corrected by hand.':'')+(k.corrected?' '+count(k.corrected,'other was','others were')+' corrected since the first day.':'')),more);
   }
   $('#knowledge').append(box);
 }

@@ -101,7 +101,7 @@ if cmd == ["pr", "list"]:
     # "stale": for so many lists still, what is merged is listed as open.
     stale = state.get("stale", 0); held = "OPEN" if stale > 0 else "MERGED"
     if stale > 0: state["stale"] = stale - 1; save()
-    answer(newest([view(n) for n, p in state["prs"].items() if opt("--state", "open").upper() in (p["state"] if p["state"] != "MERGED" else held, "ALL") and (label is None or label in p["labels"] and not p.get("unindexed") or label in p.get("late", []))]))
+    answer(newest([view(n) for n, p in state["prs"].items() if opt("--head", p["headRefName"]) == p["headRefName"] and opt("--state", "open").upper() in (p["state"] if p["state"] != "MERGED" else held, "ALL") and (label is None or label in p["labels"] and not p.get("unindexed") or label in p.get("late", []))]))
 elif cmd == ["pr", "view"]:
     answer(view(args[2]))
 elif cmd == ["pr", "edit"]:
@@ -129,6 +129,14 @@ elif cmd == ["issue", "list"]:
     answer(newest([{"number": int(n), "url": "https://example.org/issues/" + n, "comments": said(i), "title": i.get("title", ""), "body": i.get("body", ""), "labels": [{"name": l} for l in i.get("labels", [])], "stateReason": i.get("stateReason", "")} for n, i in state.get("issues", {}).items() if (opt("--label") is None or opt("--label") in i.get("labels", [])) and (opt("--state") == "all" or i.get("state") != "CLOSED")]))
 elif cmd in (["issue", "close"], ["issue", "reopen"]):
     state["issues"][args[2]]["state"] = "CLOSED" if args[1] == "close" else "OPEN"; save()
+elif cmd == ["issue", "comment"]:
+    state["issues"][args[2]].setdefault("comments", []).append(sys.stdin.read()); save()
+elif cmd == ["pr", "create"]:
+    if state.get("no_prs"): sys.exit(1)
+    n = str(state.get("next_pr", 700)); state["next_pr"] = int(n) + 1
+    git("symbolic-ref", "refs/pull/%s/head" % n, "refs/heads/" + opt("--head"))
+    state["prs"][n] = {"state": "OPEN", "title": opt("--title"), "body": sys.stdin.read(), "baseRefName": opt("--base"), "headRefName": opt("--head"), "labels": [], "statusCheckRollup": []}
+    save(); print("https://github.com/o/r/pull/" + n)
 elif cmd == ["issue", "edit"]:
     state["issues"][args[2]].setdefault("labels", []).append(opt("--add-label")); save()
 elif cmd == ["issue", "create"]:
