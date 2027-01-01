@@ -68,7 +68,7 @@ fi
 WAKE="${GATE_WAKE:-}"; unset GATE_FROM_BASE GATE_WAKE CAR BEHIND   # what the project's tests run must not see them
 
 case "${1:-}" in
-	""|--step) ensure_labels; morning_start || { say "cannot start the morning page, nothing done"; exit 1; }; ( gate_pass ); ( fix_pass ); ( packet_pass ); ( waiting_pass ); ( morning_pass ); [ -e "${WAKE:-/nonexistent}/did" ] || ( knowledge_pass ) ;;   # subshells: leaving one always frees its lock
+	""|--step) ensure_labels; morning_start || { say "cannot start the morning page, nothing done"; exit 1; }; ( gate_pass ); ( fix_pass ); ( packet_pass ); ( waiting_pass ); ( morning_pass ); [ -e "${WAKE:-/nonexistent}/did" ] || { ( knowledge_pass ); ( correct_pass ); }; true ;;   # subshells: leaving one always frees its lock
 	--once) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "usage: gate_runner.sh --once <pr>" >&2; exit 2; }
 	        ensure_labels; morning_start || { say "cannot start the morning page, nothing done"; exit 1; }
 	        exec 8>"$TEAM/.gate.lock"; flock -n 8 || { say "a gate is already running, try again later"; exit 1; }
@@ -609,6 +609,7 @@ judge() {  # pr sha review-file -> sets result and note, LANE and LANE_WHY
 	# The lane is that of the result, not of the branch: git can carry an edit into a file the base has renamed.
 	out="$("$HERE/lane.sh" "$base_sha" "$merged" 2>>"$LOG")"; rc=$?
 	LANE="$(sed -n 's/^LANE=//p' <<< "$out")"; LANE_WHY="$(sed -n 's/^WHY=//p' <<< "$out" | paste -sd';' -)"
+	[ "$LANE" != 0 ] || [ ! -e "$J/knowledge/pr-$pr" ] || LANE=1   # written by a machine: read, even where such pages are light
 	[ "$rc" = 0 ] || { note="$LANE_WHY"; return; }
 	! grep -qx ALONE=1 <<< "$out" || own="$("$HERE/lane.sh" --gate-files "$base_sha" "$merged" 2>>"$LOG")" || { note="lane.sh failed"; return; }
 	gate_files="$("$HERE/lane.sh" --gate-files "$base_sha" "$merged" 2>>"$LOG")" || { note="lane.sh failed"; return; }
@@ -749,6 +750,7 @@ asked() {  # pr: the issues it says it closes, as their authors wrote them. Noth
 		elif grep -qi "could not resolve to an issue" "$J/gates/$1.asked.err"; then printf '# Issue %s: there is no such issue\n\n' "$i"   # a typo must not block for ever
 		else return 1; fi
 	done
+	[ ! -e "$J/knowledge/pr-$1" ] || ( export AUTOTEAM_REPO AUTOTEAM_BASE_BRANCH; exec python3 "$HERE/knowledge.py" proof "$1" )   # a correction of knowledge/: the code that proves it
 }
 
 kb_check() {  # worktree, base
@@ -1052,17 +1054,35 @@ morning_pass() {
 	done
 }
 # ── What the code has made false in knowledge/ ──────────────────────────────────────────────────
-knowledge_pass() {  # one question to the reviewer: about what was merged, or about one page. Only when nothing else moved
+knowledge_pass() {  # one question to the reviewer: about what was merged, what is to be corrected, or one page. Only when nothing else moved
 	[ ! -e "$TEAM/PAUSE" ] && git cat-file -e "origin/$B:scripts/knowledge/kb.py" 2>/dev/null || return 0
 	exec 6>"$TEAM/.knowledge.lock"; flock -n 6 || return 0
 	! reviewer_sleeps || return 0
 	export AUTOTEAM_REPO AUTOTEAM_BASE_BRANCH AUTOTEAM_VALIDATOR_CMD AUTOTEAM_REVIEW_TIMEOUT AUTOTEAM_COOLDOWN_SECONDS
 	local what rc out
-	for what in changes pages; do
+	for what in changes confirm pages; do
 		out="$(python3 "$HERE/knowledge.py" "$what" 2>&1 6>&-)"; rc=$?
 		[ -z "$out" ] || say "$out"
 		[ "$rc" = 3 ] || return   # one question at each wake: nothing waits for the next one
 	done
+}
+correct_pass() {  # each sentence goes to a second reader, which did not find it. What it writes goes back to the reviewer. Then one pull request a day
+	[ ! -e "$TEAM/PAUSE" ] && [ -s "$J/knowledge/found.json" ] && git cat-file -e "origin/$B:scripts/knowledge/kb.py" 2>/dev/null || return 0
+	exec 6>"$TEAM/.knowledge.lock"; flock -n 6 || return 0
+	export AUTOTEAM_REPO AUTOTEAM_BASE_BRANCH AUTOTEAM_HUMAN_LABEL AUTOTEAM_SENSITIVE_PATHS
+	local ask="$J/knowledge/second" tree="$TREES-knowledge" rc
+	knows() { local out rc; out="$(python3 "$HERE/knowledge.py" "$@" 2>&1 6>&- 7>&-)"; rc=$?; [ -z "$out" ] || say "$out"; return "$rc"; }
+	knows settle || return
+	drop_tree "$tree"; knows correct "$tree"; rc=$?
+	[ "$rc" != 0 ] || { did; return; }
+	[ "$rc" = 3 ] && knows second "$ask.prompt" || return
+	exec 7>"$TEAM/.fix.lock"; flock -n 7 || return 0   # one agent at a time
+	[ "$(cat "$TEAM/.cooldown" 2>/dev/null || echo 0)" -le "$(date +%s)" ] 2>/dev/null || return 0
+	new_tree "$tree" "origin/$B" >/dev/null || { say "knowledge: no worktree for the second reader"; return; }
+	reader "$tree" "$ask" 6>&-; rc=$?; drop_tree "$tree"; exec 7>&-
+	[ "$rc" != 75 ] || return
+	[ "$rc" = 0 ] || : > "$ask"
+	knows answers "$ask"
 }
 change_one() {  # commit, file without its extension
 	local c="$1" f="$2" tree="$TREES-change" pr issue="" page rc missing="" head log=/dev/null

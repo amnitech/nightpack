@@ -180,8 +180,15 @@ about, and that changes everything:
 - **after the merge**, the external reviewer is shown those paragraphs and what was merged, and names the sentences that are false now;
 - **over time**, each page is read against the code about once a month, a few a day.
 
-What these last two find is a list on the morning page, with what is true now. It refuses no change and edits no page. A finding
-counts only if a script finds the sentence in the page and its proof in the code. It leaves the list when the page is corrected,
+What these last two find refuses no change. It counts only if a script finds the sentence in the page and its proof in the code.
+Then another agent, which did not find it, checks it in the code:
+- **it is a fact, and false:** it writes what stands there now, with the lines that prove it, and the external reviewer
+  checks that text in the code. Refused twice, it is left to you. Once a day a script puts these in
+  their pages and opens one pull request. The gate judges it like any other, and its reviewer is shown the code;
+- **it is a rule or a promise, and the code does otherwise:** nothing is changed. You are asked in an issue, for the code may be what is wrong;
+- **it is not false:** it leaves the list.
+
+Close the pull request without merging, and none of it is proposed again. The morning page shows the list and what happens to each. It leaves the list when the page is corrected,
 when the code is as it says again, or when you say `python3 .team/knowledge.py dismiss <id>`. Age proves nothing: `kb.py drift` lists the pages older than their code, and in a busy repo that is nearly all of them.
 
 What does not belong there: anything the code or the git history already says. A bundle that repeats the

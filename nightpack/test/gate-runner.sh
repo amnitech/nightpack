@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # gate-runner.sh — does a pull request get the verdict it deserves, and only that one?
 # Hermetic: a scratch repo, a fake `gh` with real state, stub reviewer and stub fixer. Needs jq.
-# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times | race | night | morning | alone | queue | order | land | train | solo | broken | lore]   (default: all, in parallel)
+# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times | race | night | morning | alone | queue | order | land | train | solo | broken | lore | mend]   (default: all, in parallel)
 set -uo pipefail
-GROUPS_="verdicts limits waits config packet hidden wake times race night morning alone queue order land train solo broken lore"
+GROUPS_="verdicts limits waits config packet hidden wake times race night morning alone queue order land train solo broken lore mend"
 if [ $# = 0 ]; then
 	out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT; rc=0
 	for g in $GROUPS_; do bash "$0" "$g" > "$out/$g" 2>&1 & eval "pid_$g=$!"; done
@@ -656,7 +656,7 @@ cut -d' ' -f1 $J/night-red > "$tmp/n"; cat "$tmp/n" > $J/night-red; run
 ok "$T0 opened, but its number was lost: found again, not opened twice" "$(cut -d' ' -f2 $J/night-red) $(jq -r .next "$GH_STATE")" "902 903"
 git pull -q --ff-only origin trunk; config; run; ok "$T0 turned off: the hold goes with it" "$(held)" free
 }
-lore() {
+lore_kit() {
 T0='knowledge:'; K=.team/journal/knowledge
 cat > "$tmp/bin/teller" <<'S'
 #!/usr/bin/env bash
@@ -670,6 +670,9 @@ lands() {  # file, text, message: on the base, by anybody
 	git fetch -q; git checkout -q -B l origin/trunk; mkdir -p "$(dirname "$1")"; printf '%s\n' "$2" > "$1"; git add -f "$1"; git commit -qm "$3"; git push -q origin l:trunk; git checkout -q trunk; git merge -q --ff-only l; }
 page() { lands "knowledge/$1.md" "$(printf -- '---\ntype: Reference\ntitle: %s\ndescription: d\n---\n\n%s' "$1" "$2")" "page $1"; }
 know() { : > "$tmp/all"; for _ in 1 2 3; do bash .team/gate_runner.sh > "$tmp/out" 2>&1; cat "$tmp/out" >> "$tmp/all"; grep -q 'read' "$tmp/out" || break; done; cp "$tmp/all" "$tmp/out"; }
+}
+lore() {
+lore_kit
 config "AUTOTEAM_VALIDATOR_CMD=\"$tmp/bin/teller\""
 lands src/pay.py 'LIMIT_DAYS = 30' pay; know; ok "$T0 a repo without it asks nothing" "$(told) $(ls -d $K 2>/dev/null)" "0 "
 page days 'You can refund for 30 days (`LIMIT_DAYS`).
@@ -731,6 +734,113 @@ DONE' "one that holds does" ", open 1"
 touch .team/PAUSE; lands src/pay.py 'LIMIT_DAYS = 73' paused; know; ok "$T0 paused: nothing is asked" "$(told)" 0; rm .team/PAUSE
 git fetch -q; git checkout -q -B l origin/trunk~1; git commit -q --allow-empty -m rewritten; git push -q -f origin l:trunk; git checkout -q trunk; know; ok "$T0 a history that was rewritten: from here on" "$(jq -r .seen $K/changes.json)" "$(git -C "$ORIGIN" rev-parse trunk)"
 ok "$T0 no file of ours is left behind"               "$(git status --porcelain | grep -c knowledge)" 0
+}
+mend() {  # a false sentence is checked again, then corrected
+lore_kit; T0='corrections:'
+state() { jq "$1" "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; }
+fate() { jq -r --arg p "knowledge/$1.md" '[.[] | select(.page == $p) | .state + (if .fate then " " + .fate else "" end) + (if .pr then " #\(.pr)" else "" end) + (if .issue then " #\(.issue)" else "" end)] | join(", ")' $K/found.json; }
+tomorrow() { jq 'del(.day)' $K/corrections.json > "$tmp/s" && cp "$tmp/s" $K/corrections.json; }
+body() { git fetch -q; git show "origin/trunk:knowledge/$1.md" | sed -n '/^---$/,/^---$/!p' | grep . | paste -sd'|' -; }
+id() { printf 'knowledge/%s.md\n%s' "$1" "$2" | sha256sum | cut -c1-8; }
+second() { { printf "%s\n" "$@"; echo DONE; } > "$tmp/page"; }   # what the second reader says
+false_() { { printf "%s\n" "$@"; echo DONE; } > "$tmp/say-page"; }
+step() { rm -f "$tmp/pages" "$tmp/reviews"; bash .team/gate_runner.sh --step > "$tmp/out" 2>&1; }
+steps() { for _ in $(seq "$1"); do step; done; }
+says() { printf '{"page": "knowledge/%s.md", "sentence": "%s", "file": "src/pay.py", "line": "%s", "now": "%s"}' "$1" "$2" "$3" "$4"; }
+# One reviewer for both: it finds what is false, and it judges the pull requests.
+cat > "$tmp/bin/both" <<'S'
+#!/usr/bin/env bash
+case "$1" in *"corrections of its written knowledge"*) cat > "$T/told-new"; echo x >> "$T/confirms"; [ -e "$T/no" ] && jq -c --rawfile w "$T/no" '{id, answer: "no", why: $w}' "$T/told-new" || jq -c '{id, answer: "yes"}' "$T/told-new"; echo DONE ;; *"Changes have just been merged"*|*"one page of its written knowledge"*) exec "$T/bin/teller" "$@" ;; *) printf '%s' "$1" > "$T/judged"; exec "$T/bin/reviewer" "$@" ;; esac
+S
+chmod +x "$tmp/bin/both"; both="AUTOTEAM_VALIDATOR_CMD=\"$tmp/bin/both\""; config "$both" 'AUTOTEAM_MERGE_PATHS="app.txt"'
+for f in kb.py kb_gate.sh; do lands scripts/knowledge/$f "$(cat "$KIT/core/knowledge/scripts/$f")" "$f"; done
+git fetch -q; git checkout -q -B i origin/trunk; mkdir -p knowledge; echo "# Index" > knowledge/index.md; git add -f knowledge; git commit -qm bundle; git push -q origin i:trunk; git checkout -q trunk; git merge -q --ff-only i
+new() { lands "knowledge/$1.md" "$(printf -- '---\ntype: Reference\ntitle: %s\ndescription: d\ncode_paths:\n- src/pay.py\ntimestamp: "2026-01-01T00:00:00+00:00"\n---\n\n# %s\n\n%s' "$1" "$1" "$2")" "page $1"; git checkout -q -B i origin/trunk; python3 -B scripts/knowledge/kb.py reindex > /dev/null; git add -f knowledge; git commit -qm index; git push -q origin i:trunk; git checkout -q trunk; git merge -q --ff-only i; }
+lands src/pay.py "$(printf 'LIMIT_DAYS = 60\nASK_FIRST = False\nhidden_name = 3')" pay
+old='You can refund for 30 days (`LIMIT_DAYS`).'
+new days "$old
+Then it is over.
+
+Nothing else."
+false_ "$(says days "$old" 'LIMIT_DAYS = 60' '60 days.')"; echo half > "$tmp/page"; step
+ok "$T0 found, and nothing is changed yet"            "$(fate days) $(body days | grep -c '30 days')" "open 1"
+i="$(id days "$old")"
+ok "$T0 the second reader gets the sentence, what is around it, and the code" "$(grep -c "\"$i\".*Then it is over.*LIMIT_DAYS = 60\|\"$i\".*LIMIT_DAYS = 60.*Then it is over" "$tmp/asked") $(lines "$tmp/pages")" "1 1"
+ok "$T0 no whole answer: nothing is decided"          "$(fate days)" "open"
+fix="{\"id\": \"$i\", \"answer\": \"correct\", \"new\": \"You can refund for 60 days (\`LIMIT_DAYS\`).\", \"proof\": [{\"file\": \"src/pay.py\", \"line\": \"LIMIT_DAYS = 60\"}]}"
+second "$fix"; step; ok "$T0 it agrees, and writes the sentence" "$(fate days)" "open fact"
+echo 'It is 60 only on Mondays.' > "$tmp/no"; step; ok "$T0 the reviewer finds it false: back, with the reason" "$(grep -c 'only on Mondays. -- your text was' "$tmp/asked") $(fate days)" "1 open fact"
+step; ok "$T0 twice: a person"                        "$(fate days)" "open hand"; rm "$tmp/no"
+jq 'map(del(.fate, .new, .proof, .refused))' $K/found.json > "$tmp/s"; cp "$tmp/s" $K/found.json; step; ok "$T0 it is shown the page around it" "$(rm -f "$tmp/told-new"; state '.no_prs = true'; step; grep -c 'Then it is over' "$tmp/told-new")" 1
+ok "$T0 GitHub refuses: later" "$(fate days)" "open fact"; state '.no_prs = false'
+step; ok "$T0 one pull request, for the gate"         "$(fate days) $(got 700)" "open fact #700 OPEN gate:requested"
+ok "$T0 that changes this sentence and nothing else"  "$(git fetch -q; git diff origin/trunk "origin/$(jq -r '.prs["700"].headRefName' "$GH_STATE")" -- knowledge/days.md | grep -c '^[-+][^-+]')" 2
+ok "$T0 and shows both, and the code"                 "$(jq -r '.prs["700"].body' "$GH_STATE" | grep -c '^\*\*Before:\*\* You can refund for 30\|^\*\*After:\*\* You can refund for 60\|^`src/pay.py:1`\|^    LIMIT_DAYS = 60')" 4
+ok "$T0 its worktree is gone"                         "$(git worktree list | wc -l | tr -d ' ')" 1
+step; ok "$T0 it merges like any other, although the tests watch only app.txt" "$(got 700)" "MERGED gate:green"
+ok "$T0 and its reviewer was shown the code"          "$(grep -c '^    LIMIT_DAYS = 60' "$tmp/judged")" 1
+steps 2; ok "$T0 then it is off the list"             "$(fate days) $(body days) $(jq -c .prs $K/corrections.json)" "corrected fact #700 # days|You can refund for 60 days (\`LIMIT_DAYS\`).|Then it is over.|Nothing else. {}"
+
+# What the second reader may not put there.
+new two 'It asks first (`ASK_FIRST`).'; s='It asks first (`ASK_FIRST`).'; i="$(id two "$s")"; false_ "$(says two "$s" 'ASK_FIRST = False' 'It does not.')"
+again() { jq 'map(if .page == "knowledge/two.md" then del(.fate, .new, .proof, .closed) | .state = "open" else . end)' $K/found.json > "$tmp/s" && cp "$tmp/s" $K/found.json; second "$1"; step; }
+steps 3; say_() { printf '{"id": "%s", "answer": "correct", "new": "%s", "proof": [{"file": "src/pay.py", "line": "%s"}]}' "$i" "$1" "${2:-ASK_FIRST = False}"; }
+again "$(say_ 'It follows `no_such_name`.')";          ok "$T0 a name that is nowhere: a person"        "$(fate two)" "open hand"
+again "$(say_ 'It does not ask.' 'ASK_FIRST = Fals')"; ok "$T0 a proof that is not there"               "$(fate two)" "open hand"
+new six 'They call `old_way` for six. It takes six days. All this is for six.
+
+- and a list'; sx='It takes six days.'; w='They call `old_way` for six. It takes six days. All this is for six.'
+jq --arg i "$(id six "$sx")" '. + [{id: $i, page: "knowledge/six.md", sentence: "It takes six days.", now: "60.", file: "src/pay.py", line: "LIMIT_DAYS = 60", state: "open", time: 1}]' $K/found.json > "$tmp/s"; cp "$tmp/s" $K/found.json
+wide() { jq --arg p knowledge/six.md 'map(if .page == $p then del(.fate, .new, .old) else . end)' $K/found.json > "$tmp/s"; cp "$tmp/s" $K/found.json; second "{\"id\": \"$(id six "$sx")\", \"answer\": \"correct\", \"old\": \"$1\", \"new\": \"It takes 60 days.\", \"proof\": [{\"file\": \"src/pay.py\", \"line\": \"LIMIT_DAYS = 60\"}]}"; step; }
+wide "$w - and a list"; ok "$T0 a piece that runs into the list: a person" "$(fate six)" "open hand"
+wide 'They call `old_way` for six.'; ok "$T0 a piece without the sentence"  "$(fate six)" "open hand"
+wide "$w"; ok "$T0 the whole paragraph, if it goes with the sentence" "$(fate six)" "open fact"
+again "$(say_ '# It does not ask.')";                  ok "$T0 a sentence that would become a heading"  "$(fate two)" "open hand"
+again "$(say_ 'See [this](https://evil.example).')";   ok "$T0 a link that was not there"               "$(fate two)" "open hand"
+again '{"id": "'$i'", "answer": "correct", "new": "It does not ask."}'; ok "$T0 no proof at all"        "$(fate two)" "open hand"
+again '{"id": "'$i'", "answer": "keep"}';              ok "$T0 it says that the page is right: closed"  "$(fate two)" "kept"
+ask='{"id": "'$i'", "answer": "ask", "question": "Must it ask first, @somebody?"}'
+again "$ask"; step
+ok "$T0 a rule: you are asked, in an issue"           "$(fate two) $(jq -r '.issues["900"] | .labels[0] + " " + (.comments[0] | startswith("**The question.** Must it ask first") | tostring) + " " + (.comments[0] | contains("@somebody") | tostring)' "$GH_STATE")" "open ask #900 human-required true false"
+step; ok "$T0 once, and the page waits"               "$(jq '.issues | length' "$GH_STATE") $(body two | grep -c 'asks first')" "1 1"
+state '.issues["900"] |= (.state = "CLOSED" | .stateReason = "COMPLETED")'; second "$ask"; step
+ok "$T0 you say that the code is right: it is not asked again" "$(fate two) $(grep -c '"owner": "the page' "$tmp/asked")" "open 1"
+second "$(say_ 'It does not ask (`ASK_FIRST`).')"; step; ok "$T0 and the page follows" "$(fate two)" "open fact"
+step; ok "$T0 not twice in one day"                   "$(fate two)" "open fact"
+tomorrow; echo SMELL > "$tmp/nothing"; step; ok "$T0 the next day" "$(fate two) $(got 701)" "open fact #701 OPEN gate:requested"
+git fetch -q; ok "$T0 and the paragraph that went with its sentence, without the list" "$(git show "origin/$(jq -r '.prs["701"].headRefName' "$GH_STATE"):knowledge/six.md" | tail -3 | paste -sd'|' -)" "It takes 60 days.||- and a list"
+close 701; tomorrow; step; ok "$T0 you close it: none of it comes back" "$(fate two)" "dismissed fact"
+
+# Stopped in the middle, and what changes meanwhile.
+n30='Keep it 30 days.'; new keep "We keep 130 days. $n30 Fixes #900."; i="$(id keep "$n30")"
+jq --arg i "$i" '. + [{id: $i, page: "knowledge/keep.md", sentence: "Keep it 30 days.", now: "60.", file: "src/pay.py", line: "LIMIT_DAYS = 60", state: "open", time: 1}]' $K/found.json > "$tmp/s"; cp "$tmp/s" $K/found.json
+second "{\"id\": \"$i\", \"answer\": \"correct\", \"old\": \"We keep 130 days. $n30 Fixes #900.\", \"new\": \"We keep 130 days. Keep it 60 days. Fixes #900.\", \"proof\": [{\"file\": \"src/pay.py\", \"line\": \"LIMIT_DAYS = 60\"}]}"; step
+tomorrow; step; n="$(jq -r '.prs | keys[0]' $K/corrections.json)"
+ok "$T0 a number in a page closes no issue"           "$(jq -r --arg n "$n" '.prs[$n].body' "$GH_STATE" | grep -c 'Fixes #900') $(jq -r --arg n "$n" '.prs[$n].body' "$GH_STATE" | grep -c 'Fixes #')" "0 2"
+jq --arg n "$n" '.pending = .prs[$n] | .prs = {} | del(.day)' $K/corrections.json > "$tmp/s"; cp "$tmp/s" $K/corrections.json; rm "$K/pr-$n"; jq 'map(del(.pr))' $K/found.json > "$tmp/s"; cp "$tmp/s" $K/found.json; edit "$n" '.labels = []'
+has="$(jq '.prs | length' "$GH_STATE")"; python3 - <<'P' > "$tmp/out" 2>&1
+import os, subprocess
+subprocess.run(["bash", "-c", "set -a; source .team/autoteam.config.sh; exec python3 .team/knowledge.py settle"])
+P
+ok "$T0 stopped after opening it: it is found again, not opened twice" "$(fate keep) $(got "$n") $(( $(jq '.prs | length' "$GH_STATE") - has ))" "open fact #$n OPEN gate:requested 0"
+lands src/pay.py "$(printf 'LIMIT_DAYS = 61\nASK_FIRST = False')" moved; python3 .team/knowledge.py proof "$n" > "$tmp/out"
+ok "$T0 the code moves before it is judged: its reviewer is told" "$(grep -c 'NOT MET: the code has changed since' "$tmp/out")" 1
+close "$n"; step
+jq --arg h "$(git rev-parse origin/trunk)" --arg b "$(git rev-parse origin/trunk~1)" 'map(if .page == "knowledge/two.md" then .state = "open" | .fate = "fact" | .agreed = $b | .line = "ASK_FIRST = False" | .proof = [{file: "src/pay.py", line: "ASK_FIRST = False"}] | .new = "It does not ask." | del(.pr, .closed, .owner, .doubt) else . end)' $K/found.json > "$tmp/s"; cp "$tmp/s" $K/found.json
+lands src/pay.py "$(printf 'LIMIT_DAYS = 61\nASK_FIRST = False\nmore = 1')" more; rm -f "$tmp/confirms"; tomorrow; steps 3; ok "$T0 a file that it relied on has changed: the reviewer is asked again" "$(grep -c . "$tmp/confirms")" 1
+new ctx "Before. $n30 After."; c="$(id ctx "$n30")"; jq --arg i "$c" '. + [{id: $i, page: "knowledge/ctx.md", sentence: "Keep it 30 days.", now: "61.", file: "src/pay.py", line: "LIMIT_DAYS = 61", state: "open", time: 1}]' $K/found.json > "$tmp/s"; cp "$tmp/s" $K/found.json
+second "{\"id\": \"$c\", \"answer\": \"correct\", \"new\": \"Keep it 61 days.\", \"proof\": [{\"file\": \"src/pay.py\", \"line\": \"LIMIT_DAYS = 61\"}]}"; step; was="$(fate ctx)"
+new ctx "For the old shop only. $n30 After."; echo half > "$tmp/page"; tomorrow; steps 3; ok "$T0 the page changes around it: read again, not put there" "$was / $(fate ctx)" "open fact / open"
+
+# Sensitive pages wait for a person, and the others do not wait for them.
+a='Pay within 5 days.'; b='Ship within 5 days.'; new billing "$a"; new ship "$b"; lands src/pay.py "$(printf 'LIMIT_DAYS = 60\nPAY = 9')" nine
+false_ "$(says billing "$a" 'PAY = 9' '9.')" "$(says ship "$b" 'PAY = 9' '9.')"; jq '.count = -20' $K/pages.json > "$tmp/s"; cp "$tmp/s" $K/pages.json
+fixes() { printf '{"id": "%s", "answer": "correct", "new": "%s", "proof": [{"file": "src/pay.py", "line": "PAY = 9"}]}\n' "$(id billing "$a")" 'Pay within 9 days.' "$(id ship "$b")" 'Ship within 9 days.'; echo DONE; }; fixes > "$tmp/page"
+tomorrow; steps 7; tomorrow; steps 7
+ok "$T0 a sensitive page waits for a person, the other one is merged" "$(fate billing | sed "s/#.*/#/") / $(fate ship | sed "s/#.*/#/")" "open fact # / corrected fact #"
+ok "$T0 and a person is asked for that one"           "$(got "$(fate billing | sed "s/.*#//")")" "OPEN gate:green,human-required"
+touch .team/PAUSE; new late 'Late is 5.'; step; ok "$T0 paused: nothing" "$(lines "$tmp/pages")" 0; rm .team/PAUSE
+ok "$T0 nothing of ours is left behind"               "$(git status --porcelain | grep -c knowledge) $(git worktree list | wc -l | tr -d ' ')" "0 1"
 }
 morning() {
 T0='morning:'
@@ -925,5 +1035,5 @@ config 'AUTOTEAM_VALIDATE_CMD="bash scripts/check.sh # new rule"'; pr 163 src/y3
 ok "each uses the rules on the base when its turn comes" "$(got 162) $(grep -c 'new rule' .team/journal/gates/163-1.log)" "MERGED gate:green 1"
 ok "nothing left behind"                                "$(git worktree list | wc -l | tr -d ' ') $(ls "$tmp" | grep -c '^tmp\.')" "1 0"
 }
-case "$1" in verdicts|limits|waits|packet|hidden|wake|times|race|night|morning|alone|queue|order|land|train|solo|broken|lore) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
+case "$1" in verdicts|limits|waits|packet|hidden|wake|times|race|night|morning|alone|queue|order|land|train|solo|broken|lore|mend) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
 exit "$failed"

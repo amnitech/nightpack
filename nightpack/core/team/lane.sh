@@ -15,6 +15,7 @@
 #
 # AUTOTEAM_MERGE_PATHS: the parts of the product where the setup saw the checks catch a break. A change to
 # any other file is LANE=2 and never ALONE, and its WHY says what is missing. Empty = the owner did not limit it.
+# The pages of knowledge/ do not count there.
 #
 # Usage: lane.sh <base-ref> <commit>               prints LANE=<n>, then one WHY=<reason> per line
 #        lane.sh --gate-files <base-ref> <commit>  prints the changed files that are part of the gate
@@ -131,6 +132,7 @@ unproven=""
 if [ -n "${AUTOTEAM_MERGE_PATHS:-}" ] && [ "${AUTOTEAM_AUTOMERGE:-0}" != 0 ]; then
 	while IFS= read -r f; do
 		ok=0
+		case "$f" in knowledge/*.md) ok=1 ;; esac   # a page: no test can break on it. The reviewer reads it, and its own check runs
 		# shellcheck disable=SC2053
 		for pat in $AUTOTEAM_MERGE_PATHS ${AUTOTEAM_LIGHT_PATHS:-}; do [[ "$f" == $pat ]] && ok=1; done
 		[ "$ok" = 1 ] || unproven="${unproven:+$unproven }$f"
