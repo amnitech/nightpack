@@ -5,6 +5,7 @@
 # exactly the commit that was tested and approved.
 #
 # Usage: merge_pr.sh <pr-number> [<sha>]   only if it is still at that commit. gate_runner.sh calls the copy that lives on the BASE branch.
+#        merge_pr.sh --as-tested           merges nothing: 0 if what is tested can land as it is, without GitHub making another merge
 # Exit:  0 = merged · 2 = usage · 3 = could not check, nothing merged · 4 = CI is red ·
 #        5 = a person must merge (the PR gets the human label and a comment) · 6 = paused ·
 #        7 = CI is still running, ask again later · 8 = never tested against the current base ·
@@ -22,7 +23,7 @@
 # What it cannot do: stop an agent that holds your gh credentials from calling `gh pr merge` by
 # itself. Turn on branch protection for that.
 set -uo pipefail
-PR="${1:-}"
+PR="${1:-}"; [ "$PR" != --as-tested ] || PR=0
 [[ "$PR" =~ ^[0-9]+$ ]] || { echo "usage: merge_pr.sh <pr-number>" >&2; exit 2; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck disable=SC1091
@@ -30,6 +31,15 @@ source "$HERE/autoteam.config.sh" || { echo "ERROR: no readable config next to $
 BRANCH="${AUTOTEAM_BASE_BRANCH:-main}"; BASE="origin/$BRANCH"; HUMAN="${AUTOTEAM_HUMAN_LABEL:-human-required}"
 stop() { echo "NOT MERGED: $2" >&2; exit "$1"; }
 cannot() { stop 3 "could not check: $*"; }
+
+open_to_push() {  # does nothing stand on GitHub between a push and this branch? A rule there may ask for what only GitHub checks, and the owner's own login could push past it in silence
+	local at="repos/{owner}/{repo}" b="${BRANCH//\//%2F}" rules
+	[ "$(gh api "$at" --jq .allow_merge_commit 2>/dev/null)" = true ] && [ "$(gh api "$at/branches/$b" --jq .protected 2>/dev/null)" = false ] || return 1
+	rules="$(gh api "$at/rules/branches/$b" --jq length 2>&1)"   # a plan without rules says so, and has none
+	[ "$rules" = 0 ] || [[ "$rules" == *"Upgrade to GitHub"* ]]
+}
+[ "$PR" != 0 ] || { open_to_push; exit $?; }
+fetch() { for _ in 1 2 3; do git fetch -q origin "$@" 6>&- 8>&- && return 0; sleep 1; done; return 1; }   # another change judged meanwhile may hold git's lock on the same name
 
 GITDIR="$(git rev-parse --path-format=absolute --git-common-dir)" || cannot "not a git repository"
 TEAM="$(dirname "$GITDIR")/.team"
@@ -42,7 +52,7 @@ low() { tr "[:upper:]" "[:lower:]" <<< "$1"; }; LABELS="$(low "$LABELS")"; HOLD=
 [ "$STATE" = OPEN ] || cannot "PR #$PR is ${STATE:-unknown}"
 [ "$PR_BASE" = "$BRANCH" ] || cannot "PR #$PR targets $PR_BASE, not $BRANCH"
 case "$LABELS" in *",$HOLD,"*) stop 6 "PR #$PR carries the ${AUTOTEAM_PAUSE_LABEL:-paused} label" ;; esac
-git fetch -q origin "$BRANCH" "pull/$PR/head" || cannot "git fetch failed"
+fetch "$BRANCH" "pull/$PR/head" || cannot "git fetch failed"
 
 was="$(cat "$TEAM/journal/tested/$SHA.merged" 2>/dev/null)"
 [ -z "$was" ] || ! git merge-base --is-ancestor "$was" "$BASE" 2>/dev/null || cannot "it is already in $BRANCH, and GitHub does not show it as merged yet"
@@ -109,12 +119,6 @@ fi
 
 gh pr ready "$PR" >/dev/null 2>&1 || true   # fails when it is not a draft
 MARK="$TEAM/journal/unproven"; mine=0
-open_to_push() {  # does nothing stand on GitHub between a push and this branch? A rule there may ask for what only GitHub checks, and the owner's own login could push past it in silence
-	local at="repos/{owner}/{repo}" b="${BRANCH//\//%2F}" rules
-	[ "$(gh api "$at" --jq .allow_merge_commit 2>/dev/null)" = true ] && [ "$(gh api "$at/branches/$b" --jq .protected 2>/dev/null)" = false ] || return 1
-	rules="$(gh api "$at/rules/branches/$b" --jq length 2>&1)"   # a plan without rules says so, and has none
-	[ "$rules" = 0 ] || [[ "$rules" == *"Upgrade to GitHub"* ]]
-}
 exec 6>"$TEAM/.deploy.lock"   # until this script ends: nobody deploys between the merge and the check
 flock -w "${AUTOTEAM_LOCK_WAIT:-60}" 6 || cannot "a deploy is running"
 # What merges is written down for the morning. Written before, renamed after: a full disk is found out while nothing is merged yet.
@@ -136,12 +140,12 @@ if [ "$push" = 1 ]; then
 	# Only on the very base it was tested on. No hook of this machine: they guard what a person types, and GitHub's own merge never ran them either.
 	git -c core.hooksPath=/dev/null push -q --force-with-lease="refs/heads/$BRANCH:$ON" origin "$RESULT:refs/heads/$BRANCH" 6>&- 8>&-; rc=$?
 	# The answer may get lost, the push not: what the base holds decides.
-	git fetch -q origin "$BRANCH" 6>&- 8>&- || cannot "the push ended with $rc, and the base cannot be read"
+	fetch "$BRANCH" || cannot "the push ended with $rc, and the base cannot be read"
 	if git merge-base --is-ancestor "$RESULT" "$BASE"; then
 		# GitHub needs a moment to see it. Without the branch it would call it closed, not merged.
-		for _ in 1 2 3 4 5 6; do
+		for pause in 1 2 3 5 10 20 0; do   # mostly two seconds
 			now="$(gh pr view "$PR" --json state --jq .state)"; [ "$now" != MERGED ] || break
-			sleep "${AUTOTEAM_RECHECK_WAIT:-10}"
+			sleep "$(( pause < ${AUTOTEAM_RECHECK_WAIT:-20} ? pause : ${AUTOTEAM_RECHECK_WAIT:-20} ))"
 		done
 		if [ "$now" = MERGED ]; then drop_branch; else echo "WARNING: PR #$PR is in $BRANCH, and GitHub does not show it as merged: a commit pushed meanwhile, or GitHub is late" >&2; fi
 		echo "MERGED PR #$PR at $SHA"; exit 0
@@ -160,7 +164,7 @@ AFTER="$(after)"
 [ "${AFTER%% *}" != OPEN ] || [ "$mine" = 0 ] || rm -f "$MARK"   # no answer: it may be merged, the mark stays
 [ "${AFTER%% *}" = MERGED ] || cannot "$([ "$rc" = 0 ] && echo "GitHub accepted the merge but has not done it (a merge queue?)" || echo "gh pr merge failed")"
 drop_branch
-git fetch -q origin "$BRANCH" 6>&- 8>&-; UNDER="$(git rev-parse -q --verify "${AFTER#* }^1" 2>/dev/null)"
+fetch "$BRANCH"; UNDER="$(git rev-parse -q --verify "${AFTER#* }^1" 2>/dev/null)"
 # The same base is not enough: somebody may have pushed, then merged by hand, while GitHub refused ours.
 if [ "$UNDER" != "$ON" ] || [ "$(git rev-parse -q --verify "${AFTER#* }^{tree}")" != "$(git rev-parse "$RESULT^{tree}")" ]; then
 	echo "$PR" > "$MARK"

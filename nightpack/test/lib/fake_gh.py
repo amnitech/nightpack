@@ -4,12 +4,13 @@
 It pipes answers through the real jq, so the --jq filters of the scripts are tested too.
 GH_STATE: the JSON file. GH_LOG: every call, one per line. ORIGIN: the bare repo behind it.
 """
-import json, os, subprocess, sys
+import fcntl, json, os, subprocess, sys
 
 STATE, LOG, ORIGIN = os.environ["GH_STATE"], os.environ["GH_LOG"], os.environ["ORIGIN"]
 args = sys.argv[1:]
 with open(LOG, "a") as fh:
     fh.write(" ".join(args).replace("\n", " ") + "\n")
+lock = open(STATE + ".lock", "w"); fcntl.flock(lock, fcntl.LOCK_EX)   # several changes are judged at once
 state = json.load(open(STATE))
 
 
@@ -116,6 +117,9 @@ elif cmd == ["issue", "view"]:
     answer(dict(issue, labels=[{"name": l} for l in issue.get("labels", [])]))
 elif cmd[0] == "api" and args[1].startswith("repos/{owner}/{repo}") and "/issues/" not in args[1]:
     if "/rules/" in args[1]:   # the last thing asked before a push: "at_push" is what somebody does just then
+        if state.get("at_push2"):   # not at the first question, which only asks if it could be pushed
+            if state["at_push_after"]: state["at_push_after"] -= 1; save()
+            else: now = state.pop("at_push2"); save(); subprocess.run(now, shell=True, stdout=subprocess.DEVNULL)
         if state.get("at_push"): now = state.pop("at_push"); save(); subprocess.run(now, shell=True, stdout=subprocess.DEVNULL)
         if state.get("no_rules"): print('{"message":"%s"}' % state["no_rules"]); sys.exit("gh: " + state["no_rules"])
         answer([{}] * state.get("rules", 0))

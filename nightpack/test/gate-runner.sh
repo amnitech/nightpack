@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # gate-runner.sh — does a pull request get the verdict it deserves, and only that one?
 # Hermetic: a scratch repo, a fake `gh` with real state, stub reviewer and stub fixer. Needs jq.
-# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times | race | night | morning | alone | queue | order | land]   (default: all, in parallel)
+# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times | race | night | morning | alone | queue | order | land | train | solo | broken]   (default: all, in parallel)
 set -uo pipefail
-GROUPS_="verdicts limits waits config packet hidden wake times race night morning alone queue order land"
+GROUPS_="verdicts limits waits config packet hidden wake times race night morning alone queue order land train solo broken"
 if [ $# = 0 ]; then
 	out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT; rc=0
 	for g in $GROUPS_; do bash "$0" "$g" > "$out/$g" 2>&1 & eval "pid_$g=$!"; done
@@ -418,6 +418,88 @@ ok "$T0 GitHub is late to see it: said, its branch kept" "$(grep -c 'MERGED PR #
 run; ok "$T0 meanwhile it waits, and is not judged again" "$(got 324) $(grep -c 'already in trunk' "$tmp/out")" "OPEN gate:green 1"
 put 'del(.blind)'; run; ok "$T0 and nothing is done twice" "$(got 324) $(git -C "$ORIGIN" log --format=%s trunk | grep -c '#324')" "MERGED gate:green 1"
 }
+riding() {
+T0='train:'; put() { jq "$1" "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; }
+merged() { git -C "$ORIGIN" log --first-parent --reverse --format=%s trunk | sed -nE 's/^change ([0-9]+) .*/\1/p' | paste -sd' ' -; }
+rounds() { cut -f3 ".team/journal/gates/$1.tsv" 2>/dev/null | paste -sd' ' -; }
+on() { grep -c "is tested on top of" "$tmp/out"; }
+export AUTOTEAM_RECHECK_WAIT=0; H=.team/journal/stages.tsv; mkdir -p .team/journal
+printf '#!/bin/sh\necho 64\n' > "$tmp/bin/getconf"; printf '#!/bin/sh\necho "h\nx 1 1 1 40%% /"\n' > "$tmp/bin/df"; printf '#!/bin/sh\n[ "$2" = /proc/stat ] && echo "cpu 0 0 0 $(date +%%s%%N | cut -c6-17) 0 0 0 0" || exec %s "$@"\n' "$(command -v head)" > "$tmp/bin/head"   # a machine with nothing else to do
+chmod +x "$tmp/bin/getconf" "$tmp/bin/df" "$tmp/bin/head"
+known() { for _ in 1 2 3; do printf '1\t900\t1\th\tA\tt\ttests\t10\t0\t1\t10\t%s\n' "${1:-50}"; done > $H; echo "${2:-2}" > .team/journal/train; seen_together; }
+seen_together() { git fetch -q; ( . .team/autoteam.config.sh; B=trunk; eval "$(sed -n '/^pair_key()/,/}$/p' .team/gate_runner.sh)"; echo "$(pair_key) $(date +%s) ${1:-3} 3" > .team/journal/pair ); }
+echo true > "$tmp/fixer"
+# A check that needs two to be running at once to pass quickly: each says it is there, and waits for the others.
+meet() { config "AUTOTEAM_VALIDATE_CMD='bash scripts/check.sh && touch $tmp/here.\$\$; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [ \$(ls $tmp/here.* | wc -l) -lt $1 ] || exit 0; sleep 0.5; done; exit 1'"; rm -f "$tmp"/here.*; }
+
+}
+train() {
+riding
+# Two copies that disturb each other: a port that only one can have.
+config "AUTOTEAM_VALIDATE_CMD='mkdir $tmp/port || exit 1; sleep 4; rmdir $tmp/port; bash scripts/check.sh'"; known; rm .team/journal/pair; pr 401 src/a1.txt x; pr 402 src/a2.txt x; run; rmdir "$tmp/port" 2>/dev/null
+ok "$T0 two copies disturb each other: one at a time, nobody is blamed" "$(on) $(got 401) $(got 402) $(rounds 402) $(cut -d' ' -f3 .team/journal/pair)" "0 MERGED gate:green OPEN gate:requested  1"
+ok "$T0 and it says so"                                "$(bash .team/gate_runner.sh --times | grep -c 'did not pass together')" 1
+pr 400 src/a0.txt x; run; ok "$T0 not asked again the same day" "$(grep -c 'copies of the checks' "$tmp/out")" 0; drain
+config; known; sed -i 's/ [0-9]* 3 3$/ 1 3 3/' .team/journal/pair; pr 398 src/z8.txt x; pr 399 src/z9.txt x; run
+ok "$T0 seen long ago: tried again, then together"     "$(grep -c '[23] can$' "$tmp/out") $(on) $(got 398) $(got 399)" "1 1 MERGED gate:green MERGED gate:green"
+# A database that takes two.
+config "AUTOTEAM_VALIDATE_CMD='touch $tmp/db.\$\$; sleep 4; n=\$(ls $tmp/db.* | wc -l); sleep 2; rm -f $tmp/db.\$\$; [ \$n -lt 3 ]'"; known; rm .team/journal/pair; for n in 394 395 396; do pr $n src/y$n.txt x; done; run
+ok "$T0 two fit and three do not: two"                 "$(on) $(got 394) $(got 395) $(got 396) $(cut -d' ' -f3,4 .team/journal/pair)" "1 MERGED gate:green MERGED gate:green OPEN gate:requested 2 3"; drain; config
+meet 3; known; for n in 403 404 405 406; do pr $n src/a$n.txt x; done; run
+ok "$T0 three at once, merged in their order"          "$(on) $(merged) $(got 406)" "2 401 402 400 398 399 394 395 396 403 404 405 OPEN gate:requested"
+ok "$T0 each on the one before, tested once, reviewed once" "$(git -C "$ORIGIN" log --first-parent -3 --format='%H %P' trunk | awk 'NR > 1 && $1 != under {bad = 1} {under = $2} END {print NR, bad + 0}') $(rounds 403) $(rounds 404) $(rounds 405) $(lines "$tmp/reviews")" "3 0 green merged green merged green merged 3"
+ok "$T0 what was tested is what is there"              "$(git -C "$ORIGIN" rev-parse trunk)" "$(cat .team/journal/tested/$(git -C "$ORIGIN" rev-parse trunk^2).merged)"
+ok "$T0 what a run costs is written down"              "$(awk -F'\t' '$2 == 403 && $7 == "tests" {print ($11 ~ /^[0-9]+$/)}' $H)" 1
+config; run; known
+
+pr 411 src/b1.txt SMELL; pr 412 src/b2.txt x; pr 413 src/b3.txt x; config 'AUTOTEAM_VALIDATE_CMD="bash scripts/check.sh && sleep 3"'; run
+ok "$T0 the first is refused: the others are not held to it" "$(got 411) $(rounds 411) / $(got 412) $(rounds 412) / $(got 413) $(rounds 413)" "OPEN gate:changes-required,human-required red fix-start fix-failed / OPEN gate:requested  / OPEN gate:requested "
+ok "$T0 nothing is left of them"                       "$(git worktree list | wc -l | tr -d ' ') $(ls .team/journal/riding | wc -l | tr -d ' ') $(ps -A -o args= | grep -c "^bash -c.*$tmp") $(ls .team/journal/tested/$(git -C "$ORIGIN" rev-parse b412)* 2>/dev/null | wc -l | tr -d ' ')" "1 0 0 0"
+run; ok "$T0 and they are next, on the real base"       "$(got 412) $(got 413) $(git -C "$ORIGIN" show trunk:src/b1.txt 2>/dev/null)" "MERGED gate:green MERGED gate:green "
+close 411; config; known
+
+pr 415 src/c1.txt x; pr 416 src/c2.txt BUG; pr 417 src/c3.txt x; run
+ok "$T0 the second fails its tests: refused, the base is not tried again" "$(got 415) $(got 416 | cut -d, -f1) $(rounds 416 | cut -d' ' -f1) $(awk -F'\t' '$2 == 416 {print $7}' $H | grep -c base)" "MERGED gate:green OPEN gate:changes-required red 0"
+ok "$T0 the third was on top of it: again"             "$(got 417) $(rounds 417)" "OPEN gate:requested "; close 416; run
+}
+solo() {
+riding; config
+known; pr 421 src/d1.txt x '.labels += ["human-required"]'; pr 422 src/d2.txt x; run
+ok "$T0 one that a person merges: nothing is tested on top of it" "$(on) $(got 421) $(got 422)" "0 OPEN gate:green,human-required OPEN gate:requested"; run
+known; pr 423 src/auth/a.txt x; pr 424 src/d4.txt x; run; ok "$T0 a sensitive one: the same" "$(on)" 0; run
+known; pr 425 .team/note.md x; pr 426 src/d6.txt x; run; ok "$T0 a change to the gate: the same" "$(on)" 0; run
+known; pr 427 src/d7.txt x; pr 428 .team/note2.md x; run; ok "$T0 and it is not tested on top of another" "$(got 427) $(got 428) $(rounds 428)" "MERGED gate:green OPEN gate:requested "; run
+known; pr 429 src/d9.txt x '.statusCheckRollup = [{context: "ci", state: "PENDING"}]'; pr 430 src/d10.txt x; run; ok "$T0 one whose CI runs: the same" "$(on)" 0; close 429; run
+known; put '.squash_only = true'; pr 431 src/d11.txt x; pr 432 src/d12.txt x; run; ok "$T0 where GitHub makes the merge: one at a time" "$(on) $(got 431)" "0 MERGED gate:green"; put 'del(.squash_only)'; run
+config 'AUTOTEAM_VALIDATE_LIGHT_CMD="true"'; known; pr 433 src/d13.txt x; pr 434 docs/d14.md x; run; ok "$T0 other checks than the usual ones: alone" "$(got 433) $(got 434) $(rounds 434)" "MERGED gate:green OPEN gate:requested "; run; config
+}
+broken() {
+riding; config
+known; pr 441 src/e1.txt x; pr 442 src/e2.txt x; git fetch -q; git checkout -q -B other origin/trunk; mkdir -p src; echo y > src/theirs.txt; git add -f src/theirs.txt; git commit -qm theirs; git push -q -f origin other; git checkout -q trunk
+put ".at_push_after = 1 | .at_push2 = \"git -C $ORIGIN update-ref refs/heads/trunk refs/heads/other\""; run
+ok "$T0 somebody pushes before the first lands: neither lands" "$(got 441) $(got 442) $(git -C "$ORIGIN" log -1 --format=%s trunk) $(rounds 442)" "OPEN gate:requested OPEN gate:requested theirs "
+known; run; ok "$T0 both on what they pushed"             "$(got 441) $(got 442)" "MERGED gate:green MERGED gate:green"
+
+known; echo '! grep -rq SLOW src || sleep 9' > "$tmp/during"; config 'AUTOTEAM_GATE_TIMEOUT=2' "AUTOTEAM_VALIDATE_CMD='. $tmp/during'"; pr 451 src/f1.txt x; pr 452 src/f2.txt SLOW; run
+ok "$T0 the second did not finish: no failed try, and the next goes alone" "$(got 451) $(got 452) $(rounds 452) $(cat .team/journal/train)" "MERGED gate:green OPEN gate:requested  0"; close 452; config
+pr 453 src/f3.txt x; pr 454 src/f4.txt x; known 50 0; run; ok "$T0 alone it is" "$(on) $(got 453) $(got 454)" "0 MERGED gate:green OPEN gate:requested"; run
+run; ok "$T0 and two again after one that could"          "$(cat .team/journal/train)" 1
+pr 457 src/f9.txt SMELL; drain; close 457; known 99999999; pr 455 src/f5.txt x; pr 456 src/f6.txt x; run; ok "$T0 no memory for two: one"  "$(on)" 0; run
+rm $H; pr 459 src/f7.txt x; pr 458 src/f8.txt x; run; ok "$T0 nobody knows what a run costs: one" "$(on)" 0; run
+
+known; pr 461 src/g1.txt x; pr 462 src/g2.txt STOP; echo "! grep -rq STOP src || echo stop > $tmp/repo/.team/PAUSE; sleep 3" > "$tmp/during"; config "AUTOTEAM_VALIDATE_CMD='. $tmp/during'"; run
+ok "$T0 the kill-switch during the tests: nothing lands" "$(got 461 | cut -d' ' -f1) $(got 462)" "OPEN OPEN gate:requested"; rm -f .team/PAUSE
+ok "$T0 the times say what was thrown away"            "$(bash .team/gate_runner.sh --times | grep -c -e '^judged on top of one that did not land: [0-9]' -e '^side by side: up to')" 2; config; known; edit 461 '.labels = ["gate:requested"]'; run; run
+ok "$T0 and then they do"                              "$(got 461) $(got 462)" "MERGED gate:green MERGED gate:green"
+
+# What a machine that stopped leaves behind: both are "running", and the second hung on the first.
+known 99999999; for n in 471 472; do pr $n src/h$n.txt x '.labels = ["gate:running"]'; done; sha="$(git -C "$ORIGIN" rev-parse b472)"; R=.team/journal/riding/472
+mkdir -p $R; printf '%s\n' $sha .team/journal/gates/472-1.log 1 1 > $R/took; echo earlier > $R/$sha; for f in $sha $sha.holdout; do echo "on the other" > .team/journal/tested/$f; done
+echo stop > "$tmp/during"; put '.no_label = ["gate:requested"]'; run
+ok "$T0 the machine stops: only the first has used a try" "$(rounds 471) / $(rounds 472)" "unavailable / "
+ok "$T0 what the second had proved is there again, and no more" "$(cat .team/journal/tested/$sha) $(ls .team/journal/tested/$sha.holdout 2>/dev/null | wc -l | tr -d ' ') $(ls .team/journal/riding)" "earlier 0 472"
+put '.no_label = []'; run; run; ok "$T0 and it goes on"    "$(got 472) $(ls .team/journal/riding | wc -l | tr -d ' ')" "MERGED gate:green 0"
+}
 race() {   # when GitHub makes the merge
 T0='race:'; jq '.squash_only = true' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"
 moves() {  # file content: someone else's commit, ready to land during the next merge
@@ -748,5 +830,5 @@ config 'AUTOTEAM_VALIDATE_CMD="bash scripts/check.sh # new rule"'; pr 163 src/y3
 ok "each uses the rules on the base when its turn comes" "$(got 162) $(grep -c 'new rule' .team/journal/gates/163-1.log)" "MERGED gate:green 1"
 ok "nothing left behind"                                "$(git worktree list | wc -l | tr -d ' ') $(ls "$tmp" | grep -c '^tmp\.')" "1 0"
 }
-case "$1" in verdicts|limits|waits|packet|hidden|wake|times|race|night|morning|alone|queue|order|land) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
+case "$1" in verdicts|limits|waits|packet|hidden|wake|times|race|night|morning|alone|queue|order|land|train|solo|broken) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
 exit "$failed"
