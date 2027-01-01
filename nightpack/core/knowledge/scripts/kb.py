@@ -7,6 +7,7 @@ own path, so the tool works from any cwd and from an editor hook.
 Subcommands
 -----------
   route     which concepts document a given code path
+  touched   which paragraphs cite something that a change touches
   search    keyword search over the bundle
   show      print one concept in full
   drift     which concepts are older than the code they describe
@@ -500,6 +501,135 @@ def cmd_route(args):
         if not hits:
             print("no concept documents these paths", file=sys.stderr)
     return 0 if hits else 1
+
+
+# --------------------------------------------------------------------------
+# touched
+# --------------------------------------------------------------------------
+
+# A page does not become false by growing old: a change makes one sentence of it false, often on a page that does not list the
+# file. So: the names and files a change touches, and every paragraph of the bundle that cites one of them.
+NAME_RE = re.compile(r"[A-Za-z_][\w]*(?:[./-][\w]+)*")
+NOT_READ = ("*.lock", "*-lock.*", "*.min.*", "*.map", "*.snap", "*.svg")
+LINES_READ = 3000      # of one file: what changes more than that was generated
+
+
+def cited_names(text, files=()):
+    """What a reader would search for: some_name, someName, SomeName, and the files given."""
+    out = set()
+    for word in NAME_RE.findall(text):
+        for part in {word, word.rsplit("/", 1)[-1]} | set(re.split(r"[./-]", word)):
+            if part in files or len(part) >= 6 and "/" not in part and "." not in part and "-" not in part and (
+                    "_" in part.strip("_") or re.search(r"[a-z0-9][A-Z]", part)):
+                out.add(part)
+    return out
+
+
+def paragraphs(body):
+    """Blocks of text, one per list item and per table row, each with its heading."""
+    heading = ""
+    for block in re.split(r"\n\s*\n|\n(?=\s*(?:[-*]|\d+\.) )|\n(?=\|)|\n(?=#)", body):
+        if block.lstrip().startswith("#"):
+            first, _, block = block.strip().partition("\n")
+            heading = first.strip("# ")
+        if block.strip():
+            yield heading, block.strip("\n")
+
+
+def git_text(*args):
+    done = subprocess.run(["git", "-C", REPO_ROOT, "-c", "core.quotePath=false"] + list(args), capture_output=True)
+    if done.returncode:
+        raise KBError("git %s: %s" % (args[0], done.stderr.decode("utf-8", "replace").strip()[:300]))
+    return done.stdout.decode("utf-8", "replace")
+
+
+def concepts_at(commit):
+    """The bundle as it is in a commit, whatever is checked out."""
+    out = []
+    for rel in git_text("ls-tree", "-r", "-z", "--name-only", commit, "--", BUNDLE_DIRNAME + "/").split("\0"):
+        parts = rel.split("/")
+        if not rel.lower().endswith(".md") or parts[-1].lower() in RESERVED or parts[-1] in GENERATED or any(p == LOG_DIRNAME or p.startswith(".") for p in parts):
+            continue
+        raw = git_text("show", "%s:%s" % (commit, rel))
+        fields, body = parse_frontmatter(raw)
+        out.append(Concept(path=None, rel=rel, bundle_rel="/".join(parts[1:]), area=parts[1] if len(parts) > 2 else "", slug=parts[-1][:-3], fields=fields, body=body, raw=raw))
+    return out
+
+
+def touched(change, concepts, most, added=()):
+    """[(concept, heading, paragraph)], the likeliest first, and how many were left out. ``change``: what follows ``git diff``.
+    ``added``: files that git does not know yet."""
+    here = ["--", "."] + [":!" + BUNDLE_DIRNAME] + [":!" + p for p in NOT_READ]
+    changed = [p for p in git_text("diff", "--name-only", "-z", "--no-renames", *change, *here).split("\0") if p] + list(added)
+    files = {p.rsplit("/", 1)[-1] for p in changed} | set(changed)
+    gone, new, count, inside = set(), set(), 0, False
+    for line in git_text("diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", *change, *here).split("\n"):
+        if line.startswith("diff --git "):
+            count, inside = 0, False
+        elif line.startswith("@@"):
+            inside = True
+        elif inside and line[:1] in ("-", "+") and count < LINES_READ:
+            count += 1
+            (gone if line[0] == "-" else new).update(cited_names(line[1:]))
+    for path in added:
+        try:
+            with open(os.path.join(REPO_ROOT, path), encoding="utf-8") as fh:
+                new.update(cited_names("".join(line for _, line in zip(range(LINES_READ), fh))))
+        except (OSError, UnicodeDecodeError):
+            pass           # not text: its name is enough
+    words = gone | new | files
+    if not words:
+        return [], 0
+    found, pages = [], {}
+    for c in concepts:
+        seen = set()
+        for heading, block in paragraphs(c.body):
+            names = set().union(*(cited_names(code, files) for code in re.findall(r"`([^`\n]+)`", block)))
+            seen |= names
+            if names & words:
+                found.append((c, heading, block, names & words))
+        for name in seen:
+            pages[name] = pages.get(name, 0) + 1
+    listed = {c.rel for c in concepts if any(match_code_path(spec, path) == "exact" for spec in c.code_paths for path in changed)}
+
+    def weight(one):   # a name that one page cites says more than one that they all do; so does one that is gone
+        return (2 if one[0].rel in listed else 1) * sum((2 if name in gone else 1) / pages[name] for name in one[3])
+    found.sort(key=lambda one: (-weight(one), one[0].rel))
+    kept, size = [], 0
+    for one in found:
+        if size + len(one[2]) <= most:
+            kept.append(one[:3])
+            size += len(one[2])
+    return kept, len(found) - len(kept)
+
+
+def cmd_touched(args):
+    added = []
+    if args.at:   # a finished change, and the bundle as it was left
+        if ".." not in args.change:
+            raise KBError("--at goes with a range: a..b")
+        change, concepts = [args.change], concepts_at(args.at)
+    else:         # yours, committed or not
+        if ".." in args.change:
+            raise KBError("for a range, say also which commit to read the pages in: --at <commit>")
+        change, concepts = [git_text("merge-base", args.change, "HEAD").strip()], load_concepts()
+        added = [p for p in git_text("ls-files", "-z", "--others", "--exclude-standard", "--", ".", ":!" + BUNDLE_DIRNAME).split("\0") if p]
+    kept, left = touched(change, concepts, args.max, added)
+    if args.json:
+        print(json.dumps({"left_out": left, "paragraphs": [{"page": c.rel, "heading": h, "text": t} for c, h, t in kept]}, indent=2, ensure_ascii=False))
+        return 0 if kept or left else 1
+    pages = {}
+    for c, heading, text in kept:
+        pages.setdefault(c.rel, []).append((heading, text))
+    for rel, blocks in pages.items():
+        print("## %s" % rel)
+        for heading, text in blocks:
+            print("%s%s\n" % ("[%s]\n" % heading if heading else "", text))
+    if left:
+        print("%d more paragraph(s) cite something of this change, less directly. --max shows more." % left)
+    if not kept and not left:
+        print("no paragraph cites what this change touches", file=sys.stderr)
+    return 0 if kept or left else 1
 
 
 # --------------------------------------------------------------------------
@@ -1231,6 +1361,15 @@ def build_parser():
     r.add_argument("--json", action="store_true", help="machine-readable output")
     r.add_argument("--limit", type=int, default=0, help="max concepts to print")
     r.set_defaults(func=cmd_route)
+
+    t = sub.add_parser("touched", help="paragraphs that cite something a change touches",
+                       description="Print the paragraphs of the bundle that cite a name or a file "
+                                   "of a change: read them, and correct those it makes false.")
+    t.add_argument("change", help="what your change starts from, e.g. origin/main; or a range a..b, with --at")
+    t.add_argument("--at", metavar="COMMIT", help="read the pages as they are in this commit")
+    t.add_argument("--max", type=int, default=16000, help="characters to print at most (default 16000)")
+    t.add_argument("--json", action="store_true")
+    t.set_defaults(func=cmd_touched)
 
     s = sub.add_parser("search", help="keyword search over the bundle",
                        description="Case-insensitive search over title, "
