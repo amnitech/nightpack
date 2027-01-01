@@ -797,13 +797,15 @@ close 121
 pr 125 src/u5.txt BUG; pr 126 src/u6.txt x; echo 'sleep 1; sed -i s/BUG/ok/ src/u5.txt; git commit -qam fix; git push -q origin HEAD:b125' > "$tmp/fixer"; drain
 ok "a refused one is fixed and judged again, same wake" "$(got 125) $(got 126) $(merged)" "MERGED gate:green MERGED gate:green 122 123 126 125"
 
+pr 127 src/u7.txt x '.unindexed = true'; drain
+ok "just labelled, GitHub's index does not know yet: judged" "$(got 127)" "MERGED gate:green"
 pr 131 src/v1.txt x '.labels += ["paused"]'; pr 132 src/v2.txt x; echo "132 $(( $(date +%s) - 50 ))" > .team/journal/queue; edit 131 '.labels -= ["paused"]'; drain
-ok "first asked, first judged, whatever its number"     "$(merged)" "122 123 126 125 132 131"
+ok "first asked, first judged, whatever its number"     "$(merged)" "122 123 126 125 127 132 131"
 
 pr 141 src/w1.txt x '.statusCheckRollup = [{context: "ci", state: "PENDING"}]'; pr 142 src/w2.txt x; drain
 ok "one that waits for CI is not tested again meanwhile" "$(got 141) $(got 142) $(greens 141)" "OPEN gate:green MERGED gate:green 1"
 pr 140 src/w0.txt x; edit 141 '.statusCheckRollup = []'; drain
-ok "then tested on the new base, and before the others" "$(merged) $(greens 141)" "122 123 126 125 132 131 142 141 140 2"
+ok "then tested on the new base, and before the others" "$(merged) $(greens 141)" "122 123 126 125 127 132 131 142 141 140 2"
 ok "without paying for a second review"                 "$(lines "$tmp/reviews")" 1
 
 pr 151 src/x1.txt x; pr 152 src/x2.txt x; state '.no_label = ["gate:running"]'; drain; rc=$?

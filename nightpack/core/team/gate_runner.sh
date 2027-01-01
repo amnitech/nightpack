@@ -84,9 +84,9 @@ limited() {  # output files of a run that failed -> 0 if the plan's usage limit 
 }
 say() { echo "$(date -u +%FT%TZ) $*"; }
 prs() {  # label -> "number<TAB>,labels,<TAB>head" of its open pull requests, oldest first
-	gh pr list --state open --label "$1" --limit 100 --json number,isDraft,labels,headRefOid \
+	gh pr list --state open --limit 1000 --json number,isDraft,labels,headRefOid \
 		--jq 'sort_by(.number)[] | select(.isDraft | not) | [.number, "," + ([.labels[].name] | join(",")) + ",", .headRefOid] | @tsv' \
-		| awk -F'\t' -v l=",$1," 'index(tolower($2), tolower(l))'   # GitHub finds them with an index that can be late; the labels it returns are not
+		| awk -F'\t' -v l=",$1," 'index(tolower($2), tolower(l))'   # not --label: GitHub answers that from an index some seconds late, and one that goes back to the queue would wait for the next wake
 }
 low() { tr "[:upper:]" "[:lower:]" <<< "$1"; }   # GitHub label names ignore case
 has() { case "$(low "$1")" in *",$(low "$2"),"*) return 0 ;; *) return 1 ;; esac; }   # ,labels, label
@@ -175,7 +175,7 @@ status() {
 	local n labels head seen=0
 	while IFS=$'\t' read -r n labels head; do
 		seen=1; printf '#%-5s %-42s %s\n' "$n" "$(tr ',' '\n' <<< "$labels" | grep -E "^gate:|^($HUMAN|$HOLD)\$" | paste -sd' ' -)" "$(last "$n" 3) $(last "$n" 4)"
-	done < <(gh pr list --state open --limit 100 --json number,labels,headRefOid --jq 'sort_by(.number)[] | [.number, "," + ([.labels[].name] | join(",")) + ",", .headRefOid] | @tsv')
+	done < <(gh pr list --state open --limit 1000 --json number,labels,headRefOid --jq 'sort_by(.number)[] | [.number, "," + ([.labels[].name] | join(",")) + ",", .headRefOid] | @tsv')
 	[ "$seen" = 1 ] || echo "no open pull request"
 	[ ! -s "$J/nights.tsv" ] || echo "last night run: $(night 3), at $(night 2 | cut -c1-12), $(date -u -d "@$(night 1)" '+%F %H:%M UTC' 2>/dev/null)"
 	[ ! -e "$NIGHT" ] || if [ "$(night 3)" = running ]; then echo "a night run is going on, or was stopped halfway: nothing is merged or deployed until it answers"

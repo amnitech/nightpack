@@ -73,7 +73,7 @@ if cmd == ["pr", "list"]:
     # "stale": for so many lists still, what is merged is listed as open.
     stale = state.get("stale", 0); held = "OPEN" if stale > 0 else "MERGED"
     if stale > 0: state["stale"] = stale - 1; save()
-    answer([view(n) for n, p in state["prs"].items() if opt("--state", "open").upper() in (p["state"] if p["state"] != "MERGED" else held, "ALL") and (label is None or label in p["labels"] or label in p.get("late", []))])
+    answer([view(n) for n, p in state["prs"].items() if opt("--state", "open").upper() in (p["state"] if p["state"] != "MERGED" else held, "ALL") and (label is None or label in p["labels"] and not p.get("unindexed") or label in p.get("late", []))])
 elif cmd == ["pr", "view"]:
     answer(view(args[2]))
 elif cmd == ["pr", "edit"]:
