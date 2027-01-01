@@ -23,6 +23,7 @@ Usage: wave.py start <plan.json>   freeze this plan and begin. With --leave-open
        wave.py next                for run_orchestrator.sh: move on, and print the batches to do now
        wave.py active              is there one? 0 or 3, nothing else happens
        wave.py room                for run_orchestrator.sh: how many pull requests may still be started, campaign or not
+       wave.py landed              for run_orchestrator.sh: the issues that a pull request merged into the base says it closes
        wave.py refund              for run_orchestrator.sh: that wake started nobody, it does not count as a try
        wave.py cut                 for run_orchestrator.sh: the usage limit cut it off, that does not count either, five times
 Exit:  0 = done · 1 = could not, nothing changed · 2 = usage or refused · 3 = (next) no campaign is active
@@ -30,6 +31,7 @@ Exit:  0 = done · 1 = could not, nothing changed · 2 = usage or refused · 3 =
 The state is in .team/journal/campaign/, which is never committed. It decides nothing about a merge:
 the gate judges every pull request as usual.
 """
+import calendar
 import fcntl
 import json
 import os
@@ -52,6 +54,7 @@ OFFERS = 5      # times a batch is given out without a pull request coming back,
 TRIES = 3       # reviews without a result, or correction issues GitHub refused, then a person
 GATE = {"gate:" + s for s in ("requested", "running", "changes-required", "fixing", "unavailable", "green")}   # gate_runner.sh has it
 CHECKED = GATE - {"gate:green"}   # still to be tested, reviewed or fixed
+ALL = "1000000"   # gh turns the pages until there is no more. Nothing here is decided from a list that was cut
 NAMES = ("REPO", "BASE_BRANCH", "HUMAN_LABEL", "PAUSE_LABEL", "BACKLOG_LABEL", "AUTOMERGE", "NIGHTLY_CMD", "MORNING",
          "VALIDATOR_CMD", "REVIEW_TIMEOUT", "COOLDOWN_SECONDS", "PATH_PREPEND", "K")
 
@@ -66,6 +69,15 @@ class Moved(Exception):
 
 class Refused(Exception):
     """Not like this: a person has to change something first."""
+
+
+def before(moment, seconds):
+    """That long before, as GitHub writes it."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(max(0, moment - seconds)))
+
+
+def stamp(text):
+    return calendar.timegm(time.strptime(text, "%Y-%m-%dT%H:%M:%SZ"))
 
 
 def run(*args, **more):
@@ -169,12 +181,68 @@ class Campaign:
     def proven(self, tip):
         return self.night() == (tip, "green") and not (self.journal / "night-red").exists() and not (self.journal / "unproven").exists()
 
+    def history(self, kind, since):
+        """All that changed since then, however much: merged pull requests, or issues. Newest first, page after page, until what is older.
+
+        What changes while the pages are turned jumps to the front, behind our back: so the front is read again until it says nothing new.
+        """
+        pull = kind == "pullRequests"
+        when = "updatedAt" if pull else "createdAt"
+        fields = "body url mergeCommit{oid} closingIssuesReferences(first:100){nodes{number repository{name owner{login}}}}" if pull else "body"
+        query = ("query($owner:String!,$name:String!%s,$after:String){repository(owner:$owner,name:$name){%s(%s,first:100,after:$after,"
+                 "orderBy:{field:%s,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number %s %s}}}}"
+                 % (",$base:String!" if pull else "", kind, "states:MERGED,baseRefName:$base" if pull else "states:[OPEN,CLOSED]",
+                    "UPDATED_AT" if pull else "CREATED_AT", when, fields))
+        shape = "{number, when: .%s, body}" % when
+        if pull:
+            shape = ".closingIssuesReferences |= .nodes | {number, when: .updatedAt, body, commit: (.mergeCommit.oid // \"\"), links: .closingIssuesReferences, closes: (%s)}" % self.closes()
+        found = {}
+        while True:
+            after, front, pages, new = None, None, 0, False
+            while True:
+                out = json.loads(run("gh", "api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", *(["-f", "base=" + self.base] if pull else []),
+                                     *(["-f", "after=" + after] if after else []), "-f", "query=" + query,
+                                     "--jq", ".data.repository.%s | {more: .pageInfo.hasNextPage, end: .pageInfo.endCursor, nodes: [.nodes[] | %s]} | tojson" % (kind, shape)))
+                pages += 1
+                front = front or (out["nodes"][0]["when"] if out["nodes"] else since)
+                for one in out["nodes"]:
+                    if one["when"] >= since and found.get(one["number"]) != one:
+                        found[one["number"]], new = one, True
+                if not out["more"] or out["nodes"][-1]["when"] < since:
+                    break
+                after = out["end"]
+            if pages == 1 or not new:
+                return list(found.values()), front
+            since = front
+
+    def closes(self):
+        return "".join(line for line in (HERE / "closes.jq").read_text().splitlines(True) if not line.startswith("#"))
+
+    def landed(self):
+        """The issues that what is merged says it closes, since the first day. Only what changed since the last time is asked again."""
+        path = self.journal / "landed.json"
+        try:
+            known = json.loads(path.read_text())
+            if known["base"] != self.base or not isinstance(known["until"], str):
+                raise ValueError
+            closes = dict(known["closes"])
+        except (OSError, ValueError, KeyError, TypeError):
+            known, closes = {"until": ""}, {}
+        found, until = self.history("pullRequests", before(stamp(known["until"]), 3600) if known["until"] else "")
+        closes.update((str(pr["number"]), pr["closes"]) for pr in found)   # by pull request: its description may be corrected later
+        new = path.with_name("landed.json.new")
+        new.write_text(json.dumps({"base": self.base, "until": max(until, known["until"]), "closes": {n: what for n, what in closes.items() if what}}))
+        os.replace(new, path)
+        return {n for what in closes.values() for n in what}
+
     def pull_requests(self, state):
-        closes = "".join(line for line in (HERE / "closes.jq").read_text().splitlines(True) if not line.startswith("#"))
-        out = run("gh", "pr", "list", "--state", state, "--base", self.base, "--limit", "500", "--json",
-                  "number,isDraft,isCrossRepository,labels,url,body,closingIssuesReferences,mergeCommit", "--jq",
-                  ".[] | {number, draft: .isDraft, fork: .isCrossRepository, labels: [.labels[].name | ascii_downcase], commit: (.mergeCommit.oid // \"\"), body, links: .closingIssuesReferences, closes: (%s)} | tojson" % closes)
-        found = [json.loads(line) for line in out.split("\n") if line]
+        if state == "merged":   # since the campaign began. A day more: clocks differ
+            found = self.history("pullRequests", before(int(run("git", "show", "-s", "--format=%ct", self.state["begin"])), 86400))[0]
+        else:
+            out = run("gh", "pr", "list", "--state", state, "--base", self.base, "--limit", ALL, "--json",
+                      "number,isDraft,isCrossRepository,labels,url,body,closingIssuesReferences", "--jq",
+                      ".[] | {number, draft: .isDraft, fork: .isCrossRepository, labels: [.labels[].name | ascii_downcase], body, links: .closingIssuesReferences, closes: (%s)} | tojson" % self.closes())
+            found = [json.loads(line) for line in out.split("\n") if line]
         for pr in found:
             if self.default():   # GitHub says what it closes, here or in another repository
                 pr["closes"] = [link["number"] for link in pr["links"] or []
@@ -184,8 +252,6 @@ class Campaign:
                 lines = re.findall(r"^(?:[-*] )?(%s(?:(?:, | and |, and )%s)*)\.?[ \r]*$" % (says, says), pr["body"] or "", re.M | re.I)
                 pr["closes"] = [int(n) for line in lines for n in re.findall("#([0-9]+)", line)]
         if state == "open":
-            if len(found) >= 500:
-                raise Stop("500 pull requests are open or more: some would be missed")
             found = [pr for pr in found if not pr["fork"]]   # a stranger's: the gate refuses it, and nobody here continues it
         return found
 
@@ -304,8 +370,8 @@ class Campaign:
                 return []
             opened = self.pull_requests("open")
             # Since the campaign began, not since the wave did: a later batch may have been merged early.
-            landed = [pr for pr in self.pull_requests("merged")
-                      if pr["commit"] and self.within(pr["commit"], tip) and not self.within(pr["commit"], self.state["begin"])]
+            since = set(run("git", "rev-list", self.state["begin"] + ".." + tip).split("\n"))
+            landed = [pr for pr in self.pull_requests("merged") if pr["commit"] in since]
             out = self.repair(opened, landed)
             if out is not None:
                 return out
@@ -575,12 +641,12 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
         number = len(self.state["corrections"]) + 1
         title = " ".join(("%s, wave %s: correction %d" % (self.plan["campaign"], self.wave["id"], number)).split())[:200]
         if not self.state["pending"]:   # written down before it is published
-            self.state["pending"] = secrets.token_hex(16)
+            self.state["pending"] = "%d-%s" % (time.time(), secrets.token_hex(16))
             self.save()
         mark = "<!-- nightpack %s -->" % self.state["pending"]
         # Opened, and stopped before writing its number down?
-        out = run("gh", "issue", "list", "--state", "all", "--limit", "500", "--json", "number,body", "--jq", ".[] | [.number, .body] | tojson")
-        found = [n for n, text in (json.loads(line) for line in out.split("\n") if line) if mark in (text or "")]
+        began = self.state["pending"].partition("-")
+        found = [one["number"] for one in self.history("issues", before(int(began[0]), 86400) if began[1] else "")[0] if mark in (one["body"] or "")]
         if len(found) > 1:   # anybody can copy it
             raise Stop("issues %s carry the same mark" % ", ".join("#%d" % n for n in found))
         if found:
@@ -726,20 +792,21 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
 def main(args):
     leave = args[:1] == ["start"] and args[2:] == ["--leave-open"]
     args = args[:2] if leave else args
-    if not args or args[0] not in ("start", "status", "retry", "accept", "stop", "next", "active", "room", "refund", "cut", "drop") or len(args) != (2 if args[0] in ("start", "drop") else 1):
+    if not args or args[0] not in ("start", "status", "retry", "accept", "stop", "next", "active", "room", "landed", "refund", "cut", "drop") or len(args) != (2 if args[0] in ("start", "drop") else 1):
         print(__doc__.split("\n\n")[2], file=sys.stderr)
         return 2
     command = args[0]
     path = os.path.abspath(args[1]) if command == "start" else None
     campaign = Campaign()
     if command == "room":
-        out = run("gh", "pr", "list", "--state", "open", "--base", campaign.base, "--limit", "1000", "--json", "number,labels,isDraft,isCrossRepository",
+        out = run("gh", "pr", "list", "--state", "open", "--base", campaign.base, "--limit", ALL, "--json", "number,labels,isDraft,isCrossRepository",
                   "--jq", ".[] | {number, fork: .isCrossRepository, draft: .isDraft, labels: [.labels[].name | ascii_downcase]} | tojson")
         found = [json.loads(line) for line in out.split("\n") if line]
         room = campaign.room(found)
-        if room[0] and len(found) >= 1000:
-            raise Stop("1000 pull requests are open or more: some that are being checked would be missed")
         print("%d %d %d" % room)
+        return 0
+    if command == "landed":
+        print("\n".join(map(str, sorted(campaign.landed()))))
         return 0
     if command not in ("status", "active"):
         campaign.claim()

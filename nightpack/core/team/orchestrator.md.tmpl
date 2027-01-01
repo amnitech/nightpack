@@ -24,8 +24,11 @@ steps 3–4 for them first.
 
 ```bash
 gh issue list --label {{AUTOTEAM_BACKLOG_LABEL}} --state open \
-  --json number,title,labels --jq 'sort_by(.labels[].name)'
+  --limit 1000000 --json number,title,labels \
+  --jq 'sort_by(([.labels[].name | ascii_upcase | select(test("^P[0-3]$"))] | min) // "P9", .number)[:100][] | "#\(.number) \(.title) [\([.labels[].name] | join(", "))]"'
 ```
+This shows the first 100, the most urgent first. Your orders below list all the numbers that are really waiting, in that order: pick
+among those, and go on past the first 100 if they are blocked or conflict.
 Select the top **K={{AUTOTEAM_K}}** highest-priority (`P0`→`P3`) **unblocked** issues NOT labeled
 `{{AUTOTEAM_HUMAN_LABEL}}`/`{{AUTOTEAM_PAUSE_LABEL}}`, and with no open pull request that closes them already
 (`gh pr list --state open --search "<n> in:body"`). **Conflict-aware**: before adding an issue to the batch, infer the

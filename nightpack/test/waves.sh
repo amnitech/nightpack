@@ -92,6 +92,17 @@ w stop; ok "stopped: back to the labels, history kept" "$? $(next) $(ls -d .team
 go() {
 plan; w start "$tmp/plan.json"
 ok "only what can start now"               "$(next)" "batch 1: #1 #2"
+# What the list of merged pull requests says, at each length that a page or a limit could cut, whatever comes before the one that matters.
+cp "$GH_STATE" "$tmp/few"; asked() { python3 -IB -c 'import sys; sys.path.insert(0, ".team"); import wave; c = wave.Campaign(); c.load(); f = c.pull_requests("merged"); print(len(f), len({p["number"] for p in f}), [p["number"] for p in f if 1 in p["closes"]])'; }
+for n in 499 500 501 1200; do
+	state ".prs = ([range(1000; 1000 + $n) | {key: tostring, value: {state: \"MERGED\", labels: [], baseRefName: \"trunk\", headRefName: \"x\", body: \"\", updatedAt: (4000000000 - . | todate)}}] | from_entries) | .prs[\"$((999 + n))\"].closingIssuesReferences = [{number: 1, repository: {name: \"r\", owner: {login: \"o\"}}}]"
+	ok "merged, $n of them: all are read, once" "$(asked)" "$n $n [$((999 + n))]"
+done
+state '.meanwhile = ["2199", "2096-12-01T00:00:00Z"]'; ok "one jumps to the front while the pages are turned: not missed" "$(asked)" "1200 1200 [2199]"
+state '.prs[].updatedAt = "2096-12-01T00:00:00Z"'; ok "all changed in the same second: it ends" "$(asked)" "1200 1200 [2199]"
+state '.prs["2199"].updatedAt = "2001-01-01T00:00:00Z"'; ok "what is older than the campaign is not asked" "$(asked)" "1199 1199 []"
+state '.throttled = true'; before="$(jq .offered .team/journal/campaign/state.json)"; ok "GitHub stops in the middle: no conclusion" "$(next) $(is) $([ "$before" = "$(jq .offered .team/journal/campaign/state.json)" ]; echo $?)" "rc 1 working 0 0 0"
+cp "$tmp/few" "$GH_STATE"; next > /dev/null; state '.'
 opened 11 "Closes #1, closes #2" '["gate:requested"]'; ok "in the gate: nothing to hand out" "$(next) $(is)" " working 0 0"
 state '.prs["11"].isDraft = true'; ok "a draft in the gate: said" "$(next) $(is) $(why '#11 is a draft')" " blocked 0 0 1"
 state '.prs["11"] |= (.isDraft = false | .labels = ["gate:other"])'; ok "not a label of the gate: not in the gate" "$(next)" "batch 1: #1 #2 (continue pull request #11)"
@@ -209,6 +220,7 @@ ok "the reviewer had the product, the criteria and the merges" "$(grep -c 'thing
 ok "it names what is not met, and nobody"   "$(jq -r '.issues["900"].body' "$GH_STATE" | grep -c 'thing 2 works') $(jq -r '.issues["900"].body' "$GH_STATE" | grep -c 'thing 1 works') $(jq -r '.issues["900"].body' "$GH_STATE" | grep -c '@boss') $(jq -r '.issues["900"].labels | join(",")' "$GH_STATE")" "1 0 0 team-auto,P1"
 mark="$(jq -r '.issues["900"].body' "$GH_STATE" | sed -n 's/^<!-- nightpack \(.*\) -->$/\1/p')"
 jq --arg m "$mark" '.corrections = [] | .merged = {} | .pending = $m' .team/journal/campaign/state.json > "$tmp/s"; jq --argjson m "$(jq .merged .team/journal/campaign/state.json)" '.merged = $m' "$tmp/s" > .team/journal/campaign/state.json
+state '.issues += ([range(5000; 6200) | {key: tostring, value: {state: "CLOSED", body: "x"}}] | from_entries)'   # and much was opened since
 ok "stopped before writing it down: not opened twice" "$(next) $(jq '.issues | has("901")' "$GH_STATE")" "batch 3: #900 false"
 lands 13 "Closes #900"; night green; rm -f "$tmp/stdin"; ok "corrected: ALL is read again, on the new commit" "$(next) $(is) $(grep -c 'thing [123] works' "$tmp/stdin")" "batch 4: #901 working 0 2 3"
 lands 14 "Closes #901"; night green; ok "two corrections were not enough: a person" "$(next) $(is) $(why 'thing 2 works')" " blocked 0 2 1"
