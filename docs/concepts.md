@@ -174,6 +174,8 @@ about, and that changes everything:
 
 - **before**, an agent asks what is written about a file, and gets the two pages that matter;
 - **after an edit**, a hook shows them anyway;
+- **before handing over**, `kb.py touched` prints the paragraphs, from all pages, that cite a name or a file the change touches:
+  its author corrects what it has just made false;
 - **at the gate**, a page that points to a file that no longer exists is refused;
 - **over time**, `kb.py drift` lists the pages older than their code, and an agent sorts the outdated from the false.
 

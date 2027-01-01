@@ -52,7 +52,9 @@ the proof (commit, file and line, output), label it {{AUTOTEAM_PAUSE_LABEL}}, dr
 Dispatch all picked items **in parallel** via the Agent tool with `isolation: worktree`. The doer
 agents (`{{AUTOTEAM_DOERS}}`) are defined in `.claude/agents/` — match each issue to the doer whose
 domain (backend / frontend / infra / docs / data) fits. Each doer: verify worktree →
-`git fetch origin && git rebase origin/{{AUTOTEAM_BASE_BRANCH}}` → implement upstream + tests → self-validate → push →
+`git fetch origin && git rebase origin/{{AUTOTEAM_BASE_BRANCH}}` → implement upstream + tests → self-validate →
+if `scripts/knowledge/kb.py` exists, `python3 scripts/knowledge/kb.py touched origin/{{AUTOTEAM_BASE_BRANCH}}`: correct there, in the same pull request, each
+sentence that the change makes false, then `kb.py reindex`, and commit → push →
 open a PR whose body says `Closes #<n>`. Then steps 3–4 run **per item, independently**: do not block
 the batch on the slowest.
 

@@ -145,6 +145,39 @@ is "silent on bad input"         "0" "$(echo nonsense | bash scripts/knowledge/h
 git add .; git commit -qm concept; git worktree add -q "$tmp/wt" -b wt
 has "works from a worktree, with the main checkout's hook" "pay-once" "$(hook s4 Edit "$tmp/wt/src/pay.py")"
 
+echo "== what a change touches"
+touched() { kb touched "$@" 2>&1; }
+git checkout -q -b names trunk; mkdir -p knowledge/domain
+page() { printf -- "---\ntype: Reference\ntitle: %s\ndescription: d\ntimestamp: '2026-01-01T00:00:00+00:00'\n---\n\n%s\n" "$1" "$2" > "knowledge/domain/$1.md"; }
+printf 'def refund_order():\n    return LIMIT_DAYS\n\n\ndef other_thing():\n    pass\n' > src/refund.py
+page refunds "# Limits
+
+\`refund_order\` stops after 30 days.
+
+Nothing about code here.
+
+- \`other_thing\` is never called.
+- In \`src/refund.py\`, one file.
+| \`LIMIT_DAYS\` | 30 |"
+page prose 'The refund_order function, without backticks.'; page longer 'See `refund_orders` and `my_refund_order`.'
+git add .; git commit -qm names; git checkout -q -b names2
+is "nothing changed: nothing to read" "1" "$(touched names >/dev/null; echo $?)"
+sed -i.bak 's/LIMIT_DAYS$/2 * LIMIT_DAYS/' src/refund.py; rm src/*.bak; out="$(touched names)"
+has "not committed yet: the line that cites it" '| `LIMIT_DAYS` | 30 |' "$out"; has "and the file, with its heading" '[Limits]' "$out"
+is "not the paragraphs about something else" 0 "$(grep -c 'never called\|Nothing about\|stops after' <<< "$out")"
+sed -i.bak 's/refund_order()/give_back()/' src/refund.py; rm src/*.bak; git commit -qam renamed; out="$(touched names)"
+echo 'def other_thing(): pass' > src/brand_new.py; has "a new file that git does not know yet" 'never called' "$(touched names)"; rm src/brand_new.py
+has "a name that is gone" 'stops after 30 days' "$out"; is "only that name, in backticks" 0 "$(grep -c 'my_refund\|without backticks' <<< "$out")"
+is "the one that is gone comes first" '`refund_order` stops after 30 days.' "$(kb touched names --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["paragraphs"][0]["text"])')"
+has "what does not fit is counted" "2 more paragraph(s)" "$(touched names --max 40)"
+is "too long to print is not \"nothing\"" 0 "$(touched names --max 1 >/dev/null; echo $?)"
+git rm -q knowledge/domain/refunds.md; git commit -qm gone; git mv src/refund.py "src/re fund.py"; git commit -qm moved
+has "a finished change, with the pages of that day" 'stops after 30 days' "$(touched names..names2~2 --at names2~2)"
+has "a file that moved is a file that is gone" '`src/refund.py`, one file' "$(touched names2~1..names2 --at names2~2)"
+is "a day without a range too" 2 "$(touched names --at names >/dev/null; echo $?)"
+is "a range without its day is refused" 2 "$(touched names..names2 >/dev/null; echo $?)"; is "an unknown base is not \"nothing\"" 2 "$(touched nowhere >/dev/null; echo $?)"
+git checkout -q wt 2>/dev/null || git checkout -q trunk
+
 echo "== the gate"
 git checkout -q -b change; echo 'x = 2' > src/pay.py; echo z > "src/a b/new.py"; git add .; git commit -qm c
 out="$(bash scripts/knowledge/kb_gate.sh trunk 2>&1)"; is "a sound branch passes" 0 $?

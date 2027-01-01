@@ -38,6 +38,8 @@ Then add a log entry in `log.d/` and run `kb.py reindex`, which updates the area
 # What keeps it honest
 
 - After an agent edits a file, a hook shows it the concepts that claim this file.
+- `kb.py touched <base>` prints, from all pages, the paragraphs that cite something a change touches. Whoever makes the
+  change reads them and corrects what it makes false. Write names in backticks: that is how a sentence is found again.
 - `kb_gate.sh` refuses a malformed bundle, a dead path or link, and an outdated index.
 - `kb.py drift` lists concepts older than the code they describe. Older is not wrong: the
   `knowledge-curator` agent reads the commits and tells the two apart.

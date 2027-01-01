@@ -34,7 +34,9 @@ added, or about the same place, the approach is wrong, not the last detail. Do n
 That is not widening the change. Each patch on a patch is.
 
 ## 4. Check, push, answer
-Run the tests closest to what you changed, then the validate command when it is quick. Then:
+Run the tests closest to what you changed, then the validate command when it is quick. If `scripts/knowledge/kb.py` exists, run
+`python3 scripts/knowledge/kb.py touched origin/<base branch>`, correct each sentence there that this change makes false, then run
+`python3 scripts/knowledge/kb.py reindex`, and commit. Then:
 ```bash
 git push origin HEAD:<branch>
 ```

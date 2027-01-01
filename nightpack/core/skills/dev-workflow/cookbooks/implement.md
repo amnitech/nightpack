@@ -148,10 +148,11 @@ After ALL tasks are complete, run the full validation suite from the plan. Run o
 If the repo has a knowledge bundle:
 
 ```bash
-python3 scripts/knowledge/kb.py route $(git diff --name-only {base-branch}...HEAD)
+python3 scripts/knowledge/kb.py touched {base-branch}     # the paragraphs that cite something you changed
 ```
 
-A concept that is still true needs nothing. One that is now false is corrected in this same change. If
+A concept that is still true needs nothing. One that is now false is corrected in this same change: read each sentence, a
+page can be edited and keep the false one. If
 the work taught something durable (a root cause, a binding decision, a trap), use `/knowledge-capture`.
 
 ---

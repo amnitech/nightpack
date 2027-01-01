@@ -24,6 +24,7 @@ If that line is empty, this repo has no bundle: say so and work from the code.
 python3 scripts/knowledge/kb.py route src/api/orders.py     # what is written about this file: start here
 python3 scripts/knowledge/kb.py search refund idempotency   # have we met this before
 python3 scripts/knowledge/kb.py show <slug>                 # read one concept
+python3 scripts/knowledge/kb.py touched origin/main         # what is written about what you just changed: is it still true?
 python3 scripts/knowledge/kb.py drift                       # which concepts are older than their code
 ```
 
