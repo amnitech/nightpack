@@ -21,7 +21,20 @@ def git(*a):
     return subprocess.run(["git", "-C", ORIGIN, *a], capture_output=True, text=True).stdout.strip()
 
 
+def landed(n):
+    """Like GitHub: a pull request whose head was pushed to the base, inside a merge, is merged."""
+    pr = state["prs"][n]
+    if pr["state"] != "OPEN" or state.get("blind"): return
+    head, base = git("rev-parse", "-q", "--verify", "refs/heads/" + pr["headRefName"]), "refs/heads/" + pr["baseRefName"]
+    for line in git("log", "--first-parent", "--format=%H %P", "-200", base).split("\n"):
+        if head and line.split()[2:] == [head]:
+            pr["headRefOid"], pr["mergeCommit"], pr["state"] = head, {"oid": line.split()[0]}, "MERGED"
+            for i in pr.get("closingIssuesReferences", []): state["issues"][str(i["number"])]["state"] = "CLOSED"
+            save()
+
+
 def view(n):
+    landed(n)
     pr = dict(state["prs"][n], number=int(n))
     if pr["state"] == "OPEN":
         pr["headRefOid"] = git("rev-parse", "refs/heads/" + pr["headRefName"])
@@ -101,6 +114,13 @@ elif cmd == ["issue", "view"]:
     if args[2] not in state["issues"]: sys.exit("GraphQL: Could not resolve to an issue or pull request with the number of %s." % args[2])
     issue = dict({"comments": [], "state": "OPEN", "stateReason": ""}, **state["issues"][args[2]])
     answer(dict(issue, labels=[{"name": l} for l in issue.get("labels", [])]))
+elif cmd[0] == "api" and args[1].startswith("repos/{owner}/{repo}") and "/issues/" not in args[1]:
+    if "/rules/" in args[1]:   # the last thing asked before a push: "at_push" is what somebody does just then
+        if state.get("at_push"): now = state.pop("at_push"); save(); subprocess.run(now, shell=True, stdout=subprocess.DEVNULL)
+        if state.get("no_rules"): print('{"message":"%s"}' % state["no_rules"]); sys.exit("gh: " + state["no_rules"])
+        answer([{}] * state.get("rules", 0))
+    elif "/branches/" in args[1]: answer({"protected": state.get("protected", False)})
+    else: answer({"allow_merge_commit": not state.get("squash_only", False)})
 elif cmd[0] == "api":
     n = [a for a in args if a.startswith("repos/")][0].split("/issues/")[1].split("/")[0]
     if state["prs"][n].get("no_events"): sys.exit(1)

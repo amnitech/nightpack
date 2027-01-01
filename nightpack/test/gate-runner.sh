@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # gate-runner.sh — does a pull request get the verdict it deserves, and only that one?
 # Hermetic: a scratch repo, a fake `gh` with real state, stub reviewer and stub fixer. Needs jq.
-# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times | race | night | morning | alone | queue | order]   (default: all, in parallel)
+# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times | race | night | morning | alone | queue | order | land]   (default: all, in parallel)
 set -uo pipefail
-GROUPS_="verdicts limits waits config packet hidden wake times race night morning alone queue order"
+GROUPS_="verdicts limits waits config packet hidden wake times race night morning alone queue order land"
 if [ $# = 0 ]; then
 	out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT; rc=0
 	for g in $GROUPS_; do bash "$0" "$g" > "$out/$g" 2>&1 & eval "pid_$g=$!"; done
@@ -371,8 +371,55 @@ past 40 2 60 10 60 > $H; pr 206 .team/note.md x; run
 ok "$T0 a change to the gate is tested before a person gets it" "$(got 206) $(stages 206)" "OPEN human-required merge:0 tests:0 review:5 round:gate-edit"
 close 206
 }
-race() {
-T0='race:'
+land() {
+T0='land:'
+now_() { git -C "$ORIGIN" rev-parse trunk; }
+at_push() { jq --arg c "$1" '.at_push = $c' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; }
+put() { jq "$1" "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; }
+merges() { grep -c '^pr merge' "$GH_LOG"; }
+export AUTOTEAM_RECHECK_WAIT=0
+pr 301 src/l1.txt x '.title = "Add l1"'; was="$(now_)"; branch="$(git -C "$ORIGIN" rev-parse b301)"; run
+ok "$T0 what was tested is what is there"              "$(got 301) $(cat .team/journal/tested/$branch.merged) $(merges)" "MERGED gate:green $(now_) 0"
+ok "$T0 on the base it was tested on, one line in its history" "$(git -C "$ORIGIN" log -1 --format='%P %s' trunk)" "$was $branch Add l1 (#301)"
+ok "$T0 written down for the morning, deployed, its branch gone" "$(cat .team/journal/changes/$(now_).gate) $(git rev-parse HEAD) $(git ls-remote origin b301 | wc -l | tr -d ' ')" "301 $(now_) 0"
+
+git checkout -q -B other origin/trunk; echo y > src/theirs.txt; git add -f src/theirs.txt; git commit -qm theirs; git push -q origin other; git checkout -q trunk
+pr 302 src/l2.txt x; at_push "git -C $ORIGIN update-ref refs/heads/trunk refs/heads/other"; run
+ok "$T0 somebody pushed in the last second: refused, nothing unproven" "$(got 302) $(ls .team/journal/unproven 2>/dev/null) $(now_)" "OPEN gate:requested  $(git -C "$ORIGIN" rev-parse other)"
+run; ok "$T0 and it is tested on what they pushed, not reviewed again" "$(got 302) $(lines "$tmp/reviews") $(git -C "$ORIGIN" rev-parse trunk^1)" "MERGED gate:green 0 $(git -C "$ORIGIN" rev-parse other)"
+
+for how in 'protected = true' 'rules = 2' 'squash_only = true' 'no_rules = "Not Found"'; do
+	n=$(( ${n:-310} + 1 )); : > "$GH_LOG"; put ".$how"; pr $n src/l$n.txt x; run
+	ok "$T0 ${how%% =*}: GitHub makes the merge"          "$(got $n) $(merges) $(git -C "$ORIGIN" log -1 --format=%P trunk | wc -w | tr -d ' ')" "MERGED gate:green 1 1"; put "del(.${how%% =*})"
+done
+: > "$GH_LOG"; put '.no_rules = "Upgrade to GitHub Pro or make this repository public to enable this feature."'; pr 320 src/l20.txt x; run
+ok "$T0 a plan without rules has none"                 "$(got 320) $(merges)" "MERGED gate:green 0"; put 'del(.no_rules)'
+
+printf '#!/bin/sh\ngrep -q refs/heads/trunk && exit 1; exit 0\n' > "$ORIGIN/hooks/pre-receive"; chmod +x "$ORIGIN/hooks/pre-receive"; git fetch -q; : > "$GH_LOG"; pr 321 src/l21.txt x; run
+ok "$T0 this login may not push there: GitHub makes the merge" "$(got 321) $(merges)" "MERGED gate:green 1"; rm "$ORIGIN/hooks/pre-receive"
+printf '#!/bin/sh\nexit 1\n' > .git/hooks/pre-push; chmod +x .git/hooks/pre-push; : > "$GH_LOG"; git fetch -q; git checkout -q -B b322 origin/trunk; git checkout -q trunk; mv .git/hooks/pre-push "$tmp/hook"; pr 322 src/l22.txt x; mv "$tmp/hook" .git/hooks/pre-push; run
+ok "$T0 a hook for what people push does not stop it"   "$(got 322) $(merges)" "MERGED gate:green 0"; rm .git/hooks/pre-push
+
+pr 323 src/l23.txt x; git checkout -q b323; echo more >> src/l23.txt; git commit -qam more; git push -q origin b323:later; git checkout -q trunk; was="$(git -C "$ORIGIN" rev-parse b323)"
+at_push "git -C $ORIGIN update-ref refs/heads/b323 refs/heads/later"; was="$(now_)"; run
+ok "$T0 a commit pushed in the last second: nothing lands" "$(now_) $(ls .team/journal/changes/$(cat .team/journal/tested/$(git -C "$ORIGIN" rev-parse b323^).merged).gate 2>/dev/null | wc -l | tr -d ' ')" "$was 0"
+run; run; ok "$T0 and both are judged, then merged"     "$(got 323) $(git -C "$ORIGIN" show trunk:src/l23.txt | paste -sd' ' -)" "MERGED gate:green x more"
+n=330; for now in '.labels += ["paused"]' '.labels += ["Human-required"]' '.isDraft = true' '.state = "CLOSED"' '.baseRefName = "other"'; do
+	n=$((n + 1)); pr $n src/l$n.txt x; was="$(now_)"; at_push "jq '.prs[\"$n\"] |= ($now)' $GH_STATE > $tmp/s2 && mv $tmp/s2 $GH_STATE"; run
+	ok "$T0 in the last second, $now: nothing lands"       "$(now_) $(git ls-remote origin b$n | wc -l | tr -d ' ')" "$was 1"; close $n
+done
+pr 340 src/l40.txt x; was="$(now_)"; at_push "echo stop > $tmp/repo/.team/PAUSE"; run; ok "$T0 or the kill-switch" "$(now_)" "$was"; rm .team/PAUSE; close 340
+pr 341 src/l41.txt x; git fetch -q; was="$(git rev-parse origin/trunk^1)"; at_push "git -C $ORIGIN update-ref refs/heads/trunk $was"; run
+ok "$T0 the base was put back to an older commit: it stays there" "$(now_)" "$was"; close 341; git fetch -q; git reset -q --hard origin/trunk
+pr 342 src/l42.txt x '.statusCheckRollup = [{name: "ci", status: "COMPLETED", conclusion: "SUCCESS"}]'; git -c user.name=me commit -q --allow-empty -m x; git reset -q --hard HEAD~1; ( unset GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL; run )
+ok "$T0 nobody is named on this machine: the author is" "$(got 342) $(git -C "$ORIGIN" log -1 --format='%an %cn' trunk)" "MERGED gate:green t t"
+pr 324 src/l24.txt x; put '.blind = true'; run
+ok "$T0 GitHub is late to see it: said, its branch kept" "$(grep -c 'MERGED PR #324' "$tmp/out") $(git ls-remote origin b324 | wc -l | tr -d ' ') $(git -C "$ORIGIN" show trunk:src/l24.txt)" "1 1 x"
+run; ok "$T0 meanwhile it waits, and is not judged again" "$(got 324) $(grep -c 'already in trunk' "$tmp/out")" "OPEN gate:green 1"
+put 'del(.blind)'; run; ok "$T0 and nothing is done twice" "$(got 324) $(git -C "$ORIGIN" log --format=%s trunk | grep -c '#324')" "MERGED gate:green 1"
+}
+race() {   # when GitHub makes the merge
+T0='race:'; jq '.squash_only = true' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"
 moves() {  # file content: someone else's commit, ready to land during the next merge
 	git fetch -q; git checkout -q -B other origin/trunk; mkdir -p src; echo "$2" > "$1"; git add -f "$1"; git commit -qm other; git push -q -f origin other; git checkout -q trunk
 	jq '.race = "other"' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"
@@ -573,7 +620,7 @@ git mv src/helper.sh .team/helper.sh 2>/dev/null || { cp src/helper.sh .team/; g
 ok "$T0 an edit that git carries into .team/: a person" "$(got 109)" "OPEN human-required"
 close 109
 all 'AUTOTEAM_PREPARE_CMD="mkdir build"'; seq 40 > src/h2.sh; git add -f src/h2.sh; git commit -qm h2; git push -q origin trunk; pr 113 src/h2.sh "carried"
-git fetch -q; git checkout -q -B race origin/trunk; mv src/h2.sh .team/h2.sh; git add -f -A src/h2.sh .team/h2.sh; git commit -qm "move it"; git push -q -f origin race; git checkout -q trunk; jq '.race = "race"' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; run
+git fetch -q; git checkout -q -B race origin/trunk; mv src/h2.sh .team/h2.sh; git add -f -A src/h2.sh .team/h2.sh; git commit -qm "move it"; git push -q -f origin race; git checkout -q trunk; jq '.race = "race" | .squash_only = true' "$GH_STATE" > "$tmp/s" && mv "$tmp/s" "$GH_STATE"; run
 ok "$T0 carried into .team/ in the last second: everything stops" "$(got 113) $(grep -c 'changed .team/' .team/PAUSE)" "MERGED gate:green 1"
 rm -f .team/PAUSE; run; git pull -q --ff-only origin trunk
 mkdir -p notes scripts/knowledge; seq 40 > notes/ex.txt; echo 'true' > scripts/knowledge/kb_gate.sh; git add -f notes scripts; git commit -qm notes; git push -q origin trunk; pr 114 notes/ex.txt "carried" '.statusCheckRollup = [{context: "ci", state: "PENDING"}]'; run
@@ -701,5 +748,5 @@ config 'AUTOTEAM_VALIDATE_CMD="bash scripts/check.sh # new rule"'; pr 163 src/y3
 ok "each uses the rules on the base when its turn comes" "$(got 162) $(grep -c 'new rule' .team/journal/gates/163-1.log)" "MERGED gate:green 1"
 ok "nothing left behind"                                "$(git worktree list | wc -l | tr -d ' ') $(ls "$tmp" | grep -c '^tmp\.')" "1 0"
 }
-case "$1" in verdicts|limits|waits|packet|hidden|wake|times|race|night|morning|alone|queue|order) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
+case "$1" in verdicts|limits|waits|packet|hidden|wake|times|race|night|morning|alone|queue|order|land) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
 exit "$failed"

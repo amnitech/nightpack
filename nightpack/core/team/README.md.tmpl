@@ -74,7 +74,7 @@ change its own judge.
 {{AUTOTEAM_PROTECTED_PATHS}}.
 
 ## Git discipline
-Worktree per task (never the shared checkout) · squash-merge · no force-push · no rebase of `{{AUTOTEAM_BASE_BRANCH}}` ·
+Worktree per task (never the shared checkout) · each change lands as one merge, the one that was tested · no force-push · no rebase of `{{AUTOTEAM_BASE_BRANCH}}` ·
 never `--no-verify`: the repo's own hooks hold for agents too · merge via `.team/merge_pr.sh`, which only the gate runner calls. No `--reload`; one
 strategic service restart after merge if needed.
 
