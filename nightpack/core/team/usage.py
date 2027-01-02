@@ -279,8 +279,11 @@ class Usage:
     def pulls(self, runs):
         fields = "number title state createdAt closedAt mergedAt baseRefName isCrossRepository url body closingIssuesReferences(first: 100) {nodes {number repository {nameWithOwner}}}"
         known = self.load("usage-pulls.json", {})
+        last = {}
+        for one in runs:
+            last[one["pr"]] = max(last.get(one["pr"], 0), one["start"])
         # Merged is for good. One that was only closed can be opened again.
-        final = {n for n, one in known.items() if one["state"] == "MERGED" or one["state"] == "CLOSED" and one["closed"] < time.time() - 30 * 86400}
+        final = {n for n, one in known.items() if one["state"] == "MERGED" or one["state"] == "CLOSED" and last.get(n, 0) <= one["closed"] < time.time() - 30 * 86400}
         numbers = sorted({one["pr"] for one in runs if one["pr"] != "-"} - final | {n for n in known if n not in final}, key=int)
         ends = {}
         for n in final:
