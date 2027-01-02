@@ -27,7 +27,7 @@ sed -i "s|\$TEST_DIR|$tmp|g" "$tmp/bin/"*   # cron hands down no variable, and n
 chmod +x "$tmp/bin/"*; export PATH="$tmp/bin:$PATH"
 git init -q --bare "$tmp/o.git" 2>/dev/null; git init -q "$tmp/my repo" 2>/dev/null; cd "$tmp/my repo" || exit 1
 git checkout -q -b main; git remote add origin "$tmp/o.git"; git commit -q --allow-empty -m base; git push -q origin main
-mkdir -p .team; cp "$KIT"/core/team/*.sh "$KIT/core/team/control.py" "$KIT/core/team/limit.py" "$KIT/core/team/knowledge.py" "$KIT"/core/team/*_prompt.md "$KIT/core/team/closes.jq" .team/
+mkdir -p .team; cp "$KIT"/core/team/*.sh "$KIT/core/team/control.py" "$KIT/core/team/limit.py" "$KIT/core/team/knowledge.py" "$KIT/core/team/usage.py" "$KIT"/core/team/*_prompt.md "$KIT/core/team/closes.jq" .team/
 sed -e "s|^AUTOTEAM_REPO=.*|AUTOTEAM_REPO='$PWD'|" -e "s|^AUTOTEAM_PATH_PREPEND=.*|AUTOTEAM_PATH_PREPEND='$tmp/bin'|" -e "s|^AUTOTEAM_VALIDATOR_CMD=.*|AUTOTEAM_VALIDATOR_CMD=reviewer|" "$KIT/core/team/autoteam.config.example.sh" > .team/autoteam.config.sh
 arm() { "$KIT/core/arm.sh" "$PWD" "$@" > "$tmp/out" 2>&1; }
 n() { grep -c "$1" "$tmp/cron" 2>/dev/null || true; }

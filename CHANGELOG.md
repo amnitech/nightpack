@@ -4,6 +4,10 @@
 
 **To upgrade a repo set up earlier:** `touch .team/PAUSE`, commit what you have, then run `python3 nightpack/core/install.py <repo> loop --theirs`. Your config is kept and gets the new settings; the scripts are replaced (git has yours). Look at `git diff`, and check two settings: `AUTOTEAM_BASE_BRANCH` is new, and `AUTOTEAM_VALIDATE_CMD` must be a shell command, no longer a slash command like `/validate`. Commit and push to the base branch, run `nightpack/core/arm.sh <repo>` to add the new cron line, and remove the pause. You can delete `.team/render.sh` and the two `.tmpl` files. Later updates are the same command without `--theirs`.
 
+### What a finished issue takes
+
+- `gate_runner.sh --costs` and the morning page: what a typical finished issue took, the three that took most, and the part that went to repairs and to pull requests closed without merging. It reads the files that Claude Code and Codex leave of each session; how agents are started does not change. What is not known is said to be unknown.
+
 ### Setup is a program, and so is updating
 
 - New `core/install.py`. Before, an agent followed a list of files to copy and rules to translate. Now it reads the repo and talks with you; the script writes. Running it again is how you update: files you never touched are updated, files you edited are kept and named, new settings are appended to your config.

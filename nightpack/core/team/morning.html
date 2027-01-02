@@ -42,6 +42,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #22
 <div id="campaign"></div>
 <div id="changes"></div>
 <div id="knowledge"></div>
+<div id="costs"></div>
 <div id="done" hidden><button id="read">I have read this</button><p id="note"></p></div>
 </main>
 <script>
@@ -177,6 +178,24 @@ function knowledge(k){
   }
   $('#knowledge').append(box);
 }
+function costs(c){
+  $('#costs').replaceChildren();
+  if(!c||!c.unread&&!c.runs&&!c.unknown) return;
+  const box=node('section',''), percent=n=>Math.round(100*n)+'%', size=n=>n>=1e6?(n/1e6).toFixed(1)+' million':Math.round(n/1e3)+' thousand';
+  if(c.unread) box.append(node('h2','What the agents used'),node('p','It could not be read.'));
+  else{
+    const fixes=(c.parts.find(p=>p.role==='fix')||{share:0}).share, more=node('details',''), ul=node('ul','');
+    for(const one of c.parts) ul.append(node('li',percent(one.share)+' '+one.name));
+    more.append(node('summary','Where it went'),ul);
+    if(c.finished>2){ const top=node('ul',''); for(const one of c.top) top.append(node('li','#'+one.issue+' '+one.title+': '+one.times.toFixed(1)+' times the typical one, '+percent(one.fixes)+' of it repairs')); more.append(node('p','The issues that took most:'),top); }
+    if(c.unknown) more.append(node('p',count(c.unknown,'run','runs')+' left no numbers, and '+(c.unknown===1?'is':'are')+' not counted.'));
+    if(c.unpriced.length) more.append(node('p','Not counted, no price known here: '+c.unpriced.join(', ')+'.'));
+    more.append(node('small','As of '+when(c.at)+'. Models are compared by their public prices. That is not what you pay with a subscription.'));
+    box.append(node('h2',count(c.finished,'issue','issues')+' finished in '+c.days+' days'),
+      node('p',(c.finished?'A typical one took '+size(c.read)+' tokens read and '+size(c.written)+' written. ':'')+(c.measured?percent(fixes)+' of all the agents used went to repairs after a refusal, and '+percent(c.lost)+' to pull requests closed without merging.':'What the agents used could not be measured.')),more);
+  }
+  $('#costs').append(box);
+}
 let through=null;
 async function load(){
   try{
@@ -184,7 +203,7 @@ async function load(){
     if(!response.ok) throw Error();
     const page=await response.json();
     $('#changes').replaceChildren(); $('#done').hidden=true;
-    yours(page); campaign(page.campaign); knowledge(page.knowledge);
+    yours(page); campaign(page.campaign); knowledge(page.knowledge); costs(page.costs);
     if(page.state!=='ok') return verdict('','The morning page is not started','Set AUTOTEAM_MORNING to 1. The first day starts at the next pass of the gate.');
     const passed=page.nights?page.items.filter(i=>i.passed):[];
     const waiting=page.nights?page.items.filter(i=>!i.passed):page.items;

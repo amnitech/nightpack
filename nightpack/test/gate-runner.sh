@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # gate-runner.sh — does a pull request get the verdict it deserves, and only that one?
 # Hermetic: a scratch repo, a fake `gh` with real state, stub reviewer and stub fixer. Needs jq.
-# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times | race | night | morning | alone | queue | order | land | train | solo | broken | lore | mend]   (default: all, in parallel)
+# Usage: bash nightpack/test/gate-runner.sh [verdicts | limits | waits | config | packet | hidden | wake | times | race | night | morning | alone | queue | order | land | train | solo | broken | lore | mend | costs]   (default: all, in parallel)
 set -uo pipefail
-GROUPS_="verdicts limits waits config packet hidden wake times race night morning alone queue order land train solo broken lore mend"
+GROUPS_="verdicts limits waits config packet hidden wake times race night morning alone queue order land train solo broken lore mend costs"
 if [ $# = 0 ]; then
 	out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT; rc=0
 	for g in $GROUPS_; do bash "$0" "$g" > "$out/$g" 2>&1 & eval "pid_$g=$!"; done
@@ -1035,5 +1035,128 @@ config 'AUTOTEAM_VALIDATE_CMD="bash scripts/check.sh # new rule"'; pr 163 src/y3
 ok "each uses the rules on the base when its turn comes" "$(got 162) $(grep -c 'new rule' .team/journal/gates/163-1.log)" "MERGED gate:green 1"
 ok "nothing left behind"                                "$(git worktree list | wc -l | tr -d ' ') $(ls "$tmp" | grep -c '^tmp\.')" "1 0"
 }
-case "$1" in verdicts|limits|waits|packet|hidden|wake|times|race|night|morning|alone|queue|order|land|train|solo|broken|lore|mend) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
+costs() {
+T0='costs:'; J=.team/journal; C="$HOME/.claude/projects"; export AUTOTEAM_REPO="$tmp/repo" AUTOTEAM_BASE_BRANCH=trunk AUTOTEAM_WORKTREE_PREFIX=wt
+unset CLAUDE_CONFIG_DIR CODEX_HOME
+mv "$tmp/bin/gh" "$tmp/bin/gh.all"; cat > "$tmp/bin/gh" <<'S'
+#!/usr/bin/env python3
+"""The state of pull requests and issues, as GraphQL gives it for each name asked."""
+import json, os, re, sys
+query = next((a[6:] for a in sys.argv if a.startswith("query=")), None)
+if query is None: os.execv(sys.argv[0] + ".all", [sys.argv[0] + ".all"] + sys.argv[1:])
+at = os.environ["T"]; open(at + "/asks", "a").write("x\n")
+if os.path.exists(at + "/gh-down"): sys.exit("gh: no network")
+state = json.load(open(at + "/hub.json")); out = {}
+def pull(n):
+    one = state["prs"][n]
+    return dict(number=int(n), title="t", state=one["state"], createdAt=one.get("from", state["day"]), closedAt=one.get("to"), mergedAt=None, baseRefName=one.get("base", "trunk"), headRefName=one["branch"], isCrossRepository=one.get("fork", False),
+                url="https://x/o/r/pull/" + n, body=one.get("body", ""), closingIssuesReferences=dict(nodes=[dict(number=i, repository=dict(nameWithOwner=r)) for i, r in one.get("links", [])]))
+for key, n in re.findall(r'(p[0-9]+): pullRequest\(number: ([0-9]+)\)', query): out[key] = pull(n) if n in state["prs"] else None
+for key, name in re.findall(r'(b[0-9]+): pullRequests\(headRefName: ("[^"]*")', query): out[key] = dict(nodes=[pull(n) for n, one in state["prs"].items() if one["branch"] == json.loads(name)])
+for key, n in re.findall(r'(i[0-9]+): issue\(number: ([0-9]+)\)', query): out[key] = dict(number=int(n), title="Issue " + n, **dict(dict(closedAt=state["day"].replace(state["day"][:4], "2099", 1)), **state["issues"][n])) if n in state["issues"] else None
+print(json.dumps(dict(data=dict(repository=out))))
+S
+chmod +x "$tmp/bin/gh"
+cat > "$tmp/make.py" <<'P'
+import datetime, json, os, re, sys, time
+home, repo = os.environ["HOME"], os.environ["AUTOTEAM_REPO"]; wt = os.path.dirname(repo) + "/wt-"; M = 1000000
+ago = lambda h: datetime.datetime.fromtimestamp(time.time() - h * 3600, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+def claude(cwd, name, said, answers, entry="sdk-cli", sub=None, meta=None, h=5, tail=""):
+    d = home + "/.claude/projects/" + re.sub("[^A-Za-z0-9]", "-", cwd) + "/" + (name + "/subagents/" if sub else ""); os.makedirs(d, exist_ok=True)
+    with open(d + (sub or name) + ".jsonl", "w") as f:
+        f.write(json.dumps(dict(type="user", cwd=cwd, entrypoint=entry, gitBranch="trunk", timestamp=ago(h), message=dict(content=said))) + "\n")
+        for i, (branch, model, new, c5, c60, cached, out) in enumerate(answers):
+            for part in (out // 2, out):   # one answer, written down twice: the first time with half of it
+                f.write(json.dumps(dict(type="assistant", cwd=cwd, gitBranch=branch, timestamp=ago(h - 1), message=dict(id="m%d" % i, model=model, usage={} if out < 0 else dict(
+                    input_tokens=new, cache_creation_input_tokens=c5 + c60, cache_creation=dict(ephemeral_1h_input_tokens=c60), cache_read_input_tokens=cached, output_tokens=part)))) + "\n")
+        f.write(tail)
+    if meta: open(d + sub + ".meta.json", "w").write(json.dumps(meta))
+def codex(cwd, name, total, h=4, by="codex_exec"):
+    d = home + "/.codex/sessions/" + time.strftime("%Y/%m/%d"); os.makedirs(d, exist_ok=True)
+    with open(d + "/rollout-" + name + ".jsonl", "w") as f:
+        f.write(json.dumps(dict(type="session_meta", timestamp=ago(h), payload=dict(id=name, cwd=cwd, originator=by))) + "\n" + json.dumps(dict(type="turn_context", timestamp=ago(h), payload=dict(model="gpt-6.3-astra"))) + "\n")
+        for t in ([dict(input_tokens=1, output_tokens=1), total] if total else []): f.write(json.dumps(dict(type="event_msg", timestamp=ago(h), payload=dict(type="token_count", info=dict(total_token_usage=t)))) + "\n")
+exec(open(sys.argv[1]).read())
+P
+make() { cat > "$tmp/what"; python3 "$tmp/make.py" "$tmp/what"; }
+use() { python3 .team/usage.py "$@" > "$tmp/out" 2>&1; }
+cost() { jq -c "$1" $J/costs.json; }
+# Opus: 4 dollars a million new, 20 written. So 1M new = 4, 1M written = 20.
+make <<'P'
+lead = "# Orchestrator Playbook\nGo."
+claude(repo, "L1", lead, [("trunk", "claude-opus-5-6", M, 0, 0, 0, 0)])                                                                  # 4, for two pull requests
+claude(repo, "L1", lead, [("trunk", "claude-opus-5-6", M, 0, 0, 0, 0), ("fix/a", "claude-opus-5-6", 0, 0, 0, 0, M)], sub="agent-a", meta=dict(worktreePath="/w"))   # 24 for a, its start included
+claude(repo, "L1", lead, [("fix/b", "claude-opus-5-6", 0, 0, 0, 0, M), ("fix/c", "claude-opus-5-6", 0, 0, 0, 0, M)], sub="agent-b", meta=dict(worktreePath="/w"))    # 20 each for b and c
+claude(repo, "L1", lead, [("fix/a", "claude-sonnet-5-6", 0, M, M, 10 * M, 0)], sub="agent-r", meta=dict(agentType="code-reviewer"))     # 2.5 + 4 + 1 = 7.5
+claude(wt + "fix-1", "F1", "You are a fresh fixer", [("HEAD", "claude-opus-5-6", 0, 0, 0, 0, M // 2)], tail='{"type": "assist')         # 10, stopped halfway
+claude(repo, "MINE", "hello", [("trunk", "claude-opus-5-6", 9 * M, 0, 0, 0, 9 * M)], entry="cli"); claude(wt + "fix-1", "MINE2", "hello", [("HEAD", "claude-opus-5-6", 9 * M, 0, 0, 0, 9 * M)], entry="cli")
+claude(repo, "OTHER", "summarize", [("trunk", "claude-opus-5-6", 9 * M, 0, 0, 0, 9 * M)]); claude(repo + "-too", "NEXT", lead, [("trunk", "claude-opus-5-6", 9 * M, 0, 0, 0, 9 * M)])
+codex(wt + "gate-1", "C1", dict(input_tokens=2 * M, cached_input_tokens=M, output_tokens=0)); codex(wt + "gate-1", "C4", dict(input_tokens=9 * M, output_tokens=9 * M), by="codex_cli"); codex("/elsewhere/wt-gate-1", "C2", dict(input_tokens=9 * M, output_tokens=9 * M)); codex(wt + "gate-1", "C3", None)   # 8.4
+json.dump(dict(day=ago(6), prs={"1": dict(branch="fix/a", state="MERGED", to=ago(1), body="Fixes #11"), "2": dict(branch="fix/b", state="MERGED", to=ago(1), links=[[12, "o/r"], [13, "O/R"], [99, "else/where"]]),
+    "3": dict(branch="fix/c", state="CLOSED", to=ago(1), body="closes #14"), "4": dict(branch="fix/a", state="MERGED", **{"from": ago(99), "to": ago(90)}), "5": dict(branch="fix/a", state="MERGED", to=ago(1), fork=True, body="closes #15")},
+    issues={"11": dict(state="CLOSED", stateReason="COMPLETED"), "12": dict(state="CLOSED", stateReason="COMPLETED"), "13": dict(state="OPEN", stateReason="REOPENED")}), open(os.environ["T"] + "/hub.json", "w"))
+P
+use report; ok "$T0 two are finished, one was opened again"  "$? $(cost '[.finished, [.top[].issue]]')" "0 [2,[11,12]]"
+# 11: 4/3 handing out + 24 + 7.5 + 10 + 8.4 = 51.23. 12: half of 4/3 + 20 = 10.67. All: 4 + 24 + 40 + 7.5 + 10 + 8.4 = 93.9
+ok "$T0 each run where it belongs"                    "$(cost '[.parts[] | [.role, (.share * 939 | round)]]')" '[["code",640],["help",75],["review",84],["fix",100],["lead",40]]'
+ok "$T0 an issue takes its part of what was shared"   "$(cost '[.top[] | [(.times * 30.95 * 100 | round), .shared, (.fixes * 1000 | round)]]')" '[[5123,false,195],[1067,true,0]]'
+ok "$T0 what was closed without merging"              "$(cost '[.lost_prs, (.lost * 93.9 * 100 | round)]')" '[[3],2133]'
+ok "$T0 no numbers: unknown, not zero"                "$(cost '[.unknown, .runs, .unpriced]')" '[1,7,[]]'
+ok "$T0 yours, and those of other repos, are not read" "$(cut -f2 $J/usage.tsv | sort -u | paste -sd' ' -)" "C1 C3 F1 L1 L1/agent-a L1/agent-b L1/agent-r"
+ok "$T0 and nothing that was said is kept"            "$(grep -rlE 'fresh fixer|Playbook|hello' $J/usage* $J/costs.json | wc -l | tr -d ' ')" 0
+ok "$T0 to read"                                      "$(grep -c -e '^last 7 days: 7 agent runs, 2 finished' -e '#11  1.7 times that, 20% of it repairs' -e 'without merging: #3$' -e '^unknown, not counted: 1' "$tmp/out")" 4
+lines $J/usage.tsv > /dev/null; before="$(grep -c . $J/usage.tsv)"; : > "$tmp/asks"; use collect; use sum
+ok "$T0 again: nothing is read twice, and little is asked" "$(grep -c . $J/usage.tsv) $(cost .finished) $(grep -c x "$tmp/asks")" "$before 2 2"
+echo 'claude(wt + "fix-1", "F1", "You are a fresh fixer", [("HEAD", "claude-opus-5-6", 0, 0, 0, 0, M // 2), ("HEAD", "claude-opus-5-6", 0, 0, 0, 0, M)])
+claude(wt + "change", "N1", "text", [("HEAD", "claude-next-9", 0, 0, 0, 0, M)])' | make; use collect; use sum
+ok "$T0 one that went on is counted once, whole"      "$(cost '[.parts[] | select(.role == "fix") | .share * (93.9 + 20) * 10 | round]') $(cost '[.runs, .unpriced]')" '[300] [8,["claude-next-9"]]'
+printf '1\t1\t1\ts\tb\tt\treview\t9\t0\n' > $J/stages.tsv; for _ in 1 2 3; do printf '%s\t1\t1\ts\tb\tt\treview\t9\t0\n' "$(date +%s)" >> $J/stages.tsv; done; use sum
+ok "$T0 a review by another tool is unknown too"      "$(cost .unknown)" 2; rm $J/stages.tsv
+m="$(python3 .team/usage.py mark)"; mkdir -p "$tmp/$m"; echo "
+claude('/tmp/${m}scenarios-11-abc', 'S1', 'x', [('', 'claude-opus-5-6', M, 0, 0, 0, 0)]); claude('/tmp/np-0123456789-scenarios-11-abc', 'S2', 'x', [('', 'claude-opus-5-6', M, 0, 0, 0, 0)])
+codex('/tmp/${m}wave-abc/product', 'W1', dict(input_tokens=M, output_tokens=0)); codex('/tmp/${m}knowledge-abc', 'K1', dict(input_tokens=M, output_tokens=0))" | make; use collect
+ok "$T0 in a temporary folder, its name says whose it is" "$(grep -E '	(S|W|K)[0-9]	' $J/usage.tsv | cut -f5,8 | sort | paste -sd' ' - | tr '\t' :)" "knowledge:- scenarios:11 wave:-"
+rm $J/usage* $J/costs.json; rm -r "$HOME/.claude" "$HOME/.codex"; cp "$tmp/hub.json" "$tmp/hub.kept"; make <<'P'
+# The name fix/a had a pull request, closed 3 hours ago. Since then somebody uses it again.
+claude(repo, "L1", "# Orchestrator Playbook", [("trunk", "claude-opus-5-6", 0, 0, 0, 0, M)], h=9)
+claude(repo, "L1", "x", [("fix/a", "claude-opus-5-6", 0, 0, 0, 0, M)], sub="old", meta=dict(worktreePath="/w"), h=8)
+json.dump(dict(day=ago(9), prs={"1": dict(branch="fix/a", state="MERGED", to=ago(3), body="Fixes #11, closes #99999999999999999999999")}, issues={"11": dict(state="CLOSED", stateReason="COMPLETED")}), open(os.environ["T"] + "/hub.json", "w"))
+P
+use collect; use sum; ok "$T0 a number that no issue can have"  "$(cost '[.finished, .top[0].written]')" '[1,2000000]'
+make <<'P'
+hub = json.load(open(os.environ["T"] + "/hub.json")); hub["prs"]["7"] = dict(branch="fix/a", state="OPEN", body="closes #17"); json.dump(hub, open(os.environ["T"] + "/hub.json", "w"))
+lead = "# Orchestrator Playbook"; claude(repo, "L2", lead, [("trunk", "claude-opus-5-6", 0, 0, 0, 0, M)], h=2)
+claude(repo, "L2", "x", [("fix/a", "claude-opus-5-6", 0, 0, 0, 0, M), ("trunk", "claude-opus-5-6", 0, 0, 0, 0, M), ("fix/z", "claude-opus-5-6", 0, 0, 0, 0, M), ("trunk", "claude-opus-5-6", 0, 0, 0, 0, M)], sub="new", meta=dict(worktreePath="/w"), h=2)
+P
+use collect; use sum; ok "$T0 a branch name used again is another pull request" "$(cost '[.finished, .top[0].written, .top[0].prs]')" '[1,2000000,[1]]'
+ok "$T0 back on the base: for the next branch, or the last" "$(awk -F'\t' '$2 == "L2/new" {print $7, $15}' $J/usage.tsv | paste -sd' ' -)" "fix/a 1000000 fix/z 3000000"
+make <<'P'
+claude(wt + "fix-1", "E1", "x", [("HEAD", "claude-opus-5-6", 0, 0, 0, 0, M), ("HEAD", "claude-opus-5-6", 0, 0, 0, 0, -1)], h=8)
+claude(wt + "fix-2", "E2", "x", []); open(home + "/.claude/projects/" + re.sub("[^A-Za-z0-9]", "-", wt + "fix-2") + "/E2.jsonl", "w").write('{"type": "summary"}\n{"ty')
+codex(wt + "gate-1", "C9", dict(input_tokens=M, output_tokens=0)); d = home + "/.codex/sessions/" + time.strftime("%Y/%m/%d") + "/rollout-C9.jsonl"
+open(d, "a").write(json.dumps(dict(type="turn_context", timestamp=ago(3), payload=dict(model="gpt-6.1-sol"))) + "\n" + json.dumps(dict(type="event_msg", timestamp=ago(3), payload=dict(type="token_count", info=dict(total_token_usage=dict(input_tokens=3 * M, output_tokens=M))))) + "\n")
+P
+use collect; ok "$T0 an answer without numbers: that part is unknown" "$(awk -F'\t' '$2 == "E1" {print $10, $15}' $J/usage.tsv | paste -sd' ' -)" "claude-opus-5-6 1000000 - -"
+ok "$T0 two models in one session, each its own"      "$(awk -F'\t' '$2 == "C9" {print $10, $11, $15}' $J/usage.tsv | paste -sd' ' -)" "gpt-6.3-astra 1000000 0 gpt-6.1-sol 2000000 1000000"
+echo 'claude(wt + "fix-2", "E2", "x", [("HEAD", "claude-opus-5-6", 0, 0, 0, 0, M)])' | make; use collect
+ok "$T0 read too early: read again when it says whose it is" "$(grep -c '	E2	' $J/usage.tsv)" 1
+make <<'P'
+lead = "# Orchestrator Playbook"; claude(repo, "L5", lead, [("trunk", "claude-opus-5-6", 0, 0, 0, 0, M)], h=100)
+claude(repo, "L5", "x", [("worktree-w", "claude-opus-5-6", 0, 0, 0, 0, M)], sub="w", meta=dict(worktreePath="/w"), h=100); claude(repo, "L5", "x", [("trunk", "claude-opus-5-6", 0, 0, 0, 0, M)], sub="h", h=100)
+json.dump(dict(day=ago(200), prs={"21": dict(branch="worktree-w", state="CLOSED", to=ago(50), body="closes #31, closes #32")}, issues={"11": dict(state="CLOSED", stateReason="COMPLETED"), "31": dict(state="CLOSED", stateReason="COMPLETED"), "32": dict(state="CLOSED", stateReason="COMPLETED", closedAt=ago(60))}), open(os.environ["T"] + "/hub.json", "w"))
+P
+use collect; use sum; a="$(cost '[.finished, .lost_prs]')"; jq '.prs["21"].state = "MERGED"' "$tmp/hub.json" > "$tmp/s" && mv "$tmp/s" "$tmp/hub.json"; use sum
+ok "$T0 closed, then opened again and merged; its other issue was closed before" "$a $(cost '[.finished, .lost_prs, (.top[] | [.issue, .written])]')" '[1,[21]] [2,[],[11,4000000],[31,1500000]]'
+for _ in 1 2 3 4; do python3 .team/usage.py report > /dev/null 2>&1 & done; wait; use sum; ok "$T0 several at once" "$? $(cut -f1,2,7,10 $J/usage.tsv | sort | uniq -d | wc -l | tr -d ' ') $(cost .finished)" "0 0 2"
+cp "$tmp/hub.kept" "$tmp/hub.json"
+cp $J/costs.json "$tmp/kept"; : > "$tmp/gh-down"; use sum; rc=$?
+ok "$T0 GitHub is away: the last numbers stay, and it says so" "$rc $(cmp $J/costs.json "$tmp/kept" && echo same) $(grep -c 'no network' "$tmp/out")" "1 same 1"
+run; ok "$T0 and the gate goes on"                    "$? $(grep -c 'what the agents used is not known: .*no network' "$tmp/out")" "0 1"
+rm "$tmp/gh-down"; run; ok "$T0 not asked again at each wake" "$(grep -c 'not known' "$tmp/out") $(cmp $J/costs.json "$tmp/kept" && echo same)" "0 same"
+touch -t 202001010000 $J/usage.last; run; ok "$T0 but a few times a day" "$(cmp -s $J/costs.json "$tmp/kept"; echo $?)" 1
+rm $J/usage.tsv; echo '{' > $J/usage-seen.json; use report; ok "$T0 lost: read again from the start" "$? $(grep -c . $J/usage.tsv)" "0 13"
+.team/gate_runner.sh --costs > "$tmp/out" 2>&1; ok "$T0 by hand"     "$? $(grep -c 'finished issue' "$tmp/out")" "0 2"
+rm -rf "$HOME/.claude" "$HOME/.codex" $J/usage* $J/costs.json; use report; ok "$T0 nothing yet: it says so"   "$? $(head -1 "$tmp/out")" "0 last 7 days: 0 agent runs, 0 finished issue(s)"
+}
+case "$1" in verdicts|limits|waits|packet|hidden|wake|times|race|night|morning|alone|queue|order|land|train|solo|broken|lore|mend|costs) "$1" ;; config) configs ;; *) echo "unknown group: $1" >&2; exit 2 ;; esac
 exit "$failed"

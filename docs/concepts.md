@@ -196,6 +196,21 @@ code goes stale and stops being read.
 
 *Where: `.team/knowledge.py report`, `knowledge/CONTRIBUTING.md` in your repo, `/knowledge`, `/knowledge-capture`.*
 
+### What a finished issue takes
+
+Claude Code and Codex write down each of their sessions with its tokens. A few times a day a script reads those files,
+ties each run to its pull request, and adds up. The morning page shows what a typical finished issue took, which ones took
+most, and how much went to repairs and to pull requests that were closed without merging.
+
+- Finished means: closed by a pull request that is merged, and not opened again. Work on attempts that failed counts for the issue too.
+- A run without numbers is counted as unknown, never as zero. So is the review by another tool than Codex or Claude Code.
+- Your own sessions are not counted, and nothing of what was said is kept.
+- The shares compare the models by public list price, with the date they were read. No amount is shown: with a subscription, it would not be what you pay.
+
+It decides nothing and stops nothing.
+
+*Where: `.team/gate_runner.sh --costs`, `.team/journal/usage.tsv`.*
+
 ## 9. It must be easy to stop
 
 `touch .team/PAUSE` stops everything: new work, checks, fixes, merges. It is a file and not a command
