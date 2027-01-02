@@ -18,6 +18,7 @@ is in one file, `.team/autoteam.config.sh`.
 | `pr_overlap.sh` | Is an open pull request already changing these files? | orchestrator, `/dev-workflow pr` |
 | `wave.py` | Works through a campaign: hands out its batches, checks each finished wave as a whole, starts the next | you, `run_orchestrator.sh` |
 | `intake.py` | From groomed issues to a campaign plan: what is ready, what the others wait for, which labels are missing. Changes nothing | `/issue-grooming` |
+| `usage.py` | What the agents used, and what a finished issue takes. Reads the files they leave, decides nothing | `gate_runner.sh`, you (`gate_runner.sh --costs`) |
 | `campaign_preview.py` | Checks a campaign plan, and says what each batch waits for. Changes nothing | you, `wave.py` |
 | `closes.jq` | Which issues a pull request says it closes | the scripts that need it |
 | `dashboard.py`, `morning.html`, `dashboard.html` | The morning page and the gate monitor, on this machine only | you |

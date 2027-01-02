@@ -35,6 +35,7 @@ import time
 from pathlib import Path
 
 sys.dont_write_bytecode = True   # nothing of ours is left in .team/
+from usage import mark  # noqa: E402
 
 AT_ONCE = 10          # merges read in one question
 CHANGE = 200000       # characters of a change that are read; a larger one is read from its start, and that is said
@@ -323,7 +324,7 @@ class Knowledge:
                 pages.setdefault(concept.rel, []).append("[%s]\n%s" % (heading, text) if heading else text)
             material = "=== KNOWLEDGE\n%s\n=== THE CHANGES\n%s" % ("\n".join("## %s\n%s\n" % (p, "\n\n".join(t)) for p, t in pages.items()), change[:CHANGE])
             try:
-                with tempfile.TemporaryDirectory() as empty:
+                with tempfile.TemporaryDirectory(prefix=mark(self.repo) + "knowledge-") as empty:
                     said = self.ask(CHANGES_PROMPT, material, empty)
             except Later as problem:
                 if not self.failed(state, "changes.json", last, problem):
@@ -363,7 +364,7 @@ class Knowledge:
         page = min(due, key=lambda p: (p not in doubt, done.get(p, {}).get("time", 0), p))
         raw, found, whole = concepts[page].raw, [], True
         try:
-            with tempfile.TemporaryDirectory() as folder:
+            with tempfile.TemporaryDirectory(prefix=mark(self.repo) + "knowledge-") as folder:
                 self.export(folder)
                 for one in self.ask(PAGE_PROMPT, "## %s\n%s" % (page, raw[:PAGE]), folder):
                     if one["page"] == page and plain(one["sentence"]) in plain(raw) and self.proven(one):
@@ -568,7 +569,7 @@ Two readers agree that they differ. Only you know which of them is right.
             material.append(json.dumps(dict(id=one["id"], page=one["page"], old=one.get("old") or one["sentence"], new=one["new"], around=raw[max(0, at[0] - 1500):at[1] + 1500]), ensure_ascii=False))
         said, key = {}, todo[0]["id"]
         try:
-            with tempfile.TemporaryDirectory() as folder:
+            with tempfile.TemporaryDirectory(prefix=mark(self.repo) + "knowledge-") as folder:
                 self.export(folder)
                 for one in self.ask(CONFIRM_PROMPT, "\n".join(material) + "\n", folder, ("id", "answer")):
                     said[one["id"]] = one

@@ -126,6 +126,19 @@ def knowledge(journal):
         return dict(open=0, corrected=0, hand=0, list=[], unread=True)
 
 
+def costs(journal):
+    """What the agents used in the last days. None: not measured yet."""
+    try:
+        if not (journal / "costs.json").exists():
+            return None
+        mine = json.loads(tail(journal / "costs.json", 1 << 20))
+        return dict({k: int(mine[k]) for k in ("at", "days", "runs", "measured", "finished", "read", "written", "unknown")}, lost=float(mine["lost"]),
+                    top=[dict(issue=int(one["issue"]), title=str(one["title"]), times=float(one["times"]), fixes=float(one["fixes"])) for one in mine["top"]],
+                    parts=[dict(name=str(one["name"]), role=str(one["role"]), share=float(one["share"])) for one in mine["parts"]], unpriced=[str(one) for one in mine["unpriced"]])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return dict(unread=True)
+
+
 def fault(journal):
     """The planted break that the checks let through, and the parts where none fits any more."""
     try:
@@ -143,7 +156,7 @@ def morning(team):
     since = tail(journal / "reviewed", 128).strip()
     gate = journal / "effective"   # what the gate goes by, written at each of its passes
     ran = gate.stat().st_mtime if gate.exists() else 0
-    mine = dict(campaign=campaign(team), waiting=waiting(journal, ran) if ran else [], knowledge=knowledge(journal), **fault(journal))
+    mine = dict(campaign=campaign(team), waiting=waiting(journal, ran) if ran else [], knowledge=knowledge(journal), costs=costs(journal), **fault(journal))
     known = dict(line.split("=", 1) for line in tail(gate, 1024).split("\n") if "=" in line)
     if not re.fullmatch(r"[0-9a-f]{40,64}", since) or not known.get("base"):
         return dict(state="not-started", **mine)

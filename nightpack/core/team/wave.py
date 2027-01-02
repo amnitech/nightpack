@@ -47,6 +47,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True   # nothing of ours is left in .team/
 import campaign_preview as plans  # noqa: E402
 import limit  # noqa: E402
+from usage import mark  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 ROUNDS = 2      # corrections of one wave, then a person
@@ -614,7 +615,7 @@ TOGETHER: MET|NOT MET|CANNOT TELL - <reason, one sentence>"""
         command = command or "codex exec -s read-only"
         if "--skip-git-repo-check" not in command:   # it reads a copy that is no repository
             command = re.sub(r"^((?:/\S*/)?codex exec)\b", r"\1 --skip-git-repo-check", command)
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory(prefix=mark(self.repo) + "wave-") as folder:
             product = folder + "/product"
             os.mkdir(product)
             run("git", "archive", "-o", folder + "/product.tar", tip)

@@ -25,6 +25,7 @@
 #        gate_runner.sh --status     what every pull request is waiting for
 #        knowledge.py report         the sentences of knowledge/ that the code has made false
 #        gate_runner.sh --times      where the gate's time goes, stage by stage
+#        gate_runner.sh --costs      what the agents used in the last 7 days, and what a finished issue takes
 #
 # Everything it did for PR 7 is in .team/journal/gates/7.tsv, with one log per round beside it.
 # Night runs are in .team/journal/nights.tsv. How long each stage took, for all of them, is in .team/journal/stages.tsv.
@@ -41,6 +42,7 @@ export PATH="${AUTOTEAM_PATH_PREPEND:+$AUTOTEAM_PATH_PREPEND:}$PATH"
 mkdir -p "$J/gates" "$J/approvals" "$J/tested" || exit 1
 [ "${1:-}" != --status ] || { status; exit 0; }
 [ "${1:-}" != --times ] || { times; exit 0; }
+[ "${1:-}" != --costs ] || { export AUTOTEAM_REPO AUTOTEAM_BASE_BRANCH AUTOTEAM_WORKTREE_PREFIX; exec python3 "$HERE/usage.py" report; }
 [ ! -e "$TEAM/PAUSE" ] || { say "PAUSED: $(head -1 "$TEAM/PAUSE")"; exit 0; }
 
 # Run the copy that is on the base branch, whatever this checkout looks like right now.
@@ -68,12 +70,12 @@ fi
 WAKE="${GATE_WAKE:-}"; unset GATE_FROM_BASE GATE_WAKE CAR BEHIND   # what the project's tests run must not see them
 
 case "${1:-}" in
-	""|--step) ensure_labels; morning_start || { say "cannot start the morning page, nothing done"; exit 1; }; ( gate_pass ); ( fix_pass ); ( packet_pass ); ( waiting_pass ); ( morning_pass ); [ -e "${WAKE:-/nonexistent}/did" ] || { ( knowledge_pass ); ( correct_pass ); }; true ;;   # subshells: leaving one always frees its lock
+	""|--step) ensure_labels; morning_start || { say "cannot start the morning page, nothing done"; exit 1; }; ( gate_pass ); ( fix_pass ); ( packet_pass ); ( waiting_pass ); ( morning_pass ); [ -e "${WAKE:-/nonexistent}/did" ] || { ( knowledge_pass ); ( correct_pass ); ( usage_pass ); }; true ;;   # subshells: leaving one always frees its lock
 	--once) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "usage: gate_runner.sh --once <pr>" >&2; exit 2; }
 	        ensure_labels; morning_start || { say "cannot start the morning page, nothing done"; exit 1; }
 	        exec 8>"$TEAM/.gate.lock"; flock -n 8 || { say "a gate is already running, try again later"; exit 1; }
 	        gate_one "$2"; rc=$?; prove_base; exit "$rc" ;;
-	*)      echo "usage: gate_runner.sh [--step | --once <pr> | --status | --times]" >&2; exit 2 ;;
+	*)      echo "usage: gate_runner.sh [--step | --once <pr> | --status | --times | --costs]" >&2; exit 2 ;;
 esac
 }
 
@@ -1065,6 +1067,13 @@ knowledge_pass() {  # one question to the reviewer: about what was merged, what 
 		[ -z "$out" ] || say "$out"
 		[ "$rc" = 3 ] || return   # one question at each wake: nothing waits for the next one
 	done
+}
+usage_pass() {  # what the agents used, for the morning page. Their own files say it. It can fail without stopping anything
+	[ -z "$(find "$J/usage.last" -mmin -360 2>/dev/null)" ] || return 0
+	touch "$J/usage.last"   # before: what fails is not tried again at each wake
+	export AUTOTEAM_REPO AUTOTEAM_BASE_BRANCH AUTOTEAM_WORKTREE_PREFIX
+	local what out
+	for what in collect sum; do out="$(timeout -k 10 120 python3 "$HERE/usage.py" "$what" 2>&1)" || { say "what the agents used is not known: $(tail -1 <<< "$out")"; return 0; }; done
 }
 correct_pass() {  # each sentence goes to a second reader, which did not find it. What it writes goes back to the reviewer. Then one pull request a day
 	[ ! -e "$TEAM/PAUSE" ] && [ -s "$J/knowledge/found.json" ] && git cat-file -e "origin/$B:scripts/knowledge/kb.py" 2>/dev/null || return 0
